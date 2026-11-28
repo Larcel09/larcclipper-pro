@@ -10,6 +10,10 @@ license = "MIT"
 name = "larcclipper_pro_lib"
 crate-type = ["lib"]
 
+[features]
+# Embeds compiled frontend assets (../dist) in production builds instead of devUrl (http://localhost:1420).
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
