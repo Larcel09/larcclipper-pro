@@ -422,7 +422,7 @@ export const idLocale = {
     clearTempModalBody: 'Cache video proxy dan potongan sementara ({{mb}} MB) akan dihapus. Cookies & hasil render MP4 tetap aman.',
     clearTempConfirm: 'Ya, Bersihkan',
     clearTempSuccess: 'Cache sementara dibersihkan.',
-    aboutTagline: 'v0.1.0 · Portabel Tauri 2 + Rust Core Murni + React 19 (Tanpa Python Sidecar)',
+    aboutTagline: 'v0.1.0 · Portabel Tauri 2 + Rust Core Murni + React 19',
     aboutDesc:
       'Aplikasi clipper video desktop mandiri tanpa telemetri pihak ketiga dan tanpa sistem kredit tersembunyi. Dibangun dengan inspirasi fondasi open-source berlisensi MIT dari Cuplik (yt-short-clipper) oleh Aji Prakoso dan cheat-clip-pro oleh galihjuansaputra.'
   },
@@ -459,7 +459,6 @@ export const idLocale = {
     step4Desc: 'Binary utama tidak ditanam ke dalam .exe portabel. Unduh atau perbarui langsung di bawah ini.',
     step5Title: 'Semua Siap Produksi',
     step5Desc: 'LarcClipper Pro siap digunakan untuk mengubah video panjang menjadi clip pendek.',
-    badgeNoPython: 'Tanpa Python Sidecar',
     badgePortable: 'Aplikasi Desktop Portabel',
     skipSetup: 'Lewati Setup',
     nextBtn: 'Lanjut',

@@ -422,7 +422,7 @@ export const enLocale = {
     clearTempModalBody: 'Temporary proxy and segment files ({{mb}} MB) will be removed. Your cookies and exported MP4 files stay safe.',
     clearTempConfirm: 'Yes, Clear Cache',
     clearTempSuccess: 'Temporary cache cleared.',
-    aboutTagline: 'v0.1.0 · Portable Tauri 2 + Pure Rust Core + React 19 (Zero Python Sidecar)',
+    aboutTagline: 'v0.1.0 · Portable Tauri 2 + Pure Rust Core + React 19',
     aboutDesc:
       'Standalone desktop video clipper with zero third-party telemetry and zero hidden credit walls. Built with inspiration from MIT-licensed open-source foundations: Cuplik (yt-short-clipper) by Aji Prakoso and cheat-clip-pro by galihjuansaputra.'
   },
@@ -459,7 +459,6 @@ export const enLocale = {
     step4Desc: 'Core binaries are not bundled inside the portable .exe. Download or update them directly below.',
     step5Title: 'Ready for Production',
     step5Desc: 'LarcClipper Pro is configured and ready to turn long videos into short clips.',
-    badgeNoPython: 'Zero Python Sidecar',
     badgePortable: 'Portable Desktop App',
     skipSetup: 'Skip Setup',
     nextBtn: 'Next',

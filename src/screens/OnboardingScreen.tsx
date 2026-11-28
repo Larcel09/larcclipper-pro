@@ -296,7 +296,6 @@ export function OnboardingScreen() {
                   {t('onboarding.step5Desc')}
                 </p>
                 <div className="chip-row justify-center">
-                  <span className="badge badge-success">{t('onboarding.badgeNoPython')}</span>
                   <span className="badge badge-accent">{t('onboarding.badgePortable')}</span>
                   {ob.model && <span className="badge badge-info">{ob.model}</span>}
                   {runtime.gpuEncoders.some((g) => g.detected) && (

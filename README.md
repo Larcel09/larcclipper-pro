@@ -6,12 +6,11 @@
     <img src="https://img.shields.io/badge/version-v0.1.0-6246EA?style=flat-square" alt="Version v0.1.0" />
     <img src="https://img.shields.io/badge/Tauri%202-Rust%20Core-F97316?style=flat-square" alt="Tauri 2 + Rust Core" />
     <img src="https://img.shields.io/badge/React%2019-TypeScript-38BDF8?style=flat-square" alt="React 19 + TypeScript" />
-    <img src="https://img.shields.io/badge/Python%20Sidecar-Zero-22C55E?style=flat-square" alt="Zero Python Sidecar" />
     <img src="https://img.shields.io/badge/license-MIT-94A3B8?style=flat-square" alt="MIT License" />
   </p>
 </div>
 
-Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recordings into ready-to-post vertical shorts (TikTok, Instagram Reels, YouTube Shorts) — powered by your own AI API key and local GPU-accelerated rendering, with **zero Python sidecar**, **zero telemetry**, and **zero bundled bloat**.
+Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recordings into ready-to-post vertical shorts (TikTok, Instagram Reels, YouTube Shorts) — powered by your own AI API key and local GPU-accelerated rendering, with **zero telemetry** and **zero bundled bloat**.
 
 ---
 
