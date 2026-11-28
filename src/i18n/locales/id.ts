@@ -422,7 +422,7 @@ export const idLocale = {
     clearTempModalBody: 'Cache video proxy dan potongan sementara ({{mb}} MB) akan dihapus. Cookies & hasil render MP4 tetap aman.',
     clearTempConfirm: 'Ya, Bersihkan',
     clearTempSuccess: 'Cache sementara dibersihkan.',
-    aboutTagline: 'v0.1.0 · Portabel Tauri 2 + Rust Core Murni + React 19',
+    aboutTagline: 'v0.1.0 · Aplikasi Clipper Video AI Portabel untuk Video Vertikal, Auto-Reframe & Subtitle',
     aboutDesc:
       'Aplikasi clipper video desktop mandiri tanpa telemetri pihak ketiga dan tanpa sistem kredit tersembunyi. Dibangun dengan inspirasi fondasi open-source berlisensi MIT dari Cuplik (yt-short-clipper) oleh Aji Prakoso dan cheat-clip-pro oleh galihjuansaputra.'
   },

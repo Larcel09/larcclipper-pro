@@ -1,26 +1,26 @@
 <div align="center">
   <img src="public/app-icon.svg" alt="LarcClipper Pro" width="68" height="68" />
   <h1>LarcClipper Pro</h1>
-  <p><strong>Standalone AI Short-Form Video Clipper Studio</strong></p>
+  <p><strong>AI-Powered Desktop Video Clipper for Vertical Shorts</strong></p>
   <p>
     <img src="https://img.shields.io/badge/version-v0.1.0-6246EA?style=flat-square" alt="Version v0.1.0" />
-    <img src="https://img.shields.io/badge/Tauri%202-Rust%20Core-F97316?style=flat-square" alt="Tauri 2 + Rust Core" />
-    <img src="https://img.shields.io/badge/React%2019-TypeScript-38BDF8?style=flat-square" alt="React 19 + TypeScript" />
+    <img src="https://img.shields.io/badge/platform-Windows%20Portable-F97316?style=flat-square" alt="Windows Portable" />
+    <img src="https://img.shields.io/badge/AI-Bring%20Your%20Own%20Key-38BDF8?style=flat-square" alt="Bring Your Own AI Key" />
     <img src="https://img.shields.io/badge/license-MIT-94A3B8?style=flat-square" alt="MIT License" />
   </p>
 </div>
 
-Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recordings into ready-to-post vertical shorts (TikTok, Instagram Reels, YouTube Shorts) — powered by your own AI API key and local GPU-accelerated rendering, with **zero telemetry** and **zero bundled bloat**.
+Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recordings into ready-to-post vertical shorts (TikTok, Instagram Reels, YouTube Shorts) with AI highlight detection, smart reframing, animated captions, and local GPU-accelerated rendering — **zero telemetry** and **zero bundled bloat**.
 
 ---
 
 ## Key Features
 
-- **Portable & Lightweight (~10 MB `.exe`)** — Pure Rust backend via Tauri 2. Heavy tools (`yt-dlp`, `ffmpeg`/`ffprobe`, `deno`, `whisper-cli`) are downloaded and updated on demand directly inside the app into a portable `binaries/` folder.
+- **Portable & Lightweight (~10 MB `.exe`)** — Runs natively on Windows with no installation required. Core media tools (`yt-dlp`, `ffmpeg`/`ffprobe`, `deno`, `whisper-cli`) are downloaded and updated on demand directly inside the app into a portable `binaries/` folder.
 - **Bring Your Own AI Key** — Works with Gemini, OpenAI, OpenRouter, Groq, local Ollama, or any OpenAI-compatible API. Fetch available models live and store credentials securely in your OS Keyring.
-- **Proven Highlight Prompt Engine** — Preserves the mature Cuplik highlight prompt verbatim (verified by automated tests) with multi-model fallback, JSON salvage parsing, custom AI direction, and YouTube *Most Replayed* heatmap sampling.
-- **Smart Reframing & Animated Captions** — 5 aspect ratios (`9:16`, `1:1`, `4:3`, `16:9 Letterbox`, `16:9`), 5 reframe modes (Active Speaker, Center Blur, Center Black, 2-Speaker Split, Corner PiP), 7 animated ASS caption presets, local emoji/keyword highlights, hook banners, watermarks, BGM, and SFX mixing.
-- **GPU-Accelerated Background Queue** — Auto-detects NVENC, AMF, QuickSync, and VideoToolbox (with `libx264` fallback), plus Merge Compilation mode and pure-Rust Batch `.zip` export.
+- **Smart AI Highlight Detection** — Automatically finds viral moments and hooks with multi-model fallback, JSON salvage parsing, custom AI direction, and YouTube *Most Replayed* heatmap sampling.
+- **Auto-Reframing & Animated Captions** — 5 aspect ratios (`9:16`, `1:1`, `4:3`, `16:9 Letterbox`, `16:9`), 5 reframe modes (Active Speaker, Center Blur, Center Black, 2-Speaker Split, Corner PiP), 7 animated ASS caption presets, local emoji/keyword highlights, hook banners, watermarks, BGM, and SFX mixing.
+- **GPU-Accelerated Background Queue** — Auto-detects NVENC, AMF, QuickSync, and VideoToolbox (with `libx264` fallback), plus Merge Compilation mode and one-click Batch `.zip` export.
 - **Brand Kits, Repliz Calendar & Bilingual UI** — Reusable style kits, direct Repliz scheduling, 4 themes × Dark/Light mode, and instant `EN` / `ID` language switching (English default).
 
 ---

@@ -422,7 +422,7 @@ export const enLocale = {
     clearTempModalBody: 'Temporary proxy and segment files ({{mb}} MB) will be removed. Your cookies and exported MP4 files stay safe.',
     clearTempConfirm: 'Yes, Clear Cache',
     clearTempSuccess: 'Temporary cache cleared.',
-    aboutTagline: 'v0.1.0 · Portable Tauri 2 + Pure Rust Core + React 19',
+    aboutTagline: 'v0.1.0 · Portable AI Video Clipper for Vertical Shorts, Smart Reframing & Captions',
     aboutDesc:
       'Standalone desktop video clipper with zero third-party telemetry and zero hidden credit walls. Built with inspiration from MIT-licensed open-source foundations: Cuplik (yt-short-clipper) by Aji Prakoso and cheat-clip-pro by galihjuansaputra.'
   },
