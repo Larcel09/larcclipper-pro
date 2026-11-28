@@ -455,7 +455,7 @@
 
   /* Fields & Inputs */
   .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .field-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); }
+  .field-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); }
 
   .input, .select, .textarea {
     width: 100%;
@@ -467,10 +467,17 @@
     font-size: var(--text-sm);
     transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
   }
-  .input, .select { height: 38px; }
-  .select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .input-pill, .select-pill { height: 40px; border-radius: var(--radius-full); padding: 0 16px; }
-  .input-sm, .select-sm { height: 32px; padding: 4px 10px; font-size: var(--text-xs); border-radius: var(--radius-sm); }
+  .input, .select { height: 38px; line-height: 20px; }
+  .select {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 8px 12px;
+  }
+  .input-pill { height: 40px; border-radius: var(--radius-full); padding: 0 16px; }
+  .select-pill { height: 40px; border-radius: var(--radius-full); padding: 9px 14px; line-height: 20px; }
+  .input-sm { height: 32px; padding: 4px 10px; font-size: var(--text-xs); border-radius: var(--radius-sm); }
+  .select-sm { height: 32px; padding: 5px 10px; font-size: var(--text-xs); line-height: 18px; border-radius: var(--radius-sm); }
   .textarea { min-height: 78px; resize: vertical; line-height: 1.5; }
   .input:hover, .select:hover, .textarea:hover { border-color: var(--border-strong); }
   .input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px var(--accent-soft); }

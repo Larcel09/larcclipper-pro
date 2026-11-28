@@ -713,13 +713,13 @@ export function StyleScreen() {
               </>
             ) : (
               <div
-                className="flex flex-col items-center justify-center w-full h-full gap-2 muted"
+                className="flex flex-col items-center justify-end w-full h-full gap-1.5 muted pb-4"
                 style={{
                   background: 'radial-gradient(circle at 50% 35%, rgba(120,130,180,0.14), #0c0d11 75%)'
                 }}
               >
-                <Film size={28} />
-                <span className="mono" style={{ fontSize: 11 }}>
+                <Film size={22} style={{ opacity: 0.45 }} />
+                <span className="mono" style={{ fontSize: 10.5, opacity: 0.65 }}>
                   {st.ratio} · {st.reframeMode}
                 </span>
               </div>

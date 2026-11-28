@@ -5,10 +5,10 @@ import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 
 const MANAGED_DEPS = [
-  { id: 'yt-dlp', label: 'yt-dlp', desc: 'Video, metadata, heatmap & subtitle extractor' },
-  { id: 'ffmpeg', label: 'ffmpeg + ffprobe', desc: 'Video reframing, ASS captions & GPU encoding' },
-  { id: 'deno', label: 'deno', desc: 'JavaScript runtime for YouTube signature extraction' },
-  { id: 'whisper-cli', label: 'whisper-cli', desc: 'Offline speech-to-text for local video files' }
+  { id: 'yt-dlp', label: 'yt-dlp', descKey: 'settings.deps.ytdlp' },
+  { id: 'ffmpeg', label: 'ffmpeg + ffprobe', descKey: 'settings.deps.ffmpeg' },
+  { id: 'deno', label: 'deno', descKey: 'settings.deps.deno' },
+  { id: 'whisper-cli', label: 'whisper-cli', descKey: 'settings.deps.whisper' }
 ] as const;
 
 export function DependenciesManager({ compact = false }: { compact?: boolean }) {
@@ -161,7 +161,7 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
                       {dep.label}
                     </div>
                     <div className="muted" style={{ fontSize: 11 }}>
-                      {dep.desc}
+                      {t(dep.descKey)}
                     </div>
                   </td>
                   <td style={{ maxWidth: 220 }}>

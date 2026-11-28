@@ -97,7 +97,7 @@ export const idLocale = {
     aiDirectionPh:
       'Contoh: fokus ke momen penting, lewati intro sponsor, atau ambil rentang tepat 21:30 - 22:25...',
     aiModel: 'Model AI',
-    selectModelPh: 'Klik Fetch untuk memuat model...',
+    selectModelPh: 'Pilih model...',
     fetchBtn: 'Fetch',
     ctaAnalyze: 'Cari Highlight',
     recentProjects: 'Proyek Terakhir',
@@ -336,7 +336,7 @@ export const idLocale = {
     fieldFont: 'Font Utama',
     fieldRatioMode: 'Rasio & Mode Reframe',
     fieldWatermark: 'Watermark',
-    fieldCredit: 'Credit Text',
+    fieldCredit: 'Teks Kredit',
     fieldBgm: 'BGM Default',
     fieldSfx: 'Hook SFX Default',
     previewLabel: 'Pratinjau Warna Caption Aktif:'
@@ -390,6 +390,12 @@ export const idLocale = {
     colVersion: 'Versi / Sumber',
     colStatus: 'Status',
     colAction: 'Aksi',
+    deps: {
+      ytdlp: 'Ekstraktor video, metadata, heatmap & subtitle',
+      ffmpeg: 'Reframe video, burn-in caption ASS & encode GPU',
+      deno: 'Runtime JavaScript untuk ekstraksi signature YouTube',
+      whisper: 'Transkripsi suara offline untuk file video lokal'
+    },
     engineEmptyHint:
       'Jalankan LarcClipper Pro sebagai aplikasi desktop (Tauri) untuk memeriksa, mengunduh, atau memperbarui yt-dlp, FFmpeg, Deno, dan Whisper ke folder binaries/ portabel.',
     depUpdatedToast: '{{name}} berhasil diunduh & siap digunakan.',

@@ -97,7 +97,7 @@ export const enLocale = {
     aiDirectionPh:
       'e.g., focus on key stories, skip sponsor reads, or exact span 21:30 - 22:25...',
     aiModel: 'AI Model',
-    selectModelPh: 'Click Fetch to load models...',
+    selectModelPh: 'Select model...',
     fetchBtn: 'Fetch',
     ctaAnalyze: 'Find Highlights',
     recentProjects: 'Recent Projects',
@@ -390,6 +390,12 @@ export const enLocale = {
     colVersion: 'Version / Source',
     colStatus: 'Status',
     colAction: 'Action',
+    deps: {
+      ytdlp: 'Video, metadata, heatmap & subtitle extractor',
+      ffmpeg: 'Video reframing, ASS captions & GPU encoding',
+      deno: 'JavaScript runtime for YouTube signature extraction',
+      whisper: 'Offline speech-to-text for local video files'
+    },
     engineEmptyHint:
       'Launch LarcClipper Pro as a desktop app (Tauri) to inspect, download, or update yt-dlp, FFmpeg, Deno, and Whisper into your portable binaries/ folder.',
     depUpdatedToast: '{{name}} downloaded & ready.',

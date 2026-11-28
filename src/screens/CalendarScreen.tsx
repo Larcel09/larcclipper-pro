@@ -32,8 +32,11 @@ export function CalendarScreen() {
     ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
     : ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
   const cells = Array.from({ length: daysInMonth }, (_, i) => i + 1);
-  const weekStart = Math.max(0, Math.min(daysInMonth - 7, todayDay - 1));
+  // Monday-first leading offset (0 = Mon .. 6 = Sun)
+  const firstDayOffset = (new Date(now.getFullYear(), now.getMonth(), 1).getDay() + 6) % 7;
+  const weekStart = Math.max(0, Math.min(daysInMonth - 7, todayDay - ((now.getDay() + 6) % 7) - 1));
   const visibleCells = view === 'week' ? cells.slice(weekStart, weekStart + 7) : cells;
+  const leadingBlanks = view === 'month' ? firstDayOffset : 0;
   const tomorrowDay = Math.min(daysInMonth, todayDay + 1);
 
   return (
@@ -142,6 +145,9 @@ export function CalendarScreen() {
             <div key={d} className="cal-day-head">
               {d}
             </div>
+          ))}
+          {Array.from({ length: leadingBlanks }).map((_, i) => (
+            <div key={`blank_${i}`} className="cal-cell" style={{ opacity: 0.35, pointerEvents: 'none' }} />
           ))}
           {visibleCells.map((day) => {
             const dayPosts = posts.filter((p) => p.day === day);
