@@ -6,11 +6,11 @@ import { enLocale } from './locales/en';
 if (!i18n.isInitialized) {
   i18n.use(initReactI18next).init({
     resources: {
-      id: { translation: idLocale },
-      en: { translation: enLocale }
+      en: { translation: enLocale },
+      id: { translation: idLocale }
     },
-    lng: 'id',
-    fallbackLng: 'id',
+    lng: 'en',
+    fallbackLng: 'en',
     interpolation: {
       escapeValue: false
     }

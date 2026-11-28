@@ -70,7 +70,7 @@ pub fn parse_repliz_accounts(payload: &Value) -> Vec<ReplizAccountDto> {
 pub async fn list_accounts(access_key: &str, secret_key: &str) -> StudioResult<Vec<ReplizAccountDto>> {
     if access_key.trim().is_empty() || secret_key.trim().is_empty() {
         return Err(StudioError::Validation(
-            "Access Key & Secret Key Repliz wajib diisi.".into(),
+            "Repliz Access Key & Secret Key are required.".into(),
         ));
     }
 
@@ -83,7 +83,7 @@ pub async fn list_accounts(access_key: &str, secret_key: &str) -> StudioResult<V
 
     if !resp.status().is_success() {
         return Err(StudioError::Process(format!(
-            "Repliz API menolak koneksi (HTTP {}). Periksa Access Key & Secret Key.",
+            "Repliz API rejected connection (HTTP {}). Check your Access Key & Secret Key.",
             resp.status()
         )));
     }
@@ -127,11 +127,11 @@ pub async fn schedule_post(
     schedule_iso: &str,
 ) -> StudioResult<Vec<ReplizScheduleResult>> {
     if access_key.trim().is_empty() || secret_key.trim().is_empty() {
-        return Err(StudioError::Validation("Kredensial Repliz belum dikonfigurasi.".into()));
+        return Err(StudioError::Validation("Repliz credentials are not configured.".into()));
     }
     if video_url.trim().is_empty() || !video_url.starts_with("http") {
         return Err(StudioError::Validation(
-            "URL publik video (mis. S3 / Cloudflare R2 / URL langsung) diperlukan untuk jadwal Repliz."
+            "A public video URL (e.g., S3 / Cloudflare R2 / direct HTTPS URL) is required for Repliz scheduling."
                 .into(),
         ));
     }
@@ -153,7 +153,7 @@ pub async fn schedule_post(
                 results.push(ReplizScheduleResult {
                     account_id: acc_id.clone(),
                     success: true,
-                    message: "Terjadwal di Repliz.".into(),
+                    message: "Scheduled on Repliz.".into(),
                 });
             }
             Ok(r) => {

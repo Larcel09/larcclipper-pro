@@ -50,7 +50,6 @@ function DockHeatmapSvg({ points }: { points: number[] }) {
 
 export function HighlightsScreen() {
   const { t } = useTranslation();
-  const lang = useStudioStore((s) => s.lang);
   const highlights = useStudioStore((s) => s.highlights);
   const activeId = useStudioStore((s) => s.activeHighlightId);
   const f = useStudioStore((s) => s.hlFilter);
@@ -100,11 +99,9 @@ export function HighlightsScreen() {
               <div className="state-icon">
                 <Film size={22} />
               </div>
-              <strong>{lang === 'en' ? 'No highlights analyzed yet' : 'Belum ada highlight yang dianalisis'}</strong>
+              <strong>{t('highlights.emptyTitle')}</strong>
               <span className="muted" style={{ fontSize: 12.5, maxWidth: 420 }}>
-                {lang === 'en'
-                  ? 'Paste a YouTube/Twitch/Drive link or choose a local video file on Create to generate AI highlights.'
-                  : 'Tempel tautan video atau pilih file lokal di halaman Buat untuk mulai mencari highlight AI.'}
+                {t('highlights.emptyDesc')}
               </span>
               <button type="button" className="btn btn-primary btn-sm btn-pill" onClick={() => navigate('create')}>
                 {t('stepper.step1')}
@@ -124,7 +121,7 @@ export function HighlightsScreen() {
   const handleExport = async (fmt: ExportFormat) => {
     const targetList = highlights.filter((h) => h.selected);
     await copyOrDownloadExport(fmt, targetList.length ? targetList : [active]);
-    pushToast(`Berhasil menyalin / mengekspor format: ${fmt.toUpperCase()}`, 'success');
+    pushToast(t('highlights.exportToast', { fmt: fmt.toUpperCase() }), 'success');
   };
 
   const trimmerPresets: { id: StudioState['hlFilter']['trimmerPreset']; label: string }[] = [
@@ -457,7 +454,7 @@ export function HighlightsScreen() {
                           style={{ height: 24, fontSize: 11 }}
                           onClick={() => {
                             setHighlightTime(active.id, 'startSec', line.startSec);
-                            pushToast(`Awal clip disetel ke ${fmtSec(line.startSec)}`, 'info');
+                            pushToast(t('highlights.startSetToast', { time: fmtSec(line.startSec) }), 'info');
                           }}
                         >
                           {t('highlights.setStart')}
@@ -468,7 +465,7 @@ export function HighlightsScreen() {
                           style={{ height: 24, fontSize: 11 }}
                           onClick={() => {
                             setHighlightTime(active.id, 'endSec', line.endSec);
-                            pushToast(`Akhir clip disetel ke ${fmtSec(line.endSec)}`, 'info');
+                            pushToast(t('highlights.endSetToast', { time: fmtSec(line.endSec) }), 'info');
                           }}
                         >
                           {t('highlights.setEnd')}

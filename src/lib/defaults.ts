@@ -12,30 +12,24 @@ export const CAPTION_PRESETS: CaptionPreset[] = [
   { id: 'none', name: 'NONE', sub: 'No Captions', sample: '—', activeWord: '', color: '#9CA3AF', bg: '#14151A', shadow: 'none' }
 ];
 
-export const AI_PROVIDER_BASE_URLS: Record<string, { baseUrl: string; defaultModel: string }> = {
+export const AI_PROVIDER_BASE_URLS: Record<string, { baseUrl: string }> = {
   gemini: {
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
-    defaultModel: 'gemini-2.5-flash'
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/'
   },
   openai: {
-    baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini'
+    baseUrl: 'https://api.openai.com/v1'
   },
   openrouter: {
-    baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'google/gemini-2.5-flash'
+    baseUrl: 'https://openrouter.ai/api/v1'
   },
   groq: {
-    baseUrl: 'https://api.groq.com/openai/v1',
-    defaultModel: 'llama-3.3-70b-versatile'
+    baseUrl: 'https://api.groq.com/openai/v1'
   },
   ollama: {
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    defaultModel: 'qwen3:14b'
+    baseUrl: 'http://127.0.0.1:11434/v1'
   },
   custom: {
-    baseUrl: '',
-    defaultModel: ''
+    baseUrl: ''
   }
 };
 

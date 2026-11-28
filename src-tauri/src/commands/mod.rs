@@ -10,15 +10,16 @@ use crate::ai::client::{
     test_connection, AiRequestConfig, ConnectionTestResult,
 };
 use crate::ai::prompts::{build_highlight_prompt, PromptBuildParams};
-use crate::media::binaries::probe_all_binaries;
+use crate::media::binaries::{portable_binaries_dir, probe_all_binaries};
 use crate::media::cookies::{delete_cookies as rm_cookies, inspect_cookies_file, save_and_validate_cookies};
+use crate::media::downloader::download_or_update_dependency as run_dep_download;
 use crate::media::ytdlp::{
     detect_source_kind, download_subtitles, download_video_section, fetch_video_metadata as ytdlp_fetch_meta,
 };
 use crate::models::{
-    BinaryStatus, BrandKitRecord, CookiesStatus, DurationPreset, GpuEncoderInfo, HighlightDto,
-    PipelineProgressEvent, ProjectRecord, RenderJobEvent, ReplizAccountDto, ReplizScheduleResult,
-    StorageStats, StylePayload, VideoMetadata, WordTiming,
+    BinaryStatus, BrandKitRecord, CookiesStatus, DependencyProgressEvent, DurationPreset,
+    GpuEncoderInfo, HighlightDto, PipelineProgressEvent, ProjectRecord, RenderJobEvent,
+    ReplizAccountDto, ReplizScheduleResult, StorageStats, StylePayload, VideoMetadata, WordTiming,
 };
 use crate::publish::repliz;
 use crate::storage::db::StudioDb;
@@ -81,6 +82,81 @@ pub async fn probe_engines() -> Result<Vec<BinaryStatus>, String> {
 }
 
 #[tauri::command]
+pub fn get_binaries_dir() -> String {
+    portable_binaries_dir().to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+pub async fn download_or_update_dependency(
+    app: AppHandle,
+    name: String,
+) -> Result<Vec<BinaryStatus>, String> {
+    let dep_name = name.clone();
+    let res = run_dep_download(&name, |stage, progress, message| {
+        let _ = app.emit(
+            "dependency:progress",
+            DependencyProgressEvent {
+                name: dep_name.clone(),
+                stage: stage.to_string(),
+                progress,
+                status: stage.to_string(),
+                message: message.to_string(),
+            },
+        );
+    })
+    .await;
+
+    if let Err(err) = res {
+        let _ = app.emit(
+            "dependency:progress",
+            DependencyProgressEvent {
+                name: name.clone(),
+                stage: "error".into(),
+                progress: 0,
+                status: "error".into(),
+                message: err.to_string(),
+            },
+        );
+        return Err(err.to_string());
+    }
+
+    Ok(probe_all_binaries().await)
+}
+
+#[tauri::command]
+pub async fn download_all_dependencies(app: AppHandle) -> Result<Vec<BinaryStatus>, String> {
+    for dep in ["yt-dlp", "ffmpeg", "deno", "whisper-cli"] {
+        let dep_name = dep.to_string();
+        let res = run_dep_download(dep, |stage, progress, message| {
+            let _ = app.emit(
+                "dependency:progress",
+                DependencyProgressEvent {
+                    name: dep_name.clone(),
+                    stage: stage.to_string(),
+                    progress,
+                    status: stage.to_string(),
+                    message: message.to_string(),
+                },
+            );
+        })
+        .await;
+        if let Err(err) = res {
+            let _ = app.emit(
+                "dependency:progress",
+                DependencyProgressEvent {
+                    name: dep.to_string(),
+                    stage: "error".into(),
+                    progress: 0,
+                    status: "error".into(),
+                    message: err.to_string(),
+                },
+            );
+        }
+    }
+    Ok(probe_all_binaries().await)
+}
+
+#[tauri::command]
 pub async fn detect_gpu_encoders() -> Result<Vec<GpuEncoderInfo>, String> {
     Ok(probe_gpus().await)
 }
@@ -112,21 +188,21 @@ pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
         std::process::Command::new("explorer")
             .arg(&open_target)
             .spawn()
-            .map_err(|e| format!("Gagal membuka Explorer: {e}"))?;
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
             .arg(&open_target)
             .spawn()
-            .map_err(|e| format!("Gagal membuka Finder: {e}"))?;
+            .map_err(|e| format!("Failed to open Finder: {e}"))?;
     }
     #[cfg(target_os = "linux")]
     {
         std::process::Command::new("xdg-open")
             .arg(&open_target)
             .spawn()
-            .map_err(|e| format!("Gagal membuka file manager: {e}"))?;
+            .map_err(|e| format!("Failed to open file manager: {e}"))?;
     }
     Ok(())
 }
@@ -151,7 +227,7 @@ pub fn save_cookies_from_file(
     file_path: String,
 ) -> Result<CookiesStatus, String> {
     let raw = fs::read_to_string(&file_path)
-        .map_err(|e| format!("Gagal membaca file cookies ({file_path}): {e}"))?;
+        .map_err(|e| format!("Failed to read cookies file ({file_path}): {e}"))?;
     save_and_validate_cookies(&state.db.cookies_path(), &raw).map_err(Into::into)
 }
 
@@ -311,7 +387,7 @@ pub async fn analyze_highlights(
         );
     };
 
-    emit_step(0, 12, "Mengambil metadata video & YouTube heatmap...");
+    emit_step(0, 12, "Fetching video metadata & YouTube heatmap...");
     let cookies = state.db.cookies_path();
     let cookies_opt = if cookies.is_file() {
         Some(cookies.as_path())
@@ -322,7 +398,7 @@ pub async fn analyze_highlights(
         .await
         .map_err(|e| e.to_string())?;
 
-    emit_step(1, 35, "Mengunduh subtitle & word-level timestamps...");
+    emit_step(1, 35, "Downloading subtitles & word-level timestamps...");
     let work_dir = state
         .db
         .temp_dir
@@ -335,7 +411,7 @@ pub async fn analyze_highlights(
             .orig_caption_code
             .clone()
             .or_else(|| metadata.subtitle_langs.first().cloned())
-            .unwrap_or_else(|| "id,en".to_string());
+            .unwrap_or_else(|| "en,id".to_string());
 
         let (srt_path, json3_path) = download_subtitles(&req.url, &sub_lang, &work_dir, cookies_opt)
             .await
@@ -353,12 +429,12 @@ pub async fn analyze_highlights(
 
     if srt_content.trim().is_empty() {
         return Err(
-            "Transkrip tidak ditemukan untuk video ini. Unggah file SRT atau aktifkan Whisper lokal."
+            "No transcript found for this video. Upload an SRT file or install local Whisper."
                 .into(),
         );
     }
 
-    emit_step(2, 55, "Memformat transkrip & memeriksa rentang analisis...");
+    emit_step(2, 55, "Formatting transcript & applying analysis range...");
     let cues = parse_srt(&srt_content);
     let range_filter = match (req.range_start.as_deref(), req.range_end.as_deref()) {
         (Some(s), Some(e)) => match (parse_srt_timestamp(s), parse_srt_timestamp(e)) {
@@ -370,7 +446,7 @@ pub async fn analyze_highlights(
     let formatted_transcript = format_transcript_for_ai(&cues, range_filter);
     let video_context = format!("{} — {}", metadata.title, metadata.channel);
 
-    emit_step(3, 75, "Menganalisis momen viral via AI (Locked Cuplik Prompt)...");
+    emit_step(3, 75, "Detecting viral highlights via AI (Locked Cuplik Prompt)...");
     let api_key = resolve_api_key(req.api_key, "ai_api_key");
     let cfg = AiRequestConfig {
         api_key,
@@ -408,7 +484,7 @@ pub async fn analyze_highlights(
     }
 
     let _ = fs::remove_dir_all(&work_dir);
-    emit_step(4, 100, "Analisis selesai! Highlight siap dikurasi.");
+    emit_step(4, 100, "Analysis complete! Highlights ready for curation.");
 
     Ok(AnalyzeResponse {
         metadata,
@@ -454,7 +530,7 @@ pub async fn start_batch_render(
     req: BatchRenderRequest,
 ) -> Result<usize, String> {
     if req.clips.is_empty() {
-        return Err("Pilih minimal 1 klip untuk dirender.".into());
+        return Err("Select at least 1 clip to render.".into());
     }
 
     let accepted = req.clips.len();
@@ -506,7 +582,7 @@ pub async fn start_batch_render(
 
             // Step A: Obtain source video segment
             let (input_path, start_offset) = if is_remote {
-                emit("Mengunduh segmen video 1080p...", 10, "rendering", None);
+                emit("Downloading 1080p video segment...", 10, "rendering", None);
                 let seg_out = work_dir.join("segment.mp4");
                 match download_video_section(
                     &req.source_url_or_path,
@@ -519,7 +595,7 @@ pub async fn start_batch_render(
                 {
                     Ok(p) => (p, None),
                     Err(e) => {
-                        emit(&format!("Gagal unduh segmen: {e}"), 0, "failed", None);
+                        emit(&format!("Segment download failed: {e}"), 0, "failed", None);
                         registry.unregister(&clip.job_id);
                         continue;
                     }
@@ -531,7 +607,7 @@ pub async fn start_batch_render(
             // Step B: Build adaptive ASS caption file if word timings exist
             let (out_w, out_h) = aspect_dimensions(&clip.style.ratio);
             let ass_path = if clip.style.caption_preset != "none" && !clip.words.is_empty() {
-                emit("Menyusun caption animasi ASS...", 22, "captions", None);
+                emit("Generating animated ASS captions...", 22, "captions", None);
                 let ass_content = build_ass_subtitle(&clip.words, &clip.style, out_w, out_h);
                 let p = work_dir.join("captions.ass");
                 if fs::write(&p, ass_content).is_ok() {
@@ -549,7 +625,7 @@ pub async fn start_batch_render(
             let output_video = out_dir.join(final_name);
 
             emit(
-                &format!("Merender video ({})...", chosen_enc.to_uppercase()),
+                &format!("Rendering video ({})...", chosen_enc.to_uppercase()),
                 28,
                 "rendering",
                 None,
@@ -582,10 +658,10 @@ pub async fn start_batch_render(
                 Ok(out_p) => {
                     let out_str = out_p.to_string_lossy().into_owned();
                     rendered_files.push(out_p);
-                    emit("Selesai · MP4 siap dipublikasikan", 100, "done", Some(out_str));
+                    emit("Completed · MP4 ready", 100, "done", Some(out_str));
                 }
                 Err(crate::error::StudioError::Cancelled) => {
-                    emit("Dibatalkan pengguna", 0, "failed", None);
+                    emit("Cancelled by user", 0, "failed", None);
                 }
                 Err(e) => {
                     emit(&format!("Error: {e}"), 0, "failed", None);

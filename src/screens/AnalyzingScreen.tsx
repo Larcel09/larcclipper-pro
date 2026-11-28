@@ -65,7 +65,7 @@ export function AnalyzingScreen() {
                   </div>
                   <div className="flex-1 text-sm font-semibold">{label}</div>
                   <span className="mono subtle" style={{ fontSize: 11.5 }}>
-                    {isDone ? '100%' : isRun ? 'Processing...' : 'Queued'}
+                    {isDone ? '100%' : isRun ? t('common.processing') : t('common.queued')}
                   </span>
                 </div>
               );
@@ -92,7 +92,7 @@ export function AnalyzingScreen() {
 
           {an.showLog && (
             <pre className="tech-log m-0">
-              {an.logs.length > 0 ? an.logs.join('\n') : '[rust-core] Menunggu event pipeline...'}
+              {an.logs.length > 0 ? an.logs.join('\n') : t('analyzing.waitingLog')}
             </pre>
           )}
         </div>

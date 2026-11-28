@@ -69,7 +69,7 @@ pub async fn fetch_video_metadata(
     }
 
     let ytdlp = resolve_binary("yt-dlp")
-        .ok_or_else(|| StudioError::Process("yt-dlp tidak ditemukan di PATH maupun folder binaries/.".into()))?;
+        .ok_or_else(|| StudioError::Process("yt-dlp not found. Download it in Settings → Dependencies.".into()))?;
 
     let mut cmd = Command::new(ytdlp);
     cmd.arg("--dump-single-json")
@@ -84,7 +84,7 @@ pub async fn fetch_video_metadata(
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(StudioError::Process(format!(
-            "yt-dlp gagal membaca metadata: {}",
+            "yt-dlp failed to fetch metadata: {}",
             err.lines().last().unwrap_or("unknown error")
         )));
     }
@@ -141,7 +141,7 @@ pub async fn fetch_video_metadata(
 pub async fn probe_local_video(path: &Path) -> StudioResult<VideoMetadata> {
     if !path.is_file() {
         return Err(StudioError::Validation(format!(
-            "File video lokal tidak ditemukan: {}",
+            "Local video file not found: {}",
             path.display()
         )));
     }
@@ -179,7 +179,7 @@ pub async fn probe_local_video(path: &Path) -> StudioResult<VideoMetadata> {
         url: path.to_string_lossy().into_owned(),
         source: "local".into(),
         title,
-        channel: "Upload Lokal".into(),
+        channel: "Local File".into(),
         duration_sec,
         thumbnail: String::new(),
         subtitle_langs: Vec::new(),
@@ -196,7 +196,7 @@ pub async fn download_subtitles(
     cookies_path: Option<&Path>,
 ) -> StudioResult<(Option<PathBuf>, Option<PathBuf>)> {
     let ytdlp = resolve_binary("yt-dlp")
-        .ok_or_else(|| StudioError::Process("yt-dlp tidak ditemukan.".into()))?;
+        .ok_or_else(|| StudioError::Process("yt-dlp not found. Download it in Settings → Dependencies.".into()))?;
     std::fs::create_dir_all(out_dir)?;
 
     let out_tpl = out_dir.join("sub.%(ext)s");
@@ -259,7 +259,7 @@ pub async fn download_video_section(
     cookies_path: Option<&Path>,
 ) -> StudioResult<PathBuf> {
     let ytdlp = resolve_binary("yt-dlp")
-        .ok_or_else(|| StudioError::Process("yt-dlp tidak ditemukan.".into()))?;
+        .ok_or_else(|| StudioError::Process("yt-dlp not found. Download it in Settings → Dependencies.".into()))?;
     if let Some(parent) = out_file.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -285,7 +285,7 @@ pub async fn download_video_section(
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(StudioError::Process(format!(
-            "Download segmen video gagal: {}",
+            "Video segment download failed: {}",
             err.lines().last().unwrap_or("unknown")
         )));
     }

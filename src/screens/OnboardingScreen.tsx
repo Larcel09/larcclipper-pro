@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, RefreshCw, Sparkles, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BrandMark } from '@/components/brand/BrandMark';
+import { DependenciesManager } from '@/components/settings/DependenciesManager';
 import { AI_PROVIDER_BASE_URLS } from '@/lib/defaults';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
@@ -13,17 +15,18 @@ export function OnboardingScreen() {
   const setLang = useStudioStore((s) => s.setLang);
   const patchOnboarding = useStudioStore((s) => s.patchOnboarding);
   const patchCreate = useStudioStore((s) => s.patchCreate);
-  const setRuntimeSnapshot = useStudioStore((s) => s.setRuntimeSnapshot);
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
 
+  const [fetchingModels, setFetchingModels] = useState(false);
+
   const providers = [
-    { id: 'gemini', name: 'Google Gemini', desc: 'Gratis tier via AI Studio' },
-    { id: 'openai', name: 'OpenAI', desc: 'GPT-4o / GPT-4.1' },
-    { id: 'openrouter', name: 'OpenRouter', desc: 'Multi-model + Fallback' },
-    { id: 'groq', name: 'Groq', desc: 'Inferensi super cepat' },
-    { id: 'ollama', name: 'Ollama Lokal', desc: '100% offline di PC' },
-    { id: 'custom', name: 'Custom Compatible', desc: 'Endpoint OpenAI lain' }
+    { id: 'gemini', name: t('onboarding.providers.gemini.name'), desc: t('onboarding.providers.gemini.desc') },
+    { id: 'openai', name: t('onboarding.providers.openai.name'), desc: t('onboarding.providers.openai.desc') },
+    { id: 'openrouter', name: t('onboarding.providers.openrouter.name'), desc: t('onboarding.providers.openrouter.desc') },
+    { id: 'groq', name: t('onboarding.providers.groq.name'), desc: t('onboarding.providers.groq.desc') },
+    { id: 'ollama', name: t('onboarding.providers.ollama.name'), desc: t('onboarding.providers.ollama.desc') },
+    { id: 'custom', name: t('onboarding.providers.custom.name'), desc: t('onboarding.providers.custom.desc') }
   ];
 
   return (
@@ -32,9 +35,9 @@ export function OnboardingScreen() {
         <div className="onboarding-card">
           <div className="onboarding-head">
             <div className="flex items-center gap-2">
-              <span className="badge badge-accent">Langkah {ob.step} / 5</span>
+              <span className="badge badge-accent">{t('onboarding.stepCounter', { n: ob.step })}</span>
               <span className="muted" style={{ fontSize: 12 }}>
-                Setup Awal LarcClipper Pro
+                {t('onboarding.setupSubtitle')}
               </span>
             </div>
             <div className="onboarding-dots">
@@ -57,22 +60,22 @@ export function OnboardingScreen() {
                 <div className="options-grid-2">
                   <button
                     type="button"
-                    className={`provider-card${lang === 'id' ? ' is-active' : ''}`}
-                    onClick={() => setLang('id')}
-                  >
-                    <strong>Bahasa Indonesia</strong>
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      Antarmuka standar Indonesia
-                    </span>
-                  </button>
-                  <button
-                    type="button"
                     className={`provider-card${lang === 'en' ? ' is-active' : ''}`}
                     onClick={() => setLang('en')}
                   >
                     <strong>English</strong>
                     <span className="muted" style={{ fontSize: 12 }}>
-                      International studio interface
+                      {t('onboarding.enOptionDesc')}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`provider-card${lang === 'id' ? ' is-active' : ''}`}
+                    onClick={() => setLang('id')}
+                  >
+                    <strong>Bahasa Indonesia</strong>
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      {t('onboarding.idOptionDesc')}
                     </span>
                   </button>
                 </div>
@@ -83,10 +86,7 @@ export function OnboardingScreen() {
                     checked={ob.termsAccepted}
                     onChange={(e) => patchOnboarding({ termsAccepted: e.target.checked })}
                   />
-                  <span style={{ fontSize: 13 }}>
-                    Saya memahami bahwa alat ini memproses media secara lokal menggunakan API key & cookies milik
-                    saya sendiri.
-                  </span>
+                  <span style={{ fontSize: 13 }}>{t('onboarding.termsCheckbox')}</span>
                 </label>
               </>
             )}
@@ -108,9 +108,11 @@ export function OnboardingScreen() {
                         patchOnboarding({
                           provider: p.id,
                           baseUrl: preset?.baseUrl ?? ob.baseUrl,
-                          model: preset?.defaultModel ?? ob.model,
+                          model: '',
+                          availableModels: [],
                           connTested: false
                         });
+                        patchCreate({ aiModel: '' });
                       }}
                     >
                       <strong style={{ fontSize: 13 }}>{p.name}</strong>
@@ -122,36 +124,38 @@ export function OnboardingScreen() {
                 </div>
                 <div className="options-grid-2">
                   <div className="field">
-                    <span className="field-label">API Key</span>
+                    <span className="field-label">{t('settings.apiKeyLabel')}</span>
                     <input
                       className="input mono"
                       type="password"
-                      placeholder="Masukkan API Key..."
+                      placeholder={t('settings.apiKeyPlaceholder')}
                       value={ob.apiKey}
                       onChange={(e) => patchOnboarding({ apiKey: e.target.value, connTested: false })}
                     />
                   </div>
                   <div className="field">
-                    <span className="field-label">Base URL</span>
+                    <span className="field-label">{t('settings.baseUrlLabel')}</span>
                     <input
                       className="input mono"
                       type="text"
+                      placeholder="https://api.openai.com/v1"
                       value={ob.baseUrl}
                       onChange={(e) => patchOnboarding({ baseUrl: e.target.value, connTested: false })}
                     />
                   </div>
                 </div>
-                <div className="flex items-end gap-3">
-                  <div className="field flex-1">
-                    <span className="field-label">Model AI</span>
+                <div className="flex items-end gap-3 flex-wrap">
+                  <div className="field flex-1" style={{ minWidth: 200 }}>
+                    <span className="field-label">{t('settings.modelLabel')}</span>
                     <select
                       className="select"
                       value={ob.model}
                       onChange={(e) => {
-                        patchOnboarding({ model: e.target.value });
+                        patchOnboarding({ model: e.target.value, connTested: false });
                         patchCreate({ aiModel: e.target.value });
                       }}
                     >
+                      <option value="">{t('create.selectModelPh')}</option>
                       {ob.availableModels.map((m) => (
                         <option key={m} value={m}>
                           {m}
@@ -162,28 +166,34 @@ export function OnboardingScreen() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-pill"
+                    disabled={fetchingModels}
                     onClick={async () => {
+                      setFetchingModels(true);
                       try {
                         const list = await studioApi.fetchAiModels({
                           apiKey: ob.apiKey,
                           baseUrl: ob.baseUrl
                         });
-                        if (list.length > 0) {
-                          patchOnboarding({ availableModels: list, model: list[0] });
-                          patchCreate({ aiModel: list[0] });
-                        }
-                        pushToast(`${list.length} model AI berhasil dimuat.`, 'success');
+                        patchOnboarding({
+                          availableModels: list,
+                          model: list[0] ?? ''
+                        });
+                        patchCreate({ aiModel: list[0] ?? '' });
+                        pushToast(t('create.modelsLoaded', { n: list.length }), 'success');
                       } catch (err) {
                         pushToast(String(err), 'danger');
+                      } finally {
+                        setFetchingModels(false);
                       }
                     }}
                   >
                     <RefreshCw size={14} />
-                    {t('onboarding.fetchModels')}
+                    {fetchingModels ? t('common.loading') : t('onboarding.fetchModels')}
                   </button>
                   <button
                     type="button"
                     className="btn btn-primary btn-pill"
+                    disabled={!ob.model.trim()}
                     onClick={async () => {
                       try {
                         await studioApi.saveSecretKey('ai_api_key', ob.apiKey);
@@ -193,7 +203,10 @@ export function OnboardingScreen() {
                         });
                         if (res.ok) {
                           patchOnboarding({ connTested: true });
-                          pushToast(`Koneksi AI berhasil diverifikasi (${res.latencyMs} ms)!`, 'success');
+                          pushToast(
+                            t('settings.connVerified', { model: ob.model, ms: res.latencyMs }),
+                            'success'
+                          );
                         }
                       } catch (err) {
                         pushToast(String(err), 'danger');
@@ -204,10 +217,10 @@ export function OnboardingScreen() {
                     {t('onboarding.testConn')}
                   </button>
                 </div>
-                {ob.connTested && (
+                {ob.connTested && ob.model && (
                   <div className="badge badge-success self-start">
                     <Check size={12} />
-                    Terhubung ke {ob.model}
+                    {ob.model}
                   </div>
                 )}
               </>
@@ -226,7 +239,7 @@ export function OnboardingScreen() {
                   onClick={async () => {
                     const picked = await studioApi.pickCookiesFile();
                     if (!picked) {
-                      pushToast('Pilih cookies.txt melalui aplikasi desktop Tauri.', 'info');
+                      pushToast(t('common.desktopRequired'), 'info');
                       return;
                     }
                     try {
@@ -240,85 +253,38 @@ export function OnboardingScreen() {
                   }}
                 >
                   <Upload size={26} style={{ color: 'var(--accent-text)' }} />
-                  <strong>Klik untuk memilih file cookies.txt</strong>
+                  <strong>{t('onboarding.dropCookiesTitle')}</strong>
                   <span className="muted" style={{ fontSize: 12 }}>
-                    Disimpan aman di AppData lokal dan hanya diteruskan ke yt-dlp.
+                    {t('onboarding.dropCookiesSub')}
                   </span>
                   {ob.cookiesLoaded && (
                     <span className="badge badge-success mt-1.5">
                       <Check size={12} />
-                      cookies.txt tervalidasi (1080p siap)
+                      {t('onboarding.cookiesValidatedBadge')}
                     </span>
                   )}
                 </div>
                 <div className="card-sub" style={{ fontSize: 12, lineHeight: 1.6 }}>
-                  <strong>Panduan Cepat 4 Langkah:</strong>
+                  <strong>{t('onboarding.cookiesGuideTitle')}</strong>
                   <br />
-                  1. Login YouTube di browser Chrome/Edge.
+                  {t('onboarding.cookiesGuide1')}
                   <br />
-                  2. Pasang ekstensi <em>Get cookies.txt LOCALLY</em>.
+                  {t('onboarding.cookiesGuide2')}
                   <br />
-                  3. Ekspor saat berada di halaman youtube.com.
+                  {t('onboarding.cookiesGuide3')}
                   <br />
-                  4. Unggah file ke sini tanpa logout dari akun YouTube tersebut.
+                  {t('onboarding.cookiesGuide4')}
                 </div>
               </>
             )}
 
             {ob.step === 4 && (
               <>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h1 className="h2">{t('onboarding.step4Title')}</h1>
-                    <p className="muted mt-1.5 mb-0">{t('onboarding.step4Desc')}</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm btn-pill"
-                    onClick={async () => {
-                      const [engines, gpuEncoders] = await Promise.all([
-                        studioApi.probeEngines(),
-                        studioApi.detectGpuEncoders()
-                      ]);
-                      setRuntimeSnapshot({ engines, gpuEncoders });
-                    }}
-                  >
-                    <RefreshCw size={13} />
-                    Pindai
-                  </button>
+                <div>
+                  <h1 className="h2">{t('onboarding.step4Title')}</h1>
+                  <p className="muted mt-1.5 mb-0">{t('onboarding.step4Desc')}</p>
                 </div>
-                {runtime.engines.length === 0 ? (
-                  <div className="state-box">
-                    <p className="muted text-sm m-0">
-                      Klik Pindai di dalam aplikasi desktop Tauri untuk memeriksa ketersediaan yt-dlp, FFmpeg, Deno, dan Whisper lokal.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="table-wrap">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Komponen Standalone</th>
-                          <th>Versi / Path</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {runtime.engines.map((eng) => (
-                          <tr key={eng.name}>
-                            <td><strong>{eng.name}</strong></td>
-                            <td className="mono">{eng.version || eng.path || '—'}</td>
-                            <td>
-                              <span className={`badge ${eng.available ? 'badge-success' : 'badge-warning'}`}>
-                                {eng.available ? 'Siap' : 'Belum Terpasang'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                <DependenciesManager compact />
               </>
             )}
 
@@ -330,8 +296,9 @@ export function OnboardingScreen() {
                   {t('onboarding.step5Desc')}
                 </p>
                 <div className="chip-row justify-center">
-                  <span className="badge badge-success">Tanpa Python Sidecar</span>
-                  {ob.model && <span className="badge badge-accent">{ob.model}</span>}
+                  <span className="badge badge-success">{t('onboarding.badgeNoPython')}</span>
+                  <span className="badge badge-accent">{t('onboarding.badgePortable')}</span>
+                  {ob.model && <span className="badge badge-info">{ob.model}</span>}
                   {runtime.gpuEncoders.some((g) => g.detected) && (
                     <span className="badge badge-info">
                       {runtime.gpuEncoders.find((g) => g.detected)?.name}
@@ -354,7 +321,7 @@ export function OnboardingScreen() {
             </button>
             <div className="flex items-center gap-2">
               <button type="button" className="btn btn-ghost btn-pill" onClick={() => navigate('create')}>
-                Lewati Setup
+                {t('onboarding.skipSetup')}
               </button>
               {ob.step < 5 ? (
                 <button
@@ -362,7 +329,7 @@ export function OnboardingScreen() {
                   className="btn btn-primary btn-pill"
                   onClick={() => patchOnboarding({ step: Math.min(5, ob.step + 1) })}
                 >
-                  Lanjut
+                  {t('onboarding.nextBtn')}
                   <ChevronRight size={14} />
                 </button>
               ) : (

@@ -1,4 +1,5 @@
 pub mod ai;
+#[cfg(not(test))]
 pub mod commands;
 pub mod error;
 pub mod media;
@@ -29,6 +30,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::probe_engines,
+            commands::get_binaries_dir,
+            commands::download_or_update_dependency,
+            commands::download_all_dependencies,
             commands::detect_gpu_encoders,
             commands::get_storage_stats,
             commands::clear_temp_cache,

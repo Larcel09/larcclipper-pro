@@ -15,13 +15,13 @@ pub async fn transcribe_with_whisper_cli(
 ) -> StudioResult<PathBuf> {
     let bin = resolve_binary("whisper-cli").ok_or_else(|| {
         StudioError::Process(
-            "whisper-cli tidak ditemukan. Unduh binary whisper.cpp ke folder bin/ untuk transkripsi lokal offline."
+            "whisper-cli not found. Download it in Settings → Dependencies for offline transcription."
                 .into(),
         )
     })?;
     if !model_path.is_file() {
         return Err(StudioError::Validation(format!(
-            "Model Whisper GGML belum tersedia di {}",
+            "Whisper GGML model not found at {}",
             model_path.display()
         )));
     }
@@ -43,7 +43,7 @@ pub async fn transcribe_with_whisper_cli(
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(StudioError::Process(format!(
-            "Whisper lokal gagal: {}",
+            "Local Whisper failed: {}",
             err.lines().last().unwrap_or("unknown")
         )));
     }

@@ -62,8 +62,9 @@ const TEST_CLIPS: ClipItem[] = [
 ];
 
 describe('useStudioStore — Clean Boot & Studio Workflows', () => {
-  it('boots cleanly with zero preloaded dummy data or credentials', () => {
+  it('boots cleanly in English with zero preloaded dummy data, credentials, or AI models', () => {
     const s = useStudioStore.getState();
+    expect(s.lang).toBe('en');
     expect(s.projects).toEqual([]);
     expect(s.highlights).toEqual([]);
     expect(s.clips).toEqual([]);
@@ -71,7 +72,10 @@ describe('useStudioStore — Clean Boot & Studio Workflows', () => {
     expect(s.calendarPosts).toEqual([]);
     expect(s.replizAccounts).toEqual([]);
     expect(s.create.url).toBe('');
+    expect(s.create.aiModel).toBe('');
     expect(s.onboarding.apiKey).toBe('');
+    expect(s.onboarding.model).toBe('');
+    expect(s.onboarding.availableModels).toEqual([]);
   });
 
   describe('workflow state transitions (with isolated test fixtures)', () => {

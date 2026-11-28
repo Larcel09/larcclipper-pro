@@ -57,6 +57,7 @@ export function App() {
   const setBrandKits = useStudioStore((s) => s.setBrandKits);
   const applyRenderProgressEvent = useStudioStore((s) => s.applyRenderProgressEvent);
   const applyPipelineProgressEvent = useStudioStore((s) => s.applyPipelineProgressEvent);
+  const applyDependencyProgressEvent = useStudioStore((s) => s.applyDependencyProgressEvent);
 
   useEffect(() => {
     if (!studioApi.isTauriRuntime()) return;
@@ -65,16 +66,18 @@ export function App() {
 
     Promise.all([
       studioApi.probeEngines(),
+      studioApi.getBinariesDir(),
       studioApi.detectGpuEncoders(),
       studioApi.getCookiesStatus(),
       studioApi.getStorageStats(),
       studioApi.dbListProjects(),
       studioApi.dbListBrandKits()
     ])
-      .then(([engines, gpuEncoders, cookies, stats, dbProjects, dbKits]) => {
+      .then(([engines, binariesDir, gpuEncoders, cookies, stats, dbProjects, dbKits]) => {
         if (!active) return;
         setRuntimeSnapshot({
           isNative: true,
+          binariesDir,
           engines,
           gpuEncoders,
           cookiesMessage: cookies.message
@@ -118,7 +121,8 @@ export function App() {
 
     const unlistenPromises = [
       studioApi.onRenderProgress((ev) => applyRenderProgressEvent(ev)),
-      studioApi.onPipelineProgress((ev) => applyPipelineProgressEvent(ev))
+      studioApi.onPipelineProgress((ev) => applyPipelineProgressEvent(ev)),
+      studioApi.onDependencyProgress((ev) => applyDependencyProgressEvent(ev))
     ];
 
     return () => {
@@ -133,7 +137,8 @@ export function App() {
     setProjects,
     setBrandKits,
     applyRenderProgressEvent,
-    applyPipelineProgressEvent
+    applyPipelineProgressEvent,
+    applyDependencyProgressEvent
   ]);
 
   useEffect(() => {

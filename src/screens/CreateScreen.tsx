@@ -8,6 +8,7 @@ import {
   Minus,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Upload,
@@ -55,9 +56,9 @@ export function CreateScreen() {
   const onboarding = useStudioStore((s) => s.onboarding);
   const fallbackChain = useStudioStore((s) => s.settingsUi.fallbackChain);
   const customPrompt = useStudioStore((s) => s.settingsPromptOverride);
-  const lang = useStudioStore((s) => s.lang);
   const projects = useStudioStore((s) => s.projects);
   const patchCreate = useStudioStore((s) => s.patchCreate);
+  const patchOnboarding = useStudioStore((s) => s.patchOnboarding);
   const startAnalyzing = useStudioStore((s) => s.startAnalyzing);
   const setHighlightsResult = useStudioStore((s) => s.setHighlightsResult);
   const addProject = useStudioStore((s) => s.addProject);
@@ -65,8 +66,8 @@ export function CreateScreen() {
   const pushToast = useStudioStore((s) => s.pushToast);
   const fileRef = useRef<HTMLInputElement>(null);
   const [loadingMeta, setLoadingMeta] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
 
-  const isEn = lang === 'en';
   const meta = c.metadata;
 
   const sourceTabs: { id: SourceTab; label: string; icon: typeof Youtube }[] = [
@@ -83,16 +84,33 @@ export function CreateScreen() {
       ? t('create.gdrivePlaceholder')
       : t('create.urlPlaceholder');
 
+  const handleFetchModels = async () => {
+    setFetchingModels(true);
+    try {
+      const list = await studioApi.fetchAiModels({
+        apiKey: onboarding.apiKey || undefined,
+        baseUrl: onboarding.baseUrl
+      });
+      patchOnboarding({
+        availableModels: list,
+        model: onboarding.model || list[0] || ''
+      });
+      if (!c.aiModel && list.length > 0) {
+        patchCreate({ aiModel: list[0] });
+      }
+      pushToast(t('create.modelsLoaded', { n: list.length }), 'success');
+    } catch (err) {
+      pushToast(String(err), 'danger');
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
   const handleFetchMetadata = async (targetUrl?: string) => {
     const u = (targetUrl ?? c.url).trim();
     if (!u) return;
     if (!studioApi.isTauriRuntime()) {
-      pushToast(
-        isEn
-          ? 'Run inside desktop app (Tauri) to fetch live video metadata.'
-          : 'Jalankan di aplikasi desktop (Tauri) untuk mengambil metadata video langsung.',
-        'info'
-      );
+      pushToast(t('common.desktopRequired'), 'info');
       return;
     }
     setLoadingMeta(true);
@@ -100,7 +118,7 @@ export function CreateScreen() {
       const m = await studioApi.fetchVideoMetadata(u);
       if (m) {
         patchCreate({ metadata: m });
-        pushToast(isEn ? 'Video metadata loaded.' : 'Metadata video berhasil dimuat.', 'success');
+        pushToast(t('create.metaLoaded'), 'success');
       }
     } catch (err) {
       pushToast(String(err), 'danger');
@@ -112,21 +130,16 @@ export function CreateScreen() {
   const handleAnalyze = async () => {
     const target = c.sourceTab === 'local' ? c.localFileName.trim() : c.url.trim();
     if (!target) {
-      pushToast(
-        isEn
-          ? 'Please enter a video URL or select a local video file first.'
-          : 'Masukkan tautan video atau pilih file video lokal terlebih dahulu.',
-        'danger'
-      );
+      pushToast(t('create.errNoSource'), 'danger');
+      return;
+    }
+    const chosenModel = (c.aiModel || onboarding.model).trim();
+    if (!chosenModel) {
+      pushToast(t('create.errNoModel'), 'danger');
       return;
     }
     if (!studioApi.isTauriRuntime()) {
-      pushToast(
-        isEn
-          ? 'Launch the Tauri desktop app (`npm run tauri:dev`) to run local AI analysis.'
-          : 'Jalankan aplikasi desktop Tauri (`npm run tauri:dev`) untuk memulai analisis AI lokal.',
-        'info'
-      );
+      pushToast(t('common.desktopRequired'), 'info');
       return;
     }
     startAnalyzing();
@@ -135,10 +148,11 @@ export function CreateScreen() {
         url: target,
         apiKey: onboarding.apiKey || null,
         baseUrl: onboarding.baseUrl,
-        model: c.aiModel || onboarding.model,
+        model: chosenModel,
         fallbackModels: fallbackChain,
         numClips: c.clipCountMode === 'auto' ? 6 : c.clipCount,
-        outputLanguage: c.outputLang === 'auto' ? 'Same as video' : c.outputLang === 'id' ? 'Indonesian' : 'English',
+        outputLanguage:
+          c.outputLang === 'auto' ? 'Same as video' : c.outputLang === 'id' ? 'Indonesian' : 'English',
         durationPreset: c.durationPreset,
         userDirection: c.direction.trim() || null,
         customTemplate: customPrompt.trim() || null,
@@ -173,9 +187,7 @@ export function CreateScreen() {
         createdAt
       });
       pushToast(
-        isEn
-          ? `${res.highlights.length} highlights found via ${res.modelUsed}!`
-          : `${res.highlights.length} highlight ditemukan via ${res.modelUsed}!`,
+        t('create.highlightsFound', { n: res.highlights.length, model: res.modelUsed }),
         'success'
       );
       navigate('highlights');
@@ -290,7 +302,7 @@ export function CreateScreen() {
               onClick={() => void handleFetchMetadata()}
             >
               <Search size={13} />
-              {loadingMeta ? '...' : isEn ? 'Check' : 'Cek'}
+              {loadingMeta ? '...' : t('common.check')}
             </button>
             <button
               type="button"
@@ -312,7 +324,7 @@ export function CreateScreen() {
           </div>
         )}
 
-        {/* Dynamic Video Metadata Card (only shown when real metadata is fetched) */}
+        {/* Dynamic Video Metadata Card */}
         {meta && (
           <div className="cuplik-video-card">
             <div className="cuplik-video-thumb">
@@ -402,7 +414,7 @@ export function CreateScreen() {
                   patchCreate({ clipCountMode: c.clipCountMode === 'auto' ? 'custom' : 'auto' })
                 }
               >
-                {c.clipCountMode === 'auto' ? 'Auto (AI)' : `${c.clipCount} clips`}
+                {c.clipCountMode === 'auto' ? t('create.durAuto') : `${c.clipCount} ${t('create.clipsUnit')}`}
               </button>
               <button
                 type="button"
@@ -428,21 +440,35 @@ export function CreateScreen() {
               onChange={(e) => patchCreate({ outputLang: e.target.value as OutputLang })}
             >
               <option value="auto">{t('create.langSame')}</option>
-              <option value="id">{t('create.langId')}</option>
               <option value="en">{t('create.langEn')}</option>
+              <option value="id">{t('create.langId')}</option>
             </select>
           </div>
 
           <div className="field">
             <label className="field-label" htmlFor="create-ai-model">
-              {t('create.aiModel')}
+              <span>{t('create.aiModel')}</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ height: 20, padding: '0 6px', fontSize: 11 }}
+                disabled={fetchingModels}
+                onClick={() => void handleFetchModels()}
+              >
+                <RefreshCw size={11} />
+                {fetchingModels ? '...' : t('create.fetchBtn')}
+              </button>
             </label>
             <select
               id="create-ai-model"
               className="select select-pill"
               value={c.aiModel}
-              onChange={(e) => patchCreate({ aiModel: e.target.value })}
+              onChange={(e) => {
+                patchCreate({ aiModel: e.target.value });
+                patchOnboarding({ model: e.target.value });
+              }}
             >
+              <option value="">{t('create.selectModelPh')}</option>
               {onboarding.availableModels.map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -558,7 +584,7 @@ export function CreateScreen() {
           </button>
         </div>
 
-        {/* Recent Projects Strip (only shown when real projects exist) */}
+        {/* Recent Projects Strip */}
         {projects.length > 0 && (
           <div className="flex flex-col gap-3 mt-1">
             <div className="flex items-center justify-between">
@@ -597,7 +623,7 @@ export function CreateScreen() {
                       {p.title}
                     </div>
                     <div className="muted" style={{ fontSize: 11 }}>
-                      {p.channel} · {p.clipsCount} clips
+                      {p.channel} · {p.clipsCount} {t('create.clipsUnit')}
                     </div>
                   </div>
                 </button>

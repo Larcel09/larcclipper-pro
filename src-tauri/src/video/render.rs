@@ -68,8 +68,7 @@ where
 {
     let ffmpeg = resolve_binary("ffmpeg").ok_or_else(|| {
         StudioError::Process(
-            "FFmpeg tidak ditemukan. Pasang FFmpeg di PATH atau folder binaries/ untuk merender."
-                .into(),
+            "FFmpeg not found. Download it in Settings → Dependencies to enable rendering.".into(),
         )
     })?;
 
@@ -88,7 +87,7 @@ where
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| StudioError::Process("Gagal membuka stdout FFmpeg".into()))?;
+        .ok_or_else(|| StudioError::Process("Failed to open FFmpeg stdout".into()))?;
     let mut lines = BufReader::new(stdout).lines();
 
     let total_dur = spec.duration_sec.max(1.0);
@@ -110,7 +109,7 @@ where
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(StudioError::Process(format!(
-            "FFmpeg render gagal: {}",
+            "FFmpeg render failed: {}",
             stderr.lines().last().unwrap_or("unknown error")
         )));
     }
@@ -126,10 +125,10 @@ pub async fn merge_clips_compilation(
     temp_dir: &Path,
 ) -> StudioResult<PathBuf> {
     if clip_paths.is_empty() {
-        return Err(StudioError::Validation("Tidak ada klip untuk digabungkan.".into()));
+        return Err(StudioError::Validation("No clips provided to merge.".into()));
     }
     let ffmpeg = resolve_binary("ffmpeg")
-        .ok_or_else(|| StudioError::Process("FFmpeg tidak ditemukan.".into()))?;
+        .ok_or_else(|| StudioError::Process("FFmpeg not found.".into()))?;
 
     fs::create_dir_all(temp_dir)?;
     if let Some(parent) = output_path.parent() {
@@ -157,7 +156,7 @@ pub async fn merge_clips_compilation(
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(StudioError::Process(format!(
-            "Merge compilation gagal: {}",
+            "Merge compilation failed: {}",
             err.lines().last().unwrap_or("unknown")
         )));
     }
@@ -167,7 +166,7 @@ pub async fn merge_clips_compilation(
 /// Packages rendered clips into a single downloadable `.zip` archive cleanly in pure Rust.
 pub fn export_clips_as_zip(clip_paths: &[PathBuf], zip_path: &Path) -> StudioResult<PathBuf> {
     if clip_paths.is_empty() {
-        return Err(StudioError::Validation("Daftar klip ZIP kosong.".into()));
+        return Err(StudioError::Validation("ZIP clip list is empty.".into()));
     }
     if let Some(parent) = zip_path.parent() {
         fs::create_dir_all(parent)?;

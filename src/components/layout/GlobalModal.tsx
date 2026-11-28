@@ -1,8 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useStudioStore } from '@/store/useStudioStore';
 
 export function GlobalModal() {
+  const { t } = useTranslation();
   const modal = useStudioStore((s) => s.modal);
   const closeModal = useStudioStore((s) => s.closeModal);
 
@@ -15,7 +17,7 @@ export function GlobalModal() {
             <div className="modal-header">
               <Dialog.Title className="h3">{modal.title}</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="btn btn-ghost btn-icon" aria-label="Close">
+                <button type="button" className="btn btn-ghost btn-icon" aria-label={t('common.close')}>
                   <X className="lc-icon" />
                 </button>
               </Dialog.Close>
@@ -25,7 +27,7 @@ export function GlobalModal() {
             </div>
             <div className="modal-footer">
               <button type="button" className="btn btn-secondary btn-pill" onClick={closeModal}>
-                {modal.cancelLabel ?? 'Batal'}
+                {modal.cancelLabel ?? t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -35,7 +37,7 @@ export function GlobalModal() {
                   closeModal();
                 }}
               >
-                {modal.confirmLabel ?? 'Konfirmasi'}
+                {modal.confirmLabel ?? t('common.confirm')}
               </button>
             </div>
           </Dialog.Content>

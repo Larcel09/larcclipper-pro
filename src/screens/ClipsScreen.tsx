@@ -71,7 +71,7 @@ export function ClipsScreen() {
                   className="btn btn-secondary btn-sm btn-pill"
                   onClick={async () => {
                     const zipDest = await studioApi.pickZipSavePath('LarcClipper_Selected.zip');
-                    if (zipDest) pushToast(`Menyiapkan ZIP di ${zipDest}...`, 'info');
+                    if (zipDest) pushToast(t('render.zipPreparing', { path: zipDest }), 'info');
                   }}
                 >
                   <Download size={14} />
@@ -127,11 +127,9 @@ export function ClipsScreen() {
             <div className="state-icon">
               <Film size={22} />
             </div>
-            <strong>{lang === 'en' ? 'No rendered clips yet' : 'Belum ada clip yang dirender'}</strong>
+            <strong>{t('clips.emptyTitle')}</strong>
             <span className="muted" style={{ fontSize: 12.5 }}>
-              {lang === 'en'
-                ? 'Analyze and render highlights from Create to see your finished vertical clips here.'
-                : 'Analisa dan render highlight di menu Buat untuk melihat hasil clip vertikal Anda di sini.'}
+              {t('clips.emptyDesc')}
             </span>
             <button type="button" className="btn btn-primary btn-sm btn-pill" onClick={() => navigate('create')}>
               {t('create.title')}
@@ -284,7 +282,7 @@ export function ClipsScreen() {
                             apiKey: onboarding.apiKey || undefined
                           });
                           updateClip(activeClip.id, { socialDesc: res.description });
-                          pushToast('Caption sosial diperbarui oleh AI.', 'success');
+                          pushToast(t('clips.aiGeneratedToast'), 'success');
                         } catch (err) {
                           pushToast(String(err), 'danger');
                         }
@@ -329,9 +327,7 @@ export function ClipsScreen() {
                   {replizAccounts.length === 0 ? (
                     <div className="card-sub flex items-center justify-between gap-2">
                       <span className="muted" style={{ fontSize: 12 }}>
-                        {lang === 'en'
-                          ? 'No Repliz accounts connected yet.'
-                          : 'Belum ada akun Repliz yang terhubung.'}
+                        {t('clips.noReplizAccounts')}
                       </span>
                       <button
                         type="button"
@@ -391,7 +387,7 @@ export function ClipsScreen() {
                   onClick={() => {
                     updateClip(activeClip.id, { status: 'posted' });
                     setClipDrawerId(null);
-                    pushToast('Status clip ditandai terposting.', 'success');
+                    pushToast(t('clips.markedPosted'), 'success');
                   }}
                 >
                   <Send size={14} />
@@ -403,7 +399,7 @@ export function ClipsScreen() {
                   onClick={() => {
                     updateClip(activeClip.id, { status: 'scheduled' });
                     setClipDrawerId(null);
-                    pushToast('Clip dijadwalkan.', 'success');
+                    pushToast(t('clips.markedScheduled'), 'success');
                   }}
                 >
                   <Calendar size={14} />

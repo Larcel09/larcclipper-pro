@@ -31,10 +31,10 @@ pub fn validate_cookies_content(content: &str) -> (bool, Vec<String>, String) {
         (
             false,
             found,
-            "Invalid cookies.txt — tidak ditemukan cookie autentikasi YouTube (SID, HSID, SSID, APISID, SAPISID, LOGIN_INFO).".into(),
+            "Invalid cookies.txt — missing YouTube authentication cookies (SID, HSID, SSID, APISID, SAPISID, LOGIN_INFO).".into(),
         )
     } else {
-        (true, found, "Cookies YouTube aktif & tervalidasi (1080p siap).".into())
+        (true, found, "YouTube cookies active & validated (1080p ready).".into())
     }
 }
 
@@ -45,7 +45,7 @@ pub fn inspect_cookies_file(path: &Path) -> CookiesStatus {
             valid: false,
             path: path_str,
             found_keys: Vec::new(),
-            message: "cookies.txt belum diunggah (maks 480p tanpa cookies).".into(),
+            message: "cookies.txt not uploaded yet (480p cap without cookies).".into(),
         };
     }
     match fs::read_to_string(path) {
@@ -62,7 +62,7 @@ pub fn inspect_cookies_file(path: &Path) -> CookiesStatus {
             valid: false,
             path: path_str,
             found_keys: Vec::new(),
-            message: format!("Gagal membaca cookies.txt: {e}"),
+            message: format!("Failed to read cookies.txt: {e}"),
         },
     }
 }

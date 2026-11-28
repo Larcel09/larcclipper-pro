@@ -1,17 +1,18 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Folder, Layers, RefreshCw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 
 export function QueueDrawer() {
   const { t } = useTranslation();
   const open = useStudioStore((s) => s.queueDrawerOpen);
   const queue = useStudioStore((s) => s.queue);
+  const outputFolder = useStudioStore((s) => s.renderConfig.outputFolder);
   const setOpen = useStudioStore((s) => s.setQueueDrawerOpen);
   const navigate = useStudioStore((s) => s.navigate);
   const retryJob = useStudioStore((s) => s.retryQueueJob);
   const clearDone = useStudioStore((s) => s.clearCompletedJobs);
-  const pushToast = useStudioStore((s) => s.pushToast);
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -24,7 +25,7 @@ export function QueueDrawer() {
               <Dialog.Title className="h3">{t('queueDrawer.title')}</Dialog.Title>
             </div>
             <Dialog.Close asChild>
-              <button type="button" className="btn btn-ghost btn-icon" aria-label="Close">
+              <button type="button" className="btn btn-ghost btn-icon" aria-label={t('common.close')}>
                 <X className="lc-icon" />
               </button>
             </Dialog.Close>
@@ -77,7 +78,7 @@ export function QueueDrawer() {
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm btn-pill"
-                            onClick={() => pushToast(`Membuka folder output: ${job.title}`, 'info')}
+                            onClick={() => void studioApi.openFolder(outputFolder)}
                           >
                             <Folder size={13} />
                             {t('render.openFolder')}

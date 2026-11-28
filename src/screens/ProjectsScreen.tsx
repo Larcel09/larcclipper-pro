@@ -5,7 +5,6 @@ import { useStudioStore, type StudioState } from '@/store/useStudioStore';
 
 export function ProjectsScreen() {
   const { t } = useTranslation();
-  const lang = useStudioStore((s) => s.lang);
   const projects = useStudioStore((s) => s.projects);
   const pf = useStudioStore((s) => s.projectFilter);
   const patchProjectFilter = useStudioStore((s) => s.patchProjectFilter);
@@ -91,11 +90,9 @@ export function ProjectsScreen() {
             <div className="state-icon">
               <Film size={22} />
             </div>
-            <strong>{lang === 'en' ? 'No projects yet' : 'Belum ada proyek tersimpan'}</strong>
+            <strong>{t('projects.emptyTitle')}</strong>
             <span className="muted" style={{ fontSize: 12.5 }}>
-              {lang === 'en'
-                ? 'Analyze your first video from Create to build your local project library.'
-                : 'Mulai analisis video pertama dari menu Buat untuk menyimpan riwayat proyek di sini.'}
+              {t('projects.emptyDesc')}
             </span>
             <button type="button" className="btn btn-primary btn-sm btn-pill" onClick={() => navigate('create')}>
               {t('create.title')}
@@ -158,11 +155,11 @@ export function ProjectsScreen() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Proyek</th>
-                  <th>Sumber</th>
-                  <th>Durasi</th>
-                  <th>Progress</th>
-                  <th>Tanggal</th>
+                  <th>{t('projects.colProject')}</th>
+                  <th>{t('projects.colSource')}</th>
+                  <th>{t('projects.colDuration')}</th>
+                  <th>{t('projects.colProgress')}</th>
+                  <th>{t('projects.colDate')}</th>
                 </tr>
               </thead>
               <tbody>

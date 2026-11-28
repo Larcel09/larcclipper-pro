@@ -140,6 +140,17 @@ pub struct BinaryStatus {
     pub available: bool,
     pub path: Option<String>,
     pub version: Option<String>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DependencyProgressEvent {
+    pub name: String,
+    pub stage: String,
+    pub progress: u8,
+    pub status: String, // "downloading" | "extracting" | "done" | "error"
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

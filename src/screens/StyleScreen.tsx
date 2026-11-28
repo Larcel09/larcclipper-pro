@@ -20,7 +20,6 @@ import type { AspectRatio, CaptionCase, HookDuration, ReframeMode } from '@/type
 
 export function StyleScreen() {
   const { t } = useTranslation();
-  const lang = useStudioStore((s) => s.lang);
   const highlights = useStudioStore((s) => s.highlights);
   const metadata = useStudioStore((s) => s.create.metadata);
   const styleScope = useStudioStore((s) => s.styleScope);
@@ -43,7 +42,6 @@ export function StyleScreen() {
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
 
-  const isEn = lang === 'en';
   const selectedClips = highlights.filter((h) => h.selected);
   const activeClip =
     selectedClips.find((h) => h.id === activeStyleClipId) ?? selectedClips[0] ?? highlights[0] ?? null;
@@ -59,46 +57,36 @@ export function StyleScreen() {
       id: 'speaker',
       icon: User,
       title: t('style.modeSpeaker'),
-      speed: isEn ? 'Active Speaker + Smooth Cam' : 'Active Speaker + Kamera Halus',
-      desc: isEn
-        ? 'Automatically locks onto and tracks the active speaker in vertical framing.'
-        : 'Mengunci wajah pembicara aktif ke tengah potret secara otomatis.'
+      speed: t('style.modeSpeakerSpeed'),
+      desc: t('style.modeSpeakerDesc')
     },
     {
       id: 'center_blur',
       icon: Smartphone,
       title: t('style.modeCenterBlur'),
-      speed: isEn ? 'Fast' : 'Cepat',
-      desc: isEn
-        ? 'Full frame centered with an ambient blurred background fill.'
-        : 'Bingkai utuh di tengah dengan latar blur ambient yang elegan.'
+      speed: t('style.modeFast'),
+      desc: t('style.modeCenterBlurDesc')
     },
     {
       id: 'center_black',
       icon: Smartphone,
       title: t('style.modeCenterBlack'),
-      speed: isEn ? 'Fast' : 'Cepat',
-      desc: isEn
-        ? 'Full frame centered with crisp top and bottom black letterbox bars.'
-        : 'Bingkai utuh di tengah dengan bar hitam atas dan bawah.'
+      speed: t('style.modeFast'),
+      desc: t('style.modeCenterBlackDesc')
     },
     {
       id: 'split',
       icon: Layers,
       title: t('style.modeSplit'),
-      speed: '2-Speaker / Stream',
-      desc: isEn
-        ? 'Facecam or first host on top, gameplay or second speaker below.'
-        : 'Facecam di bagian atas dan gameplay/pembicara kedua di bawah.'
+      speed: t('style.modeSplitSpeed'),
+      desc: t('style.modeSplitDesc')
     },
     {
       id: 'pip',
       icon: Monitor,
       title: t('style.modePip'),
-      speed: 'Streamer',
-      desc: isEn
-        ? 'Full main canvas with a crisp facecam overlay in your chosen corner.'
-        : 'Video utama penuh dengan webcam kecil di sudut pilihan.'
+      speed: t('style.modePipSpeed'),
+      desc: t('style.modePipDesc')
     }
   ];
 
@@ -137,7 +125,7 @@ export function StyleScreen() {
         onChange={(e) => {
           const kit = brandKits.find((k) => k.id === e.target.value);
           applyBrandKit(e.target.value);
-          if (kit) pushToast(`Brand Kit "${kit.name}" diterapkan!`, 'success');
+          if (kit) pushToast(t('style.kitApplied', { name: kit.name }), 'success');
         }}
       >
         {brandKits.map((bk) => (
@@ -197,7 +185,7 @@ export function StyleScreen() {
               </div>
               <div className="flex items-center gap-2">
                 {hasOverride && styleScope === 'one' && (
-                  <span className="badge badge-warning">Override</span>
+                  <span className="badge badge-warning">{t('style.overrideBadge')}</span>
                 )}
                 <button
                   type="button"
@@ -313,7 +301,7 @@ export function StyleScreen() {
                   <div className="card-sub flex flex-col gap-2">
                     <div className="flex items-center justify-between">
                       <strong style={{ fontSize: 12 }}>{t('style.speakerOverrideTitle')}</strong>
-                      <span className="badge badge-accent">Camera Override</span>
+                      <span className="badge badge-accent">{t('style.speakerOverrideBadge')}</span>
                     </div>
                     <div className="chip-row">
                       {(
@@ -483,9 +471,9 @@ export function StyleScreen() {
                       patchActiveStyle({ translateLang: e.target.value as 'none' | 'en' | 'id' })
                     }
                   >
-                    <option value="none">{isEn ? 'Original Video Language' : 'Bahasa Asli Video'}</option>
-                    <option value="en">English</option>
-                    <option value="id">Bahasa Indonesia</option>
+                    <option value="none">{t('style.origVideoLang')}</option>
+                    <option value="en">{t('create.langEn')}</option>
+                    <option value="id">{t('create.langId')}</option>
                   </select>
                 </div>
               </>
@@ -606,7 +594,7 @@ export function StyleScreen() {
                     <input
                       id="st-bgm"
                       className="input input-sm mono"
-                      placeholder={isEn ? 'Path to .mp3 / .wav (optional)' : 'Path file .mp3 / .wav (opsional)'}
+                      placeholder={t('style.bgmPlaceholder')}
                       value={st.bgmName}
                       onChange={(e) => patchActiveStyle({ bgmName: e.target.value })}
                     />
@@ -645,14 +633,14 @@ export function StyleScreen() {
                     <input
                       id="st-sfx"
                       className="input input-sm mono"
-                      placeholder={isEn ? 'Path to hook .wav / .mp3 (optional)' : 'Path file SFX .wav / .mp3 (opsional)'}
+                      placeholder={t('style.sfxPlaceholder')}
                       value={st.sfxName}
                       onChange={(e) => patchActiveStyle({ sfxName: e.target.value })}
                     />
                   </div>
                   <div className="field">
                     <div className="field-label">
-                      <span>Volume SFX</span>
+                      <span>{t('style.sfxVol')}</span>
                       <span className="mono">{st.sfxVolume}%</span>
                     </div>
                     <input
@@ -699,7 +687,7 @@ export function StyleScreen() {
                 checked={showFaceBoxes}
                 onChange={(e) => setShowFaceBoxes(e.target.checked)}
               />
-              <span>Face Box</span>
+              <span>{t('style.faceBox')}</span>
             </label>
           </div>
 

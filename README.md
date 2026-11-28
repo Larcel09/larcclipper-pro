@@ -47,11 +47,7 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 
 - **Node.js** 20+ & **npm**
 - **Rust** toolchain (`rustup`, `cargo`)
-- Standalone media tools placed in system `PATH` or app `binaries/` folder for full local processing:
-  - `ffmpeg` & `ffprobe` (video reframing, ASS burn-in, GPU encoding)
-  - `yt-dlp` (metadata, heatmap, subtitle & segment downloads)
-  - `deno` (optional JS runtime for `yt-dlp`)
-  - `whisper-cli` + GGML model (optional offline transcription for local files)
+- **Zero Bundled Heavy Binaries (Portable Release)**: Core media tools (`yt-dlp`, `ffmpeg` + `ffprobe`, `deno`, `whisper-cli`) are **not** bundled into the executable so release builds remain lightweight portable `.exe` binaries. Download or update them on demand directly from **Settings → Dependencies (Portable)** or **Setup Wizard Step 4** into the local `binaries/` folder next to the executable.
 
 ---
 
@@ -70,7 +66,10 @@ npm run tauri:dev
 # Production frontend typecheck + bundle
 npm run build
 
-# Build native desktop installer
+# Build lightweight portable .exe (src-tauri/target/release/larcclipper-pro.exe)
+npm run build:portable
+
+# Build optional NSIS installer
 npm run tauri:build
 ```
 

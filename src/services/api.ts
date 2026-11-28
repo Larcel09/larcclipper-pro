@@ -16,6 +16,15 @@ export interface BinaryStatusDto {
   available: boolean;
   path: string | null;
   version: string | null;
+  source: 'portable' | 'appdata' | 'path' | 'missing' | string;
+}
+
+export interface DependencyProgressEventDto {
+  name: string;
+  stage: string;
+  progress: number;
+  status: 'downloading' | 'extracting' | 'done' | 'error' | string;
+  message: string;
 }
 
 export interface GpuEncoderDto {
@@ -122,6 +131,9 @@ export interface StudioEngineApi {
   openFolder(path: string): Promise<void>;
 
   probeEngines(): Promise<BinaryStatusDto[]>;
+  getBinariesDir(): Promise<string>;
+  downloadOrUpdateDependency(name: string): Promise<BinaryStatusDto[]>;
+  downloadAllDependencies(): Promise<BinaryStatusDto[]>;
   detectGpuEncoders(): Promise<GpuEncoderDto[]>;
   getCookiesStatus(): Promise<CookiesStatusDto>;
   saveCookiesFromFile(filePath: string): Promise<CookiesStatusDto>;
@@ -204,6 +216,7 @@ export interface StudioEngineApi {
 
   onRenderProgress(cb: (ev: RenderJobEventDto) => void): Promise<UnlistenFn>;
   onPipelineProgress(cb: (ev: PipelineProgressEventDto) => void): Promise<UnlistenFn>;
+  onDependencyProgress(cb: (ev: DependencyProgressEventDto) => void): Promise<UnlistenFn>;
 }
 
 function hasTauri(): boolean {
@@ -211,7 +224,7 @@ function hasTauri(): boolean {
 }
 
 function requireDesktopError(): Error {
-  return new Error('Jalankan LarcClipper Pro sebagai aplikasi desktop (Tauri) untuk menggunakan fitur native ini.');
+  return new Error('Run LarcClipper Pro as a desktop app (Tauri) to use this native feature.');
 }
 
 function toStylePayload(style: StyleConfig) {
@@ -268,7 +281,7 @@ export const studioApi: StudioEngineApi = {
     if (!hasTauri()) return null;
     const selected = await openDialog({
       multiple: false,
-      title: 'Pilih Video Lokal',
+      title: 'Select Local Video',
       filters: [{ name: 'Video', extensions: ['mp4', 'mkv', 'mov', 'webm', 'avi'] }]
     });
     return typeof selected === 'string' ? selected : null;
@@ -278,7 +291,7 @@ export const studioApi: StudioEngineApi = {
     if (!hasTauri()) return null;
     const selected = await openDialog({
       multiple: false,
-      title: 'Pilih File cookies.txt',
+      title: 'Select cookies.txt',
       filters: [{ name: 'Cookies Text', extensions: ['txt'] }]
     });
     return typeof selected === 'string' ? selected : null;
@@ -289,7 +302,7 @@ export const studioApi: StudioEngineApi = {
     const selected = await openDialog({
       directory: true,
       multiple: false,
-      title: 'Pilih Folder Output Render'
+      title: 'Select Output Folder'
     });
     return typeof selected === 'string' ? selected : null;
   },
@@ -297,7 +310,7 @@ export const studioApi: StudioEngineApi = {
   async pickZipSavePath(defaultName) {
     if (!hasTauri()) return null;
     const selected = await saveDialog({
-      title: 'Simpan Paket ZIP Klip',
+      title: 'Save Clips ZIP Archive',
       defaultPath: defaultName,
       filters: [{ name: 'ZIP Archive', extensions: ['zip'] }]
     });
@@ -314,6 +327,21 @@ export const studioApi: StudioEngineApi = {
     return invoke<BinaryStatusDto[]>('probe_engines');
   },
 
+  async getBinariesDir() {
+    if (!hasTauri()) return '';
+    return invoke<string>('get_binaries_dir');
+  },
+
+  async downloadOrUpdateDependency(name) {
+    if (!hasTauri()) throw requireDesktopError();
+    return invoke<BinaryStatusDto[]>('download_or_update_dependency', { name });
+  },
+
+  async downloadAllDependencies() {
+    if (!hasTauri()) throw requireDesktopError();
+    return invoke<BinaryStatusDto[]>('download_all_dependencies');
+  },
+
   async detectGpuEncoders() {
     if (!hasTauri()) return [];
     return invoke<GpuEncoderDto[]>('detect_gpu_encoders');
@@ -325,7 +353,7 @@ export const studioApi: StudioEngineApi = {
         valid: false,
         path: '',
         foundKeys: [],
-        message: 'cookies.txt belum dikonfigurasi.'
+        message: 'cookies.txt is not configured yet.'
       };
     }
     return invoke<CookiesStatusDto>('get_cookies_status');
@@ -338,7 +366,7 @@ export const studioApi: StudioEngineApi = {
 
   async deleteCookies() {
     if (!hasTauri()) {
-      return { valid: false, path: '', foundKeys: [], message: 'cookies.txt belum dikonfigurasi.' };
+      return { valid: false, path: '', foundKeys: [], message: 'cookies.txt is not configured yet.' };
     }
     return invoke<CookiesStatusDto>('delete_cookies');
   },
@@ -432,7 +460,7 @@ export const studioApi: StudioEngineApi = {
   async startBatchRender(highlights, encoder, opts) {
     if (!hasTauri()) throw requireDesktopError();
     if (!opts?.styleGlobal || !opts?.sourceUrlOrPath) {
-      throw new Error('Sumber video dan konfigurasi gaya diperlukan untuk memulai render.');
+      throw new Error('Video source and style configuration are required to start rendering.');
     }
     const accepted = await invoke<number>('start_batch_render', {
       req: {
@@ -518,5 +546,10 @@ export const studioApi: StudioEngineApi = {
   async onPipelineProgress(cb) {
     if (!hasTauri()) return () => {};
     return listen<PipelineProgressEventDto>('pipeline:progress', (ev) => cb(ev.payload));
+  },
+
+  async onDependencyProgress(cb) {
+    if (!hasTauri()) return () => {};
+    return listen<DependencyProgressEventDto>('dependency:progress', (ev) => cb(ev.payload));
   }
 };

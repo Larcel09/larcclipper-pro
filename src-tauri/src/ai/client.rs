@@ -60,11 +60,13 @@ pub async fn list_models(api_key: &str, base_url: &str) -> StudioResult<Vec<Stri
         .and_then(|d| d.as_array())
         .map(|arr| {
             arr.iter()
-                .filter_map(|m| m.get("id").and_then(|id| id.as_str()).map(String::from))
+                .filter_map(|m| m.get("id").and_then(|id| id.as_str()))
+                .map(|id| id.strip_prefix("models/").unwrap_or(id).to_string())
                 .collect()
         })
         .unwrap_or_default();
     models.sort();
+    models.dedup();
     Ok(models)
 }
 
@@ -96,7 +98,7 @@ pub async fn test_connection(
         ok: true,
         latency_ms: latency,
         model_used: model.to_string(),
-        message: format!("Terhubung ke {model} ({latency} ms)"),
+        message: format!("Connected to {model} ({latency} ms)"),
     })
 }
 
@@ -186,7 +188,7 @@ pub async fn find_highlights_with_fallback(
     }
 
     Err(StudioError::Ai(format!(
-        "Semua model AI gagal ({last_err})"
+        "All AI models failed ({last_err})"
     )))
 }
 
@@ -279,7 +281,7 @@ pub fn parse_highlights_json_salvage(raw: &str) -> StudioResult<Vec<RawAiHighlig
     }
 
     Err(StudioError::Ai(format!(
-        "Gagal mem-parsing respons JSON AI (panjang {} karakter)",
+        "Failed to parse AI JSON response (length {} chars)",
         clean.len()
     )))
 }

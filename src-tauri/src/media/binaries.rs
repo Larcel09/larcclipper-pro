@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::PathBuf;
 use tokio::process::Command;
 
@@ -13,16 +14,54 @@ pub fn configure_hidden_command(cmd: &mut Command) {
     }
 }
 
-/// Resolve a standalone binary (`yt-dlp`, `ffmpeg`, `ffprobe`, `deno`, `whisper-cli`):
-/// 1. Check bundled `binaries/` next to our desktop executable
-/// 2. Check AppData `LarcClipperPro/bin/`
-/// 3. Fall back to system PATH
-pub fn resolve_binary(name: &str) -> Option<PathBuf> {
-    let exe_name = if cfg!(windows) && !name.ends_with(".exe") {
+pub fn exe_filename(name: &str) -> String {
+    if cfg!(windows) && !name.ends_with(".exe") {
         format!("{name}.exe")
     } else {
         name.to_string()
-    };
+    }
+}
+
+/// Returns the target directory where portable on-demand dependencies are downloaded & updated.
+/// Prefers `<exe_dir>/binaries/` so a portable `.exe` keeps all tools self-contained next to itself;
+/// falls back to `%LOCALAPPDATA%/LarcClipperPro/bin/` if `<exe_dir>` is read-only (e.g. Program Files).
+pub fn portable_binaries_dir() -> PathBuf {
+    if let Ok(curr) = std::env::current_exe() {
+        if let Some(dir) = curr.parent() {
+            let candidate = dir.join("binaries");
+            if is_dir_writable(&candidate) {
+                return candidate;
+            }
+        }
+    }
+
+    let fallback = dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("LarcClipperPro")
+        .join("bin");
+    let _ = fs::create_dir_all(&fallback);
+    fallback
+}
+
+fn is_dir_writable(dir: &PathBuf) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".write_probe");
+    if fs::write(&probe, b"ok").is_ok() {
+        let _ = fs::remove_file(&probe);
+        true
+    } else {
+        false
+    }
+}
+
+/// Resolves a standalone binary (`yt-dlp`, `ffmpeg`, `ffprobe`, `deno`, `whisper-cli`) along with its source:
+/// 1. Portable `binaries/` next to our desktop executable
+/// 2. AppData `LarcClipperPro/bin/`
+/// 3. System PATH
+pub fn resolve_binary_with_source(name: &str) -> Option<(PathBuf, &'static str)> {
+    let exe_name = exe_filename(name);
 
     if let Ok(curr) = std::env::current_exe() {
         if let Some(dir) = curr.parent() {
@@ -33,7 +72,7 @@ pub fn resolve_binary(name: &str) -> Option<PathBuf> {
                 dir.join(&exe_name),
             ] {
                 if rel.is_file() {
-                    return Some(rel);
+                    return Some((rel, "portable"));
                 }
             }
         }
@@ -42,7 +81,7 @@ pub fn resolve_binary(name: &str) -> Option<PathBuf> {
     if let Some(local) = dirs::data_local_dir() {
         let app_bin = local.join("LarcClipperPro").join("bin").join(&exe_name);
         if app_bin.is_file() {
-            return Some(app_bin);
+            return Some((app_bin, "appdata"));
         }
     }
 
@@ -50,20 +89,25 @@ pub fn resolve_binary(name: &str) -> Option<PathBuf> {
         for folder in std::env::split_paths(&path_var) {
             let cand = folder.join(&exe_name);
             if cand.is_file() {
-                return Some(cand);
+                return Some((cand, "path"));
             }
         }
     }
     None
 }
 
+pub fn resolve_binary(name: &str) -> Option<PathBuf> {
+    resolve_binary_with_source(name).map(|(p, _)| p)
+}
+
 async fn probe_single(name: &str, version_arg: &str) -> BinaryStatus {
-    let Some(path) = resolve_binary(name) else {
+    let Some((path, source)) = resolve_binary_with_source(name) else {
         return BinaryStatus {
             name: name.to_string(),
             available: false,
             path: None,
             version: None,
+            source: "missing".to_string(),
         };
     };
 
@@ -72,11 +116,19 @@ async fn probe_single(name: &str, version_arg: &str) -> BinaryStatus {
     configure_hidden_command(&mut cmd);
 
     let version = match cmd.output().await {
-        Ok(out) if out.status.success() => {
+        Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
-            stdout.lines().next().map(|l| l.trim().to_string())
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let raw = if !stdout.trim().is_empty() {
+                stdout.as_ref()
+            } else {
+                stderr.as_ref()
+            };
+            raw.lines()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.trim().chars().take(72).collect())
         }
-        _ => None,
+        Err(_) => None,
     };
 
     BinaryStatus {
@@ -84,6 +136,7 @@ async fn probe_single(name: &str, version_arg: &str) -> BinaryStatus {
         available: true,
         path: Some(path.to_string_lossy().into_owned()),
         version,
+        source: source.to_string(),
     }
 }
 

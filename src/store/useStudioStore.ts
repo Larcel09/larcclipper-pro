@@ -34,6 +34,7 @@ import {
 import { shortWords } from '@/lib/format';
 import type {
   BinaryStatusDto,
+  DependencyProgressEventDto,
   GpuEncoderDto,
   PipelineProgressEventDto,
   RenderJobEventDto,
@@ -125,8 +126,10 @@ export interface StudioState {
   };
   runtime: {
     isNative: boolean;
+    binariesDir: string;
     engines: BinaryStatusDto[];
     gpuEncoders: GpuEncoderDto[];
+    depProgress: Record<string, DependencyProgressEventDto>;
     cookiesMessage: string;
   };
 
@@ -196,6 +199,7 @@ export interface StudioState {
   setTempSizeMb: (mb: number) => void;
   applyRenderProgressEvent: (ev: RenderJobEventDto) => void;
   applyPipelineProgressEvent: (ev: PipelineProgressEventDto) => void;
+  applyDependencyProgressEvent: (ev: DependencyProgressEventDto) => void;
 }
 
 function clone<T>(v: T): T {
@@ -261,7 +265,7 @@ function safeLocalSet(key: string, val: string): void {
 const boot = readUrlBootParams();
 const initialTheme = (boot.theme ?? (safeLocalGet('lc_theme') as ThemeId | null) ?? 'graphite') as ThemeId;
 const initialMode = (boot.mode ?? (safeLocalGet('lc_mode') as ColorMode | null) ?? 'dark') as ColorMode;
-const initialLang = (boot.lang ?? (safeLocalGet('lc_lang') as LangCode | null) ?? 'id') as LangCode;
+const initialLang = (boot.lang ?? (safeLocalGet('lc_lang') as LangCode | null) ?? 'en') as LangCode;
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   theme: initialTheme,
@@ -280,8 +284,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     provider: 'gemini',
     apiKey: '',
     baseUrl: AI_PROVIDER_BASE_URLS.gemini.baseUrl,
-    model: AI_PROVIDER_BASE_URLS.gemini.defaultModel,
-    availableModels: ['gemini-2.5-flash', 'gemini-2.0-flash', 'gpt-4o-mini', 'qwen3:14b'],
+    model: '',
+    availableModels: [],
     connTested: false,
     cookiesLoaded: false
   },
@@ -300,7 +304,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     rangeStart: '00:00',
     rangeEnd: '',
     direction: '',
-    aiModel: 'gemini-2.5-flash',
+    aiModel: '',
     localFileName: ''
   },
 
@@ -357,8 +361,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   runtime: {
     isNative: false,
+    binariesDir: '',
     engines: [],
     gpuEncoders: [],
+    depProgress: {},
     cookiesMessage: ''
   },
 
@@ -565,7 +571,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               ...j,
               status: 'rendering',
               progress: 10,
-              stage: `Menyiapkan render (${enc.toUpperCase()})`,
+              stage: `Preparing render (${enc.toUpperCase()})`,
               encoder: enc === 'nvenc' ? 'h264_nvenc' : enc === 'cpu' ? 'libx264' : enc
             }
           : j
@@ -576,14 +582,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   retryQueueJob: (id) =>
     set((s) => ({
       queue: s.queue.map((j) =>
-        j.id === id ? { ...j, status: 'rendering', progress: 0, stage: 'Mengulang render...' } : j
+        j.id === id ? { ...j, status: 'rendering', progress: 0, stage: 'Retrying render...' } : j
       )
     })),
 
   cancelQueueJob: (id) =>
     set((s) => ({
       queue: s.queue.map((j) =>
-        j.id === id ? { ...j, status: 'failed', stage: 'Dibatalkan pengguna' } : j
+        j.id === id ? { ...j, status: 'failed', stage: 'Cancelled by user' } : j
       )
     })),
 
@@ -709,6 +715,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         activeStep: ev.stepIndex,
         progress: ev.progress,
         logs: [...s.analyzing.logs, `[rust-core] ${ev.message}`]
+      }
+    })),
+
+  applyDependencyProgressEvent: (ev) =>
+    set((s) => ({
+      runtime: {
+        ...s.runtime,
+        depProgress: {
+          ...s.runtime.depProgress,
+          [ev.name]: ev
+        }
       }
     }))
 }));

@@ -111,7 +111,7 @@ export function BrandKitScreen() {
                   onClick={() => {
                     setDefaultBrandKit(active.id);
                     persistKit({ ...active, isDefault: true });
-                    pushToast('Brand Kit dijadikan default!', 'success');
+                    pushToast(t('brand.defaultSavedToast'), 'success');
                   }}
                 >
                   {t('brand.setDefault')}
@@ -122,7 +122,7 @@ export function BrandKitScreen() {
                   onClick={() => {
                     persistKit(active);
                     applyBrandKit(active.id);
-                    pushToast('Brand Kit diterapkan ke proyek aktif.', 'success');
+                    pushToast(t('brand.appliedToast'), 'success');
                     navigate('style');
                   }}
                 >
@@ -134,7 +134,7 @@ export function BrandKitScreen() {
 
             <div className="options-grid-2">
               <div className="field">
-                <span className="field-label">Nama Brand Kit</span>
+                <span className="field-label">{t('brand.fieldName')}</span>
                 <input
                   className="input"
                   value={active.name}
@@ -142,7 +142,7 @@ export function BrandKitScreen() {
                 />
               </div>
               <div className="field">
-                <span className="field-label">Preset Caption</span>
+                <span className="field-label">{t('brand.fieldPreset')}</span>
                 <select
                   className="select"
                   value={active.captionPreset}
@@ -158,7 +158,7 @@ export function BrandKitScreen() {
                 </select>
               </div>
               <div className="field">
-                <span className="field-label">Font Utama</span>
+                <span className="field-label">{t('brand.fieldFont')}</span>
                 <input
                   className="input"
                   value={active.font}
@@ -166,11 +166,11 @@ export function BrandKitScreen() {
                 />
               </div>
               <div className="field">
-                <span className="field-label">Rasio & Mode Reframe</span>
+                <span className="field-label">{t('brand.fieldRatioMode')}</span>
                 <input className="input" value={`${active.ratio} · ${active.reframeMode}`} readOnly />
               </div>
               <div className="field">
-                <span className="field-label">Watermark</span>
+                <span className="field-label">{t('brand.fieldWatermark')}</span>
                 <input
                   className="input"
                   placeholder="@yourhandle"
@@ -179,7 +179,7 @@ export function BrandKitScreen() {
                 />
               </div>
               <div className="field">
-                <span className="field-label">Credit Text</span>
+                <span className="field-label">{t('brand.fieldCredit')}</span>
                 <input
                   className="input"
                   placeholder="Source: Channel"
@@ -188,19 +188,19 @@ export function BrandKitScreen() {
                 />
               </div>
               <div className="field">
-                <span className="field-label">BGM Default</span>
+                <span className="field-label">{t('brand.fieldBgm')}</span>
                 <input
                   className="input"
-                  placeholder="Path .mp3 / .wav (opsional)"
+                  placeholder={t('style.bgmPlaceholder')}
                   value={active.bgm}
                   onChange={(e) => updateBrandKit(active.id, { bgm: e.target.value })}
                 />
               </div>
               <div className="field">
-                <span className="field-label">Hook SFX Default</span>
+                <span className="field-label">{t('brand.fieldSfx')}</span>
                 <input
                   className="input"
-                  placeholder="Path .wav / .mp3 (opsional)"
+                  placeholder={t('style.sfxPlaceholder')}
                   value={active.sfx}
                   onChange={(e) => updateBrandKit(active.id, { sfx: e.target.value })}
                 />
@@ -209,7 +209,7 @@ export function BrandKitScreen() {
 
             <div className="card-sub flex items-center justify-between">
               <span className="muted" style={{ fontSize: 12 }}>
-                Pratinjau Warna Caption Aktif:
+                {t('brand.previewLabel')}
               </span>
               <span
                 style={{

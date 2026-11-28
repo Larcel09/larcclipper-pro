@@ -8,7 +8,6 @@ import type { EncoderId } from '@/types/domain';
 
 export function RenderScreen() {
   const { t } = useTranslation();
-  const lang = useStudioStore((s) => s.lang);
   const rc = useStudioStore((s) => s.renderConfig);
   const createState = useStudioStore((s) => s.create);
   const styleGlobal = useStudioStore((s) => s.styleGlobal);
@@ -31,7 +30,7 @@ export function RenderScreen() {
 
   const gpuById = (id: string) => runtimeGpus.find((g) => g.id === id);
   const encoders: { id: EncoderId; name: string; sub: string; badge?: string }[] = [
-    { id: 'auto', name: 'Auto Detect', sub: lang === 'en' ? 'Fastest available encoder' : 'Encoder tercepat otomatis' },
+    { id: 'auto', name: t('render.autoDetect'), sub: t('render.autoDetectSub') },
     {
       id: 'nvenc',
       name: 'NVIDIA NVENC',
@@ -53,7 +52,7 @@ export function RenderScreen() {
     {
       id: 'cpu',
       name: 'CPU (libx264)',
-      sub: gpuById('cpu')?.detail || 'Universal software encode',
+      sub: gpuById('cpu')?.detail || t('render.cpuSub'),
       badge: gpuById('cpu')?.detected ? t('render.detected') : undefined
     }
   ];
@@ -91,12 +90,7 @@ export function RenderScreen() {
               styleGlobal,
               styleOverrides
             });
-            pushToast(
-              lang === 'en'
-                ? 'Batch render started in background.'
-                : 'Batch render dijalankan di latar belakang.',
-              'success'
-            );
+            pushToast(t('render.renderStarted'), 'success');
           } catch (err) {
             pushToast(String(err), 'danger');
           }
@@ -168,7 +162,7 @@ export function RenderScreen() {
                   <div className="flex items-center justify-between">
                     <strong style={{ fontSize: 12 }}>{t('render.mergeOrderTitle')}</strong>
                     <span className="badge badge-accent mono">
-                      {selClips.length} {lang === 'en' ? 'segments' : 'segmen'} · {fmtSec(Math.round(totalSec))}
+                      {selClips.length} {t('render.segmentsUnit')} · {fmtSec(Math.round(totalSec))}
                     </span>
                   </div>
                   {selClips.map((cl, i) => (
@@ -272,7 +266,7 @@ export function RenderScreen() {
                 <div className="input-group">
                   <input
                     className="input input-sm mono"
-                    placeholder={lang === 'en' ? 'Default Videos/LarcClipper Pro' : 'Default Videos/LarcClipper Pro'}
+                    placeholder={t('render.outputFolderPh')}
                     value={rc.outputFolder}
                     readOnly
                   />
@@ -283,7 +277,7 @@ export function RenderScreen() {
                       const picked = await studioApi.pickOutputFolder();
                       if (picked) {
                         patchRenderConfig({ outputFolder: picked });
-                        pushToast(`Folder output: ${picked}`, 'success');
+                        pushToast(t('render.outputFolderToast', { path: picked }), 'success');
                       }
                     }}
                   >
@@ -306,7 +300,7 @@ export function RenderScreen() {
                 onClick={async () => {
                   const zipDest = await studioApi.pickZipSavePath('LarcClipper_Batch.zip');
                   if (!zipDest) return;
-                  pushToast(`Menyiapkan arsip ZIP ke ${zipDest}...`, 'info');
+                  pushToast(t('render.zipPreparing', { path: zipDest }), 'info');
                 }}
               >
                 <Download size={14} />
@@ -325,10 +319,10 @@ export function RenderScreen() {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Clip</th>
-                      <th>Tahap</th>
-                      <th>Progres</th>
-                      <th>Aksi</th>
+                      <th>{t('render.colClip')}</th>
+                      <th>{t('render.colStage')}</th>
+                      <th>{t('render.colProgress')}</th>
+                      <th>{t('render.colAction')}</th>
                     </tr>
                   </thead>
                   <tbody>

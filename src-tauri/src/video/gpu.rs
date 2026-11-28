@@ -14,28 +14,28 @@ pub async fn detect_gpu_encoders() -> Vec<GpuEncoderInfo> {
                 ffmpeg_codec: "h264_nvenc".into(),
                 name: "NVIDIA NVENC".into(),
                 detected: false,
-                detail: "FFmpeg belum terpasang di PATH atau folder binaries/.".into(),
+                detail: "FFmpeg not installed yet. Download it in Settings → Dependencies.".into(),
             },
             GpuEncoderInfo {
                 id: "amf".into(),
                 ffmpeg_codec: "h264_amf".into(),
                 name: "AMD AMF".into(),
                 detected: false,
-                detail: "FFmpeg belum terpasang.".into(),
+                detail: "FFmpeg not installed yet.".into(),
             },
             GpuEncoderInfo {
                 id: "qsv".into(),
                 ffmpeg_codec: "h264_qsv".into(),
                 name: "Intel QuickSync".into(),
                 detected: false,
-                detail: "FFmpeg belum terpasang.".into(),
+                detail: "FFmpeg not installed yet.".into(),
             },
             GpuEncoderInfo {
                 id: "cpu".into(),
                 ffmpeg_codec: "libx264".into(),
                 name: "CPU (libx264)".into(),
                 detected: false,
-                detail: "Pasang FFmpeg agar render lokal aktif.".into(),
+                detail: "Install FFmpeg to enable local rendering.".into(),
             },
         ];
     };
@@ -68,7 +68,7 @@ pub async fn detect_gpu_encoders() -> Vec<GpuEncoderInfo> {
                 ffmpeg_codec: codec.into(),
                 name: label.into(),
                 detected: false,
-                detail: format!("{codec} tidak tersedia di build FFmpeg ini."),
+                detail: format!("{codec} is not available in this FFmpeg build."),
             });
             continue;
         }
@@ -99,9 +99,9 @@ pub async fn detect_gpu_encoders() -> Vec<GpuEncoderInfo> {
             name: label.into(),
             detected: ok,
             detail: if ok {
-                format!("{label} aktif & terverifikasi hardware encode.")
+                format!("{label} hardware encoder verified & ready.")
             } else {
-                format!("Hardware {label} tidak terdeteksi atau driver belum mendukung.")
+                format!("{label} hardware not detected or driver unsupported.")
             },
         });
     }
@@ -111,7 +111,7 @@ pub async fn detect_gpu_encoders() -> Vec<GpuEncoderInfo> {
         ffmpeg_codec: "libx264".into(),
         name: "CPU (libx264)".into(),
         detected: true,
-        detail: "Fallback universal — selalu siap digunakan.".into(),
+        detail: "Universal software fallback — always ready.".into(),
     });
 
     results

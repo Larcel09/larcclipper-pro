@@ -52,7 +52,7 @@ export function CalendarScreen() {
         <div className="editor-rail-scroll" style={{ gap: 8 }}>
           {unscheduled.length === 0 ? (
             <div className="p-4 text-center muted" style={{ fontSize: 12 }}>
-              {isEn ? 'No unscheduled clips ready yet.' : 'Belum ada clip siap jadwal.'}
+              {t('calendar.unscheduledEmpty')}
             </div>
           ) : (
             unscheduled.map((c) => (
@@ -81,7 +81,7 @@ export function CalendarScreen() {
                   className="btn btn-secondary btn-sm btn-pill"
                   onClick={() => {
                     scheduleClipToDay(c.id, tomorrowDay, '19:00');
-                    pushToast(`Clip dijadwalkan untuk tanggal ${tomorrowDay} pukul 19:00.`, 'success');
+                    pushToast(t('calendar.scheduledToast', { day: tomorrowDay, time: '19:00' }), 'success');
                   }}
                 >
                   <CalendarIcon size={13} />
@@ -115,7 +115,7 @@ export function CalendarScreen() {
                 className="btn btn-secondary btn-sm btn-pill"
                 onClick={() => navigate('settings', 'repliz')}
               >
-                {isEn ? 'Connect Repliz' : 'Hubungkan Repliz'}
+                {t('calendar.connectRepliz')}
               </button>
             )}
             <div className="segmented">
@@ -159,7 +159,7 @@ export function CalendarScreen() {
                   setDragOverDay(null);
                   if (draggedId) {
                     scheduleClipToDay(draggedId, day, '19:30');
-                    pushToast(`Dijadwalkan pada tanggal ${day}!`, 'success');
+                    pushToast(t('calendar.scheduledToast', { day, time: '19:30' }), 'success');
                     setDraggedId(null);
                   }
                 }}

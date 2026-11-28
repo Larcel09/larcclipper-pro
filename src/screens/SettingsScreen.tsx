@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Check,
   Cpu,
   HardDrive,
   Info,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BrandMark } from '@/components/brand/BrandMark';
+import { DependenciesManager } from '@/components/settings/DependenciesManager';
 import { AI_PROVIDER_BASE_URLS } from '@/lib/defaults';
 import { DEFAULT_HIGHLIGHT_PROMPT } from '@/lib/prompts';
 import { studioApi } from '@/services/api';
@@ -50,6 +52,7 @@ export function SettingsScreen() {
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const [aiKeyInput, setAiKeyInput] = useState(onboarding.apiKey);
+  const [fetchingModels, setFetchingModels] = useState(false);
   const [replizAk, setReplizAk] = useState('');
   const [replizSk, setReplizSk] = useState('');
 
@@ -64,15 +67,15 @@ export function SettingsScreen() {
   ];
 
   const themeCards: { id: ThemeId; name: string; desc: string; bg: string; surf: string; acc: string; txt: string }[] = [
-    { id: 'graphite', name: t('themes.graphite'), desc: 'Geist · Netral berlapis ala Linear/Arc', bg: '#0E0F12', surf: '#16181D', acc: '#6246EA', txt: '#F2F4F8' },
-    { id: 'cuplik', name: t('themes.cuplik'), desc: 'Plus Jakarta Sans · Charcoal & merah hangat', bg: '#161616', surf: '#1F2125', acc: '#C9382C', txt: '#FFFFFF' },
-    { id: 'neon', name: t('themes.neon'), desc: 'Sora + Inter · Gradien energik oranye-magenta', bg: '#0A0A0F', surf: '#13131B', acc: 'linear-gradient(135deg,#CF4A0A,#C61763)', txt: '#F7F7FC' },
-    { id: 'lightpro', name: t('themes.lightpro'), desc: 'Inter · Bersih ala editor editorial modern', bg: '#F7F8FA', surf: '#FFFFFF', acc: '#1D4ED8', txt: '#0F172A' }
+    { id: 'graphite', name: t('themes.graphite'), desc: t('themes.graphiteDesc'), bg: '#0E0F12', surf: '#16181D', acc: '#6246EA', txt: '#F2F4F8' },
+    { id: 'cuplik', name: t('themes.cuplik'), desc: t('themes.cuplikDesc'), bg: '#161616', surf: '#1F2125', acc: '#C9382C', txt: '#FFFFFF' },
+    { id: 'neon', name: t('themes.neon'), desc: t('themes.neonDesc'), bg: '#0A0A0F', surf: '#13131B', acc: 'linear-gradient(135deg,#CF4A0A,#C61763)', txt: '#F7F7FC' },
+    { id: 'lightpro', name: t('themes.lightpro'), desc: t('themes.lightproDesc'), bg: '#F7F8FA', surf: '#FFFFFF', acc: '#1D4ED8', txt: '#0F172A' }
   ];
 
   return (
     <div className="settings-workspace">
-      <aside className="settings-nav" aria-label="Settings navigation">
+      <aside className="settings-nav" aria-label={t('settings.title')}>
         <div className="px-2.5 pt-1 pb-2.5 font-bold" style={{ fontSize: 15 }}>
           {t('settings.title')}
         </div>
@@ -158,17 +161,17 @@ export function SettingsScreen() {
                   <div className="segmented w-full">
                     <button
                       type="button"
-                      className={`segmented-btn${lang === 'id' ? ' is-active' : ''}`}
-                      onClick={() => setLang('id')}
-                    >
-                      Indonesia (ID)
-                    </button>
-                    <button
-                      type="button"
                       className={`segmented-btn${lang === 'en' ? ' is-active' : ''}`}
                       onClick={() => setLang('en')}
                     >
                       English (EN)
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn${lang === 'id' ? ' is-active' : ''}`}
+                      onClick={() => setLang('id')}
+                    >
+                      Indonesia (ID)
                     </button>
                   </div>
                 </div>
@@ -179,13 +182,13 @@ export function SettingsScreen() {
           {sec === 'ai' && (
             <div className="flex flex-col gap-5">
               <div className="card flex flex-col gap-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <h2 className="h3">{t('settings.aiProvidersTitle')}</h2>
-                  <span className="badge badge-success">OS Keyring Aman</span>
+                  <span className="badge badge-success">{t('settings.keyringBadge')}</span>
                 </div>
                 <div className="options-grid-2">
                   <div className="field">
-                    <span className="field-label">Provider Aktif</span>
+                    <span className="field-label">{t('settings.activeProvider')}</span>
                     <select
                       className="select"
                       value={onboarding.provider}
@@ -195,25 +198,28 @@ export function SettingsScreen() {
                         patchOnboarding({
                           provider: prov,
                           baseUrl: preset?.baseUrl ?? onboarding.baseUrl,
-                          model: preset?.defaultModel ?? onboarding.model
+                          model: '',
+                          availableModels: [],
+                          connTested: false
                         });
+                        patchCreate({ aiModel: '' });
                       }}
                     >
-                      <option value="gemini">Google Gemini</option>
-                      <option value="openai">OpenAI</option>
-                      <option value="openrouter">OpenRouter</option>
-                      <option value="groq">Groq</option>
-                      <option value="ollama">Ollama Lokal</option>
-                      <option value="custom">Custom OpenAI Compatible</option>
+                      <option value="gemini">{t('onboarding.providers.gemini.name')}</option>
+                      <option value="openai">{t('onboarding.providers.openai.name')}</option>
+                      <option value="openrouter">{t('onboarding.providers.openrouter.name')}</option>
+                      <option value="groq">{t('onboarding.providers.groq.name')}</option>
+                      <option value="ollama">{t('onboarding.providers.ollama.name')}</option>
+                      <option value="custom">{t('onboarding.providers.custom.name')}</option>
                     </select>
                   </div>
                   <div className="field">
-                    <span className="field-label">API Key</span>
+                    <span className="field-label">{t('settings.apiKeyLabel')}</span>
                     <div className="input-group">
                       <input
                         type="password"
                         className="input mono"
-                        placeholder="Masukkan API Key..."
+                        placeholder={t('settings.apiKeyPlaceholder')}
                         value={aiKeyInput}
                         onChange={(e) => setAiKeyInput(e.target.value)}
                       />
@@ -223,22 +229,97 @@ export function SettingsScreen() {
                         onClick={async () => {
                           await studioApi.saveSecretKey('ai_api_key', aiKeyInput);
                           patchOnboarding({ apiKey: aiKeyInput });
-                          pushToast('API Key tersimpan aman di OS Keyring.', 'success');
+                          pushToast(t('settings.apiKeySaved'), 'success');
                         }}
                       >
-                        Simpan
+                        {t('common.save')}
                       </button>
                     </div>
                   </div>
                 </div>
+
                 <div className="field">
-                  <span className="field-label">Base URL</span>
+                  <span className="field-label">{t('settings.baseUrlLabel')}</span>
                   <input
                     className="input mono"
                     placeholder="https://api.openai.com/v1"
                     value={onboarding.baseUrl}
                     onChange={(e) => patchOnboarding({ baseUrl: e.target.value })}
                   />
+                </div>
+
+                <div className="flex items-end gap-3 flex-wrap">
+                  <div className="field flex-1" style={{ minWidth: 220 }}>
+                    <span className="field-label">{t('settings.modelLabel')}</span>
+                    <select
+                      className="select"
+                      value={onboarding.model}
+                      onChange={(e) => {
+                        patchOnboarding({ model: e.target.value, connTested: false });
+                        patchCreate({ aiModel: e.target.value });
+                      }}
+                    >
+                      <option value="">{t('create.selectModelPh')}</option>
+                      {onboarding.availableModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-pill"
+                    disabled={fetchingModels}
+                    onClick={async () => {
+                      setFetchingModels(true);
+                      try {
+                        const list = await studioApi.fetchAiModels({
+                          apiKey: aiKeyInput || onboarding.apiKey,
+                          baseUrl: onboarding.baseUrl
+                        });
+                        patchOnboarding({
+                          availableModels: list,
+                          model: list[0] ?? ''
+                        });
+                        patchCreate({ aiModel: list[0] ?? '' });
+                        pushToast(t('create.modelsLoaded', { n: list.length }), 'success');
+                      } catch (err) {
+                        pushToast(String(err), 'danger');
+                      } finally {
+                        setFetchingModels(false);
+                      }
+                    }}
+                  >
+                    <RefreshCw size={14} />
+                    {fetchingModels ? t('common.loading') : t('settings.fetchModelsBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-pill"
+                    disabled={!onboarding.model.trim()}
+                    onClick={async () => {
+                      try {
+                        await studioApi.saveSecretKey('ai_api_key', aiKeyInput || onboarding.apiKey);
+                        const res = await studioApi.testAiConnection(onboarding.provider, onboarding.model, {
+                          apiKey: aiKeyInput || onboarding.apiKey,
+                          baseUrl: onboarding.baseUrl
+                        });
+                        if (res.ok) {
+                          patchOnboarding({ connTested: true });
+                          pushToast(
+                            t('settings.connVerified', { model: onboarding.model, ms: res.latencyMs }),
+                            'success'
+                          );
+                        }
+                      } catch (err) {
+                        pushToast(String(err), 'danger');
+                      }
+                    }}
+                  >
+                    <Check size={14} />
+                    {t('settings.testConnBtn')}
+                  </button>
                 </div>
               </div>
 
@@ -265,7 +346,7 @@ export function SettingsScreen() {
                     className="textarea"
                     value={promptOverride}
                     onChange={(e) => setPromptOverride(e.target.value)}
-                    placeholder="Kosongkan untuk selalu memakai prompt default terkunci di atas..."
+                    placeholder={t('settings.customPromptPh')}
                   />
                 </div>
               </div>
@@ -274,15 +355,14 @@ export function SettingsScreen() {
 
           {sec === 'cookies' && (
             <div className="card flex flex-col gap-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="h3">{t('settings.cookiesStatusTitle')}</h2>
                 <span className={`badge ${cookiesValid ? 'badge-success' : 'badge-warning'}`}>
-                  {cookiesValid ? 'Aktif · 1080p Unlocked' : 'Belum Aktif · Maks 480p'}
+                  {cookiesValid ? t('settings.cookiesActiveBadge') : t('settings.cookiesInactiveBadge')}
                 </span>
               </div>
               <p className="muted m-0" style={{ fontSize: 13 }}>
-                {runtime.cookiesMessage ||
-                  'Unggah file cookies.txt Netscape untuk membuka kualitas 1080p dan menghindari pembatasan bot YouTube.'}
+                {runtime.cookiesMessage || t('settings.cookiesDefaultHint')}
               </p>
               <div className="flex gap-2">
                 <button
@@ -291,7 +371,7 @@ export function SettingsScreen() {
                   onClick={async () => {
                     const picked = await studioApi.pickCookiesFile();
                     if (!picked) {
-                      pushToast('Pilih file cookies.txt melalui aplikasi desktop Tauri.', 'info');
+                      pushToast(t('common.desktopRequired'), 'info');
                       return;
                     }
                     try {
@@ -305,7 +385,7 @@ export function SettingsScreen() {
                   }}
                 >
                   <Upload size={14} />
-                  Unggah cookies.txt Baru
+                  {t('settings.uploadCookiesBtn')}
                 </button>
                 <button
                   type="button"
@@ -314,10 +394,10 @@ export function SettingsScreen() {
                     const st = await studioApi.deleteCookies();
                     patchCreate({ cookiesValid: st.valid });
                     setRuntimeSnapshot({ cookiesMessage: st.message });
-                    pushToast('Cookies lokal dihapus.', 'info');
+                    pushToast(t('settings.cookiesRemoved'), 'info');
                   }}
                 >
-                  Hapus Cookies
+                  {t('settings.deleteCookiesBtn')}
                 </button>
               </div>
             </div>
@@ -325,87 +405,15 @@ export function SettingsScreen() {
 
           {sec === 'engine' && (
             <div className="card flex flex-col gap-4">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h2 className="h3">{t('settings.engineTitle')}</h2>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm btn-pill"
-                  onClick={async () => {
-                    const [engines, gpuEncoders] = await Promise.all([
-                      studioApi.probeEngines(),
-                      studioApi.detectGpuEncoders()
-                    ]);
-                    setRuntimeSnapshot({ engines, gpuEncoders });
-                    const readyCount = engines.filter((e) => e.available).length;
-                    pushToast(
-                      engines.length
-                        ? `Diagnostik selesai: ${readyCount}/${engines.length} binary terdeteksi.`
-                        : 'Jalankan melalui aplikasi desktop Tauri untuk memindai binary lokal.',
-                      engines.length ? 'success' : 'info'
-                    );
-                  }}
-                >
-                  Pindai Ulang Engine & GPU
-                </button>
-              </div>
-              {runtime.engines.length === 0 ? (
-                <div className="state-box">
-                  <p className="muted text-sm m-0">
-                    Jalankan LarcClipper Pro via aplikasi desktop (Tauri) atau klik Pindai Ulang untuk memeriksa yt-dlp, FFmpeg, Deno, dan Whisper lokal.
-                  </p>
-                </div>
-              ) : (
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Engine / Binary</th>
-                        <th>Versi / Path</th>
-                        <th>Status</th>
-                        <th>Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {runtime.engines.map((eng) => (
-                        <tr key={eng.name}>
-                          <td><strong>{eng.name}</strong></td>
-                          <td className="mono">{eng.version || eng.path || '—'}</td>
-                          <td>
-                            <span className={`badge ${eng.available ? 'badge-success' : 'badge-warning'}`}>
-                              {eng.available ? 'Siap' : 'Belum Terpasang'}
-                            </span>
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm btn-pill"
-                              onClick={async () => {
-                                if (eng.name === 'ffmpeg') {
-                                  const gpus = await studioApi.detectGpuEncoders();
-                                  setRuntimeSnapshot({ gpuEncoders: gpus });
-                                  const active = gpus.filter((g) => g.detected).map((g) => g.name).join(', ');
-                                  pushToast(`Encoder aktif: ${active || 'Belum terdeteksi'}`, 'success');
-                                } else {
-                                  pushToast(`${eng.name}: ${eng.path || 'Belum ditemukan di PATH/binaries.'}`, 'info');
-                                }
-                              }}
-                            >
-                              {eng.name === 'ffmpeg' ? 'Uji Encoder' : 'Info'}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              <h2 className="h3">{t('settings.engineTitle')}</h2>
+              <DependenciesManager />
             </div>
           )}
 
           {sec === 'repliz' && (
             <div className="card flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h2 className="h3">Integrasi Repliz Sosial Media</h2>
+                <h2 className="h3">{t('settings.replizTitle')}</h2>
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -413,10 +421,10 @@ export function SettingsScreen() {
                     onClick={async () => {
                       await studioApi.saveSecretKey('repliz_access_key', replizAk);
                       await studioApi.saveSecretKey('repliz_secret_key', replizSk);
-                      pushToast('Kredensial Repliz tersimpan aman di OS Keyring.', 'success');
+                      pushToast(t('settings.replizSavedToast'), 'success');
                     }}
                   >
-                    Simpan Kredensial
+                    {t('settings.replizSaveBtn')}
                   </button>
                   <button
                     type="button"
@@ -442,33 +450,33 @@ export function SettingsScreen() {
                           connected: d.connected
                         }));
                         setReplizAccounts(mapped);
-                        pushToast(`${mapped.length} akun Repliz berhasil dimuat.`, 'success');
+                        pushToast(t('settings.replizLoadedToast', { n: mapped.length }), 'success');
                       } catch (err) {
                         pushToast(String(err), 'danger');
                       }
                     }}
                   >
                     <RefreshCw size={13} />
-                    Muat Akun
+                    {t('settings.replizLoadBtn')}
                   </button>
                 </div>
               </div>
               <div className="options-grid-2">
                 <div className="field">
-                  <span className="field-label">Repliz Access Key</span>
+                  <span className="field-label">{t('settings.replizAccessKey')}</span>
                   <input
                     className="input mono"
-                    placeholder="Masukkan Repliz Access Key..."
+                    placeholder={t('settings.replizAccessPh')}
                     value={replizAk}
                     onChange={(e) => setReplizAk(e.target.value)}
                   />
                 </div>
                 <div className="field">
-                  <span className="field-label">Repliz Secret Key</span>
+                  <span className="field-label">{t('settings.replizSecretKey')}</span>
                   <input
                     type="password"
                     className="input mono"
-                    placeholder="Masukkan Repliz Secret Key..."
+                    placeholder={t('settings.replizSecretPh')}
                     value={replizSk}
                     onChange={(e) => setReplizSk(e.target.value)}
                   />
@@ -476,7 +484,7 @@ export function SettingsScreen() {
               </div>
               {replizAccounts.length === 0 ? (
                 <div className="card-sub muted" style={{ fontSize: 12.5 }}>
-                  Belum ada akun Repliz terhubung. Masukkan Access Key & Secret Key lalu klik Muat Akun.
+                  {t('settings.replizEmpty')}
                 </div>
               ) : (
                 <div className="flex flex-col gap-2">
@@ -485,7 +493,9 @@ export function SettingsScreen() {
                       <span>
                         <strong>{a.name}</strong> <span className="muted">({a.handle})</span>
                       </span>
-                      <span className="badge badge-success">Terhubung · {a.platform.toUpperCase()}</span>
+                      <span className="badge badge-success">
+                        {t('settings.replizConnectedBadge')} · {a.platform.toUpperCase()}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -495,12 +505,12 @@ export function SettingsScreen() {
 
           {sec === 'storage' && (
             <div className="card flex flex-col gap-4">
-              <h2 className="h3">Penyimpanan & Cache Sementara</h2>
+              <h2 className="h3">{t('settings.storageTitle')}</h2>
               <div className="field">
-                <span className="field-label">Folder Output Default</span>
+                <span className="field-label">{t('settings.defaultOutputFolder')}</span>
                 <input
                   className="input mono"
-                  placeholder="Videos/LarcClipper Pro"
+                  placeholder={t('render.outputFolderPh')}
                   value={outputFolder}
                   readOnly
                 />
@@ -508,7 +518,7 @@ export function SettingsScreen() {
               <div className="card-sub flex items-center justify-between gap-3 flex-wrap">
                 <div>
                   <strong>
-                    Cache Sementara: <span className="mono">{settingsUi.tempSizeMb} MB</span>
+                    {t('settings.tempCacheLabel')}: <span className="mono">{settingsUi.tempSizeMb} MB</span>
                   </strong>
                   <div className="muted" style={{ fontSize: 12 }}>
                     {t('settings.clearTempSafe')}
@@ -519,14 +529,14 @@ export function SettingsScreen() {
                   className="btn btn-danger btn-pill"
                   onClick={() =>
                     openModal({
-                      title: 'Bersihkan Cache Sementara?',
-                      body: `Cache video proxy dan potongan temp (${settingsUi.tempSizeMb} MB) akan dihapus. Cookies & hasil render MP4 tetap aman.`,
+                      title: t('settings.clearTempModalTitle'),
+                      body: t('settings.clearTempModalBody', { mb: settingsUi.tempSizeMb }),
                       danger: true,
-                      confirmLabel: 'Ya, Bersihkan',
+                      confirmLabel: t('settings.clearTempConfirm'),
                       onConfirm: async () => {
                         await studioApi.clearTempCache();
                         clearTempCache();
-                        pushToast('Cache sementara dibersihkan!', 'success');
+                        pushToast(t('settings.clearTempSuccess'), 'success');
                       }
                     })
                   }
@@ -544,13 +554,11 @@ export function SettingsScreen() {
                 <BrandMark size={50} tile />
                 <div>
                   <h2 className="h2">LarcClipper Pro</h2>
-                  <div className="muted">v1.0.0-alpha · React 19 + Tauri 2 + Rust Core (Tanpa Python Sidecar)</div>
+                  <div className="muted">{t('settings.aboutTagline')}</div>
                 </div>
               </div>
               <p className="muted m-0" style={{ fontSize: 13, lineHeight: 1.6 }}>
-                Produk mandiri tanpa telemetri pihak ketiga dan tanpa sistem kredit tersembunyi. Dibangun di atas
-                fondasi open-source berlisensi MIT dari <strong>Cuplik (yt-short-clipper)</strong> oleh Aji Prakoso
-                dan inspirasi fitur dari <strong>cheat-clip-pro</strong> oleh galihjuansaputra.
+                {t('settings.aboutDesc')}
               </p>
             </div>
           )}

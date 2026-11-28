@@ -44,7 +44,7 @@ export function exportHighlightsSrt(highlights: Highlight[]): string {
 }
 
 export function exportHighlightsMarkdown(highlights: Highlight[]): string {
-  const header = `| # | Timestamp | Durasi | Skor | Judul | Hook |\n|---|---|---:|---:|---|---|`;
+  const header = `| # | Timestamp | Duration | Score | Title | Hook |\n|---|---|---:|---:|---|---|`;
   const rows = highlights.map(
     (h, idx) =>
       `| ${idx + 1} | \`${fmtSec(h.startSec)}–${fmtSec(h.endSec)}\` | ${h.endSec - h.startSec}s | ${h.virality_score}/10 | ${h.title} | ${h.hook_text} |`
