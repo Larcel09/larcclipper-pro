@@ -1,6 +1,6 @@
 [package]
 name = "larcclipper-pro"
-version = "1.0.0-alpha.1"
+version = "0.1.0"
 description = "LarcClipper Pro — Standalone AI Short-Form Video Clipper Studio (No Python Sidecar)"
 authors = ["LarcClipper Pro"]
 edition = "2021"

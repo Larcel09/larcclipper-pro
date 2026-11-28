@@ -3,6 +3,7 @@ node_modules/
 
 # Build & Rust artifacts
 dist/
+release/
 target/
 src-tauri/target/
 src-tauri/gen/

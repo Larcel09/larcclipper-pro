@@ -1,96 +1,83 @@
-# LarcClipper Pro
+<div align="center">
+  <img src="public/app-icon.svg" alt="LarcClipper Pro" width="68" height="68" />
+  <h1>LarcClipper Pro</h1>
+  <p><strong>Standalone AI Short-Form Video Clipper Studio</strong></p>
+  <p>
+    <img src="https://img.shields.io/badge/version-v0.1.0-6246EA?style=flat-square" alt="Version v0.1.0" />
+    <img src="https://img.shields.io/badge/Tauri%202-Rust%20Core-F97316?style=flat-square" alt="Tauri 2 + Rust Core" />
+    <img src="https://img.shields.io/badge/React%2019-TypeScript-38BDF8?style=flat-square" alt="React 19 + TypeScript" />
+    <img src="https://img.shields.io/badge/Python%20Sidecar-Zero-22C55E?style=flat-square" alt="Zero Python Sidecar" />
+    <img src="https://img.shields.io/badge/license-MIT-94A3B8?style=flat-square" alt="MIT License" />
+  </p>
+</div>
 
-**Standalone AI Short-Form Video Clipper Desktop Studio** built with **Tauri 2 + Rust Core (zero Python sidecar)** and **React 19 + TypeScript + Tailwind CSS v4 + Radix UI + Zustand**.
-
-Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recordings into ready-to-publish vertical shorts (TikTok, Instagram Reels, YouTube Shorts) with your own AI API key and local GPU-accelerated FFmpeg rendering.
+Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recordings into ready-to-post vertical shorts (TikTok, Instagram Reels, YouTube Shorts) — powered by your own AI API key and local GPU-accelerated rendering, with **zero Python sidecar**, **zero telemetry**, and **zero bundled bloat**.
 
 ---
 
 ## Key Features
 
-- **Zero Python Sidecar & 100% Private** — Pure Rust backend (`src-tauri/`), local SQLite persistence, and OS Keyring secret storage (Windows Credential Manager / macOS Keychain / Linux Secret Service). Zero telemetry, zero hidden credit walls, zero third-party proxy endpoints.
-- **Locked High-Quality Highlight Prompt Engine** — Preserves the battle-tested Cuplik highlight prompt byte-for-byte (verified via automated Rust & Vitest unit tests), supporting multi-model fallback, JSON salvage recovery, custom AI direction injection, explicit timestamp ranges, and YouTube "Most Replayed" heatmap sampling.
-- **Active Speaker & Multi-Layout Reframing** — Pure Rust virtual camera smoother (EMA anti-jitter deadzone + instant scene-cut snap), manual speaker override (`A` / `B` / `Dual`), and 5 aspect ratios (`9:16`, `1:1`, `4:3`, `16:9 Letterbox`, `16:9`) across 5 reframe modes (`Active Speaker`, `Center Blur`, `Center Black`, `2-Speaker / Streamer Split`, `Corner PiP`).
-- **Animated ASS Captions & Local Audio Mixing** — 7 adaptive-PlayRes animated caption presets, word-level JSON3/SRT timing, sync offset, local emoji & keyword highlighting, hook banners, watermarks, Voice Boost, BGM loop/fade-out, and Frame-0 Hook SFX.
-- **GPU-Accelerated Background Render Queue** — Auto-detects `h264_nvenc`, `h264_amf`, `h264_qsv`, and `h264_videotoolbox` with `libx264` fallback; supports live progress events, instant job cancellation, Merge Compilation mode, and pure-Rust Batch ZIP export.
-- **Brand Kits & Repliz Content Calendar** — Save reusable visual/audio presets and schedule directly via the official Repliz Public API using your own credentials.
-- **Modern Studio UI** — 4 themes × Dark/Light mode (`Studio Graphite`, `Cuplik Evolved`, `Creator Neon`, `Light Pro`) and full bilingual `ID` / `EN` interface.
+- **Portable & Lightweight (~10 MB `.exe`)** — Pure Rust backend via Tauri 2. Heavy tools (`yt-dlp`, `ffmpeg`/`ffprobe`, `deno`, `whisper-cli`) are downloaded and updated on demand directly inside the app into a portable `binaries/` folder.
+- **Bring Your Own AI Key** — Works with Gemini, OpenAI, OpenRouter, Groq, local Ollama, or any OpenAI-compatible API. Fetch available models live and store credentials securely in your OS Keyring.
+- **Proven Highlight Prompt Engine** — Preserves the mature Cuplik highlight prompt verbatim (verified by automated tests) with multi-model fallback, JSON salvage parsing, custom AI direction, and YouTube *Most Replayed* heatmap sampling.
+- **Smart Reframing & Animated Captions** — 5 aspect ratios (`9:16`, `1:1`, `4:3`, `16:9 Letterbox`, `16:9`), 5 reframe modes (Active Speaker, Center Blur, Center Black, 2-Speaker Split, Corner PiP), 7 animated ASS caption presets, local emoji/keyword highlights, hook banners, watermarks, BGM, and SFX mixing.
+- **GPU-Accelerated Background Queue** — Auto-detects NVENC, AMF, QuickSync, and VideoToolbox (with `libx264` fallback), plus Merge Compilation mode and pure-Rust Batch `.zip` export.
+- **Brand Kits, Repliz Calendar & Bilingual UI** — Reusable style kits, direct Repliz scheduling, 4 themes × Dark/Light mode, and instant `EN` / `ID` language switching (English default).
 
 ---
 
-## Architecture
+## Quick Start (Portable Windows Release)
 
-```text
-├── src/                    # React 19 + TypeScript + Vite 6 + Tailwind v4 frontend
-│   ├── components/         # BrandMark, FloatingPillNav, WizardHeader, QueueDrawer, Modals, Toasts
-│   ├── i18n/               # Indonesian (id) & English (en) locales
-│   ├── lib/                # Locked prompt engine, caption engine, exporters, defaults
-│   ├── screens/            # Create, Analyzing, Highlights, Style, Render, Projects, Clips, Calendar, BrandKit, Settings, Onboarding
-│   ├── services/           # Typed Tauri 2 IPC bridge (api.ts)
-│   └── store/              # Zustand studio state store
-├── src-tauri/              # Tauri 2 + Pure Rust Core (zero Python)
-│   └── src/
-│       ├── ai/             # Locked Cuplik prompts + OpenAI-compatible client & multi-model fallback
-│       ├── commands/       # 28 Tauri IPC command handlers
-│       ├── media/          # Binary resolver, Netscape cookies validator, yt-dlp & whisper-cli bridges
-│       ├── publish/        # Direct Repliz Public API client
-│       ├── storage/        # SQLite (rusqlite bundled) & OS Keyring
-│       ├── subtitles/      # SRT, YouTube JSON3 word-level parser, adaptive ASS generator
-│       └── video/          # GPU probe, virtual camera smoother, FFmpeg filtergraph & async renderer
-├── docs/reference/         # Verbatim locked Cuplik prompt reference & attribution
-└── tests/                  # Frontend Vitest suite
-```
+1. Download **`LarcClipper-Pro-v0.1.0-windows-x64-portable.zip`** from [Releases](../../releases) and extract it to any writable folder.
+2. Launch **`LarcClipper Pro.exe`** (Windows 10/11 with WebView2 Runtime).
+3. Open **Setup Wizard** or **Settings**:
+   - **AI Providers**: Enter your API key, click **Fetch Models**, and choose a model.
+   - **Dependencies (Portable)**: Click **Download / Update All** to install `yt-dlp`, `ffmpeg`, `deno`, and `whisper-cli` into `./binaries/`.
+   - **YouTube & Cookies** *(optional)*: Upload `cookies.txt` to unlock 1080p YouTube streams.
 
 ---
 
-## Prerequisites
+## Development & Build from Source
 
-- **Node.js** 20+ & **npm**
-- **Rust** toolchain (`rustup`, `cargo`)
-- **Zero Bundled Heavy Binaries (Portable Release)**: Core media tools (`yt-dlp`, `ffmpeg` + `ffprobe`, `deno`, `whisper-cli`) are **not** bundled into the executable so release builds remain lightweight portable `.exe` binaries. Download or update them on demand directly from **Settings → Dependencies (Portable)** or **Setup Wizard Step 4** into the local `binaries/` folder next to the executable.
-
----
-
-## Development & Build
+**Prerequisites:** Node.js 20+, Rust (`rustup` / `cargo`)
 
 ```bash
-# Install frontend dependencies
+# Install dependencies
 npm install
 
-# Run web UI dev server (http://localhost:1420)
+# Run frontend dev server (http://localhost:1420)
 npm run dev
 
-# Run full native desktop app (Tauri 2 + Rust Core)
+# Run native desktop app in dev mode
 npm run tauri:dev
 
-# Production frontend typecheck + bundle
-npm run build
+# Run all unit tests (Frontend + Rust Core)
+npm test
+cd src-tauri && cargo test
 
-# Build lightweight portable .exe (src-tauri/target/release/larcclipper-pro.exe)
+# Build lightweight portable release executable
 npm run build:portable
-
-# Build optional NSIS installer
-npm run tauri:build
 ```
+
+The standalone release binary is generated at `src-tauri/target/release/larcclipper-pro.exe`.
 
 ---
 
-## Testing
+## Repository Layout
 
-```bash
-# Frontend unit tests (Vitest)
-npm test
-
-# Rust Core unit tests (locked prompt parity, SQLite, cookies, JSON3/ASS, camera smoother, FFmpeg filtergraph, ZIP export)
-cd src-tauri && cargo test
+```text
+src/               React 19 + TypeScript + Tailwind v4 + Radix UI + Zustand frontend
+src-tauri/         Tauri 2 + Pure Rust Core (AI, SQLite, Keyring, FFmpeg, ASS, Downloader)
+docs/reference/    Verbatim locked Cuplik highlight prompt reference
+tests/             Frontend Vitest test suite (prompts, captions, exporters, store, i18n)
 ```
 
 ---
 
 ## Credits & License
 
-Built with inspiration and MIT-licensed open-source foundations from:
-- **[yt-short-clipper (Cuplik)](https://github.com/jipraks/yt-short-clipper)** by Aji Prakoso (MIT License)
-- **[cheat-clip-pro](https://github.com/galihjuansaputra/cheat-clip-pro)** by galihjuansaputra (MIT License)
+Built with inspiration from MIT-licensed open-source projects:
+- **[yt-short-clipper (Cuplik)](https://github.com/jipraks/yt-short-clipper)** by Aji Prakoso
+- **[cheat-clip-pro](https://github.com/galihjuansaputra/cheat-clip-pro)** by galihjuansaputra
 
-Licensed under the **MIT License**.
+Released under the [MIT License](LICENSE).
