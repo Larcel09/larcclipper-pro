@@ -1,0 +1,415 @@
+import { Check, ChevronUp, Download, Film, Folder, Layers, Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { WizardHeader } from '@/components/layout/WizardHeader';
+import { fmtSec, sanitizeFilename } from '@/lib/format';
+import { studioApi } from '@/services/api';
+import { useStudioStore } from '@/store/useStudioStore';
+import type { EncoderId } from '@/types/domain';
+
+export function RenderScreen() {
+  const { t } = useTranslation();
+  const lang = useStudioStore((s) => s.lang);
+  const rc = useStudioStore((s) => s.renderConfig);
+  const createState = useStudioStore((s) => s.create);
+  const styleGlobal = useStudioStore((s) => s.styleGlobal);
+  const styleOverrides = useStudioStore((s) => s.styleOverrides);
+  const runtimeGpus = useStudioStore((s) => s.runtime.gpuEncoders);
+  const highlights = useStudioStore((s) => s.highlights);
+  const queue = useStudioStore((s) => s.queue);
+  const setRenderMode = useStudioStore((s) => s.setRenderMode);
+  const setEncoder = useStudioStore((s) => s.setEncoder);
+  const patchRenderConfig = useStudioStore((s) => s.patchRenderConfig);
+  const moveSelectedHighlightUp = useStudioStore((s) => s.moveSelectedHighlightUp);
+  const launchBatchRender = useStudioStore((s) => s.launchBatchRender);
+  const retryQueueJob = useStudioStore((s) => s.retryQueueJob);
+  const cancelQueueJob = useStudioStore((s) => s.cancelQueueJob);
+  const navigate = useStudioStore((s) => s.navigate);
+  const pushToast = useStudioStore((s) => s.pushToast);
+
+  const selClips = highlights.filter((h) => h.selected);
+  const totalSec = selClips.reduce((sum, h) => sum + (h.endSec - h.startSec), 0);
+
+  const gpuById = (id: string) => runtimeGpus.find((g) => g.id === id);
+  const encoders: { id: EncoderId; name: string; sub: string; badge?: string }[] = [
+    { id: 'auto', name: 'Auto Detect', sub: lang === 'en' ? 'Fastest available encoder' : 'Encoder tercepat otomatis' },
+    {
+      id: 'nvenc',
+      name: 'NVIDIA NVENC',
+      sub: gpuById('nvenc')?.detail || 'h264_nvenc',
+      badge: gpuById('nvenc')?.detected ? t('render.detected') : undefined
+    },
+    {
+      id: 'amf',
+      name: 'AMD AMF',
+      sub: gpuById('amf')?.detail || 'h264_amf',
+      badge: gpuById('amf')?.detected ? t('render.detected') : undefined
+    },
+    {
+      id: 'qsv',
+      name: 'Intel QuickSync',
+      sub: gpuById('qsv')?.detail || 'h264_qsv',
+      badge: gpuById('qsv')?.detected ? t('render.detected') : undefined
+    },
+    {
+      id: 'cpu',
+      name: 'CPU (libx264)',
+      sub: gpuById('cpu')?.detail || 'Universal software encode',
+      badge: gpuById('cpu')?.detected ? t('render.detected') : undefined
+    }
+  ];
+
+  const baseTitle = selClips[0] ? sanitizeFilename(selClips[0].title, 26) : 'Clip_1';
+  const sampleFile = `${rc.filePrefix}${baseTitle}${rc.fileSuffix}.mp4`;
+
+  const rightSlot = (
+    <>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm btn-pill"
+        onClick={() => navigate('clips')}
+      >
+        <Film size={14} />
+        {t('nav.clips')}
+      </button>
+      <button
+        type="button"
+        className="btn btn-primary btn-sm btn-pill"
+        disabled={selClips.length === 0}
+        onClick={async () => {
+          launchBatchRender();
+          try {
+            await studioApi.startBatchRender(selClips, rc.encoder, {
+              sourceUrlOrPath:
+                createState.sourceTab === 'local' && createState.localFileName
+                  ? createState.localFileName
+                  : createState.url,
+              mode: rc.mode,
+              quality: rc.quality,
+              filePrefix: rc.filePrefix,
+              fileSuffix: rc.fileSuffix,
+              outputFolder: rc.outputFolder,
+              styleGlobal,
+              styleOverrides
+            });
+            pushToast(
+              lang === 'en'
+                ? 'Batch render started in background.'
+                : 'Batch render dijalankan di latar belakang.',
+              'success'
+            );
+          } catch (err) {
+            pushToast(String(err), 'danger');
+          }
+        }}
+      >
+        <Sparkles size={14} />
+        <span>
+          {rc.mode === 'merge'
+            ? t('render.startMergeRender', { n: selClips.length })
+            : t('render.startRender', { n: selClips.length })}
+        </span>
+      </button>
+    </>
+  );
+
+  return (
+    <>
+      <WizardHeader
+        activeStep="render"
+        backRoute="style"
+        backLabel={t('stepper.step3')}
+        rightSlot={rightSlot}
+      />
+
+      <div className="page-scroll">
+        <div className="page-container render-grid">
+          {/* Left Configuration Column */}
+          <div className="flex flex-col gap-4">
+            <div className="card flex flex-col gap-4">
+              <h2 className="h3">{t('render.modeTitle')}</h2>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  className={`choice-card${rc.mode === 'separate' ? ' is-active' : ''}`}
+                  onClick={() => setRenderMode('separate')}
+                >
+                  <span className="choice-glyph">
+                    <Film size={16} />
+                  </span>
+                  <span className="flex-1">
+                    <strong style={{ fontSize: 13 }}>{t('render.modeSeparate')}</strong>
+                    <span className="muted block" style={{ fontSize: 12 }}>
+                      {t('render.modeSeparateDesc')}
+                    </span>
+                  </span>
+                  <span className="choice-radio">{rc.mode === 'separate' && <Check size={11} />}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`choice-card${rc.mode === 'merge' ? ' is-active' : ''}`}
+                  onClick={() => setRenderMode('merge')}
+                >
+                  <span className="choice-glyph">
+                    <Layers size={16} />
+                  </span>
+                  <span className="flex-1">
+                    <strong style={{ fontSize: 13 }}>{t('render.modeMerge')}</strong>
+                    <span className="muted block" style={{ fontSize: 12 }}>
+                      {t('render.modeMergeDesc')}
+                    </span>
+                  </span>
+                  <span className="choice-radio">{rc.mode === 'merge' && <Check size={11} />}</span>
+                </button>
+              </div>
+
+              {rc.mode === 'merge' && selClips.length > 0 && (
+                <div className="card-sub flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <strong style={{ fontSize: 12 }}>{t('render.mergeOrderTitle')}</strong>
+                    <span className="badge badge-accent mono">
+                      {selClips.length} {lang === 'en' ? 'segments' : 'segmen'} · {fmtSec(Math.round(totalSec))}
+                    </span>
+                  </div>
+                  {selClips.map((cl, i) => (
+                    <div
+                      key={cl.id}
+                      className="flex items-center justify-between gap-2"
+                      style={{
+                        padding: '6px 10px',
+                        background: 'var(--surface)',
+                        border: '1px solid var(--border)',
+                        borderRadius: 8,
+                        fontSize: 12
+                      }}
+                    >
+                      <span className="truncate">
+                        <strong className="mono">#{i + 1}</strong> {cl.title}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <span className="mono muted">{Math.round(cl.endSec - cl.startSec)}s</span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon-sm"
+                          disabled={i === 0}
+                          title="Move Up"
+                          onClick={() => moveSelectedHighlightUp(cl.id)}
+                        >
+                          <ChevronUp size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="options-grid-2">
+                <div className="field">
+                  <label className="field-label" htmlFor="rc-prefix">
+                    {t('render.prefixLabel')}
+                  </label>
+                  <input
+                    id="rc-prefix"
+                    className="input input-sm mono"
+                    placeholder="Larc_"
+                    value={rc.filePrefix}
+                    onChange={(e) => patchRenderConfig({ filePrefix: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="rc-suffix">
+                    {t('render.suffixLabel')}
+                  </label>
+                  <input
+                    id="rc-suffix"
+                    className="input input-sm mono"
+                    placeholder="_1080p"
+                    value={rc.fileSuffix}
+                    onChange={(e) => patchRenderConfig({ fileSuffix: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="card-sub flex items-center justify-between gap-3" style={{ fontSize: 12 }}>
+                <span className="muted shrink-0">{t('render.previewName')}</span>
+                <span className="mono truncate font-semibold">{sampleFile}</span>
+              </div>
+            </div>
+
+            <div className="card flex flex-col gap-3">
+              <h2 className="h3">{t('render.encoderTitle')}</h2>
+              <div className="encoder-grid">
+                {encoders.map((en) => {
+                  const on = rc.encoder === en.id;
+                  return (
+                    <button
+                      key={en.id}
+                      type="button"
+                      className={`choice-card${on ? ' is-active' : ''}`}
+                      style={{ padding: '9px 11px' }}
+                      onClick={() => setEncoder(en.id)}
+                    >
+                      <span className="flex-1 min-w-0">
+                        <span className="flex items-center gap-2">
+                          <strong style={{ fontSize: 12.5 }}>{en.name}</strong>
+                          {en.badge && (
+                            <span className="badge badge-success" style={{ height: 18, fontSize: 10 }}>
+                              {en.badge}
+                            </span>
+                          )}
+                        </span>
+                        <span className="muted block mt-0.5" style={{ fontSize: 11 }}>
+                          {en.sub}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="field">
+                <span className="field-label">{t('render.outputFolder')}</span>
+                <div className="input-group">
+                  <input
+                    className="input input-sm mono"
+                    placeholder={lang === 'en' ? 'Default Videos/LarcClipper Pro' : 'Default Videos/LarcClipper Pro'}
+                    value={rc.outputFolder}
+                    readOnly
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm btn-pill"
+                    onClick={async () => {
+                      const picked = await studioApi.pickOutputFolder();
+                      if (picked) {
+                        patchRenderConfig({ outputFolder: picked });
+                        pushToast(`Folder output: ${picked}`, 'success');
+                      }
+                    }}
+                  >
+                    <Folder size={14} />
+                    {t('render.browse')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Live Background Queue Table */}
+          <div className="card flex flex-col gap-4 min-w-0">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h2 className="h3">{t('render.queueTitle')}</h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm btn-pill"
+                disabled={queue.filter((q) => q.status === 'done').length === 0}
+                onClick={async () => {
+                  const zipDest = await studioApi.pickZipSavePath('LarcClipper_Batch.zip');
+                  if (!zipDest) return;
+                  pushToast(`Menyiapkan arsip ZIP ke ${zipDest}...`, 'info');
+                }}
+              >
+                <Download size={14} />
+                {t('render.dlZip')}
+              </button>
+            </div>
+
+            <div className="info-banner">{t('render.bgNote')}</div>
+
+            {queue.length === 0 ? (
+              <div className="state-box">
+                <p className="muted text-sm m-0">{t('queueDrawer.empty')}</p>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Clip</th>
+                      <th>Tahap</th>
+                      <th>Progres</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {queue.map((job) => {
+                      const stBadge =
+                        job.status === 'done'
+                          ? 'badge-success'
+                          : job.status === 'failed'
+                          ? 'badge-danger'
+                          : job.status === 'waiting'
+                          ? ''
+                          : 'badge-accent';
+                      return (
+                        <tr key={job.id}>
+                          <td style={{ maxWidth: 165 }}>
+                            <div className="font-semibold truncate" style={{ fontSize: 12.5 }}>
+                              {job.title}
+                            </div>
+                            <div className="mono subtle" style={{ fontSize: 11 }}>
+                              {job.encoder}
+                            </div>
+                          </td>
+                          <td>
+                            <span className={`badge ${stBadge}`} style={{ height: 20, fontSize: 10 }}>
+                              {job.status.toUpperCase()}
+                            </span>
+                            <div className="muted mt-1" style={{ fontSize: 11, lineHeight: 1.35 }}>
+                              {job.stage}
+                            </div>
+                          </td>
+                          <td style={{ minWidth: 82 }}>
+                            <div className="progress-track">
+                              <div className="progress-fill" style={{ width: `${job.progress}%` }} />
+                            </div>
+                            <div className="mono muted mt-1" style={{ fontSize: 11 }}>
+                              {job.progress}%
+                            </div>
+                          </td>
+                          <td>
+                            {job.status === 'failed' ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm btn-pill"
+                                onClick={() => retryQueueJob(job.id)}
+                              >
+                                {t('render.retry')}
+                              </button>
+                            ) : job.status === 'done' ? (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-icon-sm"
+                                aria-label={t('render.openFolder')}
+                                onClick={async () => {
+                                  await studioApi.openFolder(rc.outputFolder);
+                                }}
+                              >
+                                <Folder size={14} />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm btn-pill"
+                                onClick={() => {
+                                  void studioApi.cancelRenderJob(job.id);
+                                  cancelQueueJob(job.id);
+                                }}
+                              >
+                                {t('render.cancel')}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

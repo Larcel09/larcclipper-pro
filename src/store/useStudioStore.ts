@@ -1,0 +1,714 @@
+import { create } from 'zustand';
+import type {
+  AppRoute,
+  BrandKit,
+  CalendarPost,
+  ClipItem,
+  ClipStatus,
+  ColorMode,
+  DurationPreset,
+  EncoderId,
+  Highlight,
+  LangCode,
+  ModalConfig,
+  OutputLang,
+  ProjectItem,
+  RangeMode,
+  RenderConfig,
+  RenderJob,
+  RenderMode,
+  ReplizAccount,
+  SettingsSection,
+  SourceTab,
+  SpeakerPreset,
+  StyleConfig,
+  ThemeId,
+  ToastItem,
+  TranscriptSource
+} from '@/types/domain';
+import {
+  AI_PROVIDER_BASE_URLS,
+  DEFAULT_BRAND_KIT,
+  DEFAULT_STYLE_GLOBAL
+} from '@/lib/defaults';
+import { shortWords } from '@/lib/format';
+import type {
+  BinaryStatusDto,
+  GpuEncoderDto,
+  PipelineProgressEventDto,
+  RenderJobEventDto,
+  VideoMetadataDto
+} from '@/services/api';
+
+export interface StudioState {
+  theme: ThemeId;
+  mode: ColorMode;
+  lang: LangCode;
+  route: AppRoute;
+  settingsSection: SettingsSection;
+  queueDrawerOpen: boolean;
+  clipDrawerId: string | null;
+  modal: ModalConfig | null;
+  toasts: ToastItem[];
+
+  onboarding: {
+    step: number;
+    termsAccepted: boolean;
+    provider: string;
+    apiKey: string;
+    baseUrl: string;
+    model: string;
+    availableModels: string[];
+    connTested: boolean;
+    cookiesLoaded: boolean;
+  };
+
+  create: {
+    sourceTab: SourceTab;
+    url: string;
+    metadata: VideoMetadataDto | null;
+    cookiesValid: boolean;
+    clipCountMode: 'auto' | 'custom';
+    clipCount: number;
+    durationPreset: DurationPreset;
+    outputLang: OutputLang;
+    transcriptSource: TranscriptSource;
+    rangeMode: RangeMode;
+    rangeStart: string;
+    rangeEnd: string;
+    direction: string;
+    aiModel: string;
+    localFileName: string;
+  };
+
+  analyzing: {
+    progress: number;
+    elapsed: number;
+    activeStep: number;
+    showLog: boolean;
+    logs: string[];
+  };
+
+  highlights: Highlight[];
+  activeHighlightId: string;
+  hlFilter: {
+    query: string;
+    score: 'all' | 'high' | 'low' | 'marked';
+    sort: 'score' | 'time' | 'dur';
+    rightTab: 'detail' | 'transcript';
+    playing: boolean;
+    trimmerPreset: 'original' | '15s' | '30s' | '60s' | '120s';
+  };
+
+  styleScope: 'all' | 'one';
+  styleTab: 'reframe' | 'caption' | 'overlay' | 'audio';
+  activeBrandKitId: string;
+  showFaceBoxes: boolean;
+  activeStyleClipId: string;
+  styleGlobal: StyleConfig;
+  styleOverrides: Record<string, StyleConfig>;
+
+  renderConfig: RenderConfig;
+  queue: RenderJob[];
+  projects: ProjectItem[];
+  projectFilter: { query: string; status: 'all' | 'analyzed' | 'partial' | 'done'; view: 'grid' | 'list' };
+  clips: ClipItem[];
+  clipFilter: { project: string; status: 'all' | ClipStatus; selectedIds: string[] };
+  calendarView: 'month' | 'week';
+  calendarPosts: CalendarPost[];
+  replizAccounts: ReplizAccount[];
+  brandKits: BrandKit[];
+  settingsPromptOverride: string;
+  settingsUi: {
+    fallbackChain: string[];
+    tempSizeMb: number;
+  };
+  runtime: {
+    isNative: boolean;
+    engines: BinaryStatusDto[];
+    gpuEncoders: GpuEncoderDto[];
+    cookiesMessage: string;
+  };
+
+  setTheme: (theme: ThemeId) => void;
+  setMode: (mode: ColorMode) => void;
+  toggleMode: () => void;
+  setLang: (lang: LangCode) => void;
+  toggleLang: () => void;
+  navigate: (route: AppRoute, settingsSub?: SettingsSection) => void;
+  setSettingsSection: (sec: SettingsSection) => void;
+  setQueueDrawerOpen: (open: boolean) => void;
+  setClipDrawerId: (id: string | null) => void;
+  openModal: (cfg: ModalConfig) => void;
+  closeModal: () => void;
+  pushToast: (message: string, kind?: ToastItem['kind']) => void;
+  dismissToast: (id: string) => void;
+
+  patchOnboarding: (patch: Partial<StudioState['onboarding']>) => void;
+  patchCreate: (patch: Partial<StudioState['create']>) => void;
+  startAnalyzing: () => void;
+  setHighlightsResult: (highlights: Highlight[], metadata?: VideoMetadataDto | null) => void;
+  toggleAnalyzingLog: () => void;
+
+  patchHlFilter: (patch: Partial<StudioState['hlFilter']>) => void;
+  setActiveHighlightId: (id: string) => void;
+  toggleHighlightSelected: (id: string) => void;
+  setAllHighlightsSelected: (selected: boolean) => void;
+  nudgeHighlightTime: (id: string, field: 'startSec' | 'endSec', deltaSec: number) => void;
+  setHighlightTime: (id: string, field: 'startSec' | 'endSec', valueSec: number) => void;
+  applyTrimmerPreset: (id: string, preset: StudioState['hlFilter']['trimmerPreset']) => void;
+  updateHighlightField: (id: string, field: 'title' | 'description' | 'hook_text', val: string) => void;
+  setHighlightSpeaker: (id: string, speaker: SpeakerPreset) => void;
+
+  setStyleScope: (scope: 'all' | 'one') => void;
+  setStyleTab: (tab: StudioState['styleTab']) => void;
+  setActiveStyleClipId: (id: string) => void;
+  setShowFaceBoxes: (show: boolean) => void;
+  patchActiveStyle: (patch: Partial<StyleConfig>) => void;
+  applyBrandKit: (kitId: string) => void;
+
+  setRenderMode: (mode: RenderMode) => void;
+  setEncoder: (encoder: EncoderId) => void;
+  patchRenderConfig: (patch: Partial<RenderConfig>) => void;
+  moveSelectedHighlightUp: (id: string) => void;
+  launchBatchRender: () => void;
+  retryQueueJob: (id: string) => void;
+  cancelQueueJob: (id: string) => void;
+  clearCompletedJobs: () => void;
+
+  setProjects: (projects: ProjectItem[]) => void;
+  addProject: (project: ProjectItem) => void;
+  patchProjectFilter: (patch: Partial<StudioState['projectFilter']>) => void;
+  patchClipFilter: (patch: Partial<StudioState['clipFilter']>) => void;
+  toggleClipSelected: (id: string) => void;
+  updateClip: (id: string, patch: Partial<ClipItem>) => void;
+  toggleClipAccount: (clipId: string, accId: string) => void;
+  setCalendarView: (view: 'month' | 'week') => void;
+  scheduleClipToDay: (clipId: string, day: number, time?: string) => void;
+  setReplizAccounts: (accounts: ReplizAccount[]) => void;
+  setBrandKits: (kits: BrandKit[]) => void;
+  createBrandKit: () => void;
+  updateBrandKit: (id: string, patch: Partial<BrandKit>) => void;
+  setDefaultBrandKit: (id: string) => void;
+  setSettingsPromptOverride: (val: string) => void;
+  clearTempCache: () => void;
+  setRuntimeSnapshot: (patch: Partial<StudioState['runtime']>) => void;
+  setTempSizeMb: (mb: number) => void;
+  applyRenderProgressEvent: (ev: RenderJobEventDto) => void;
+  applyPipelineProgressEvent: (ev: PipelineProgressEventDto) => void;
+}
+
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v));
+}
+
+function readUrlBootParams(): {
+  theme?: ThemeId;
+  mode?: ColorMode;
+  lang?: LangCode;
+  route?: AppRoute;
+  settingsSection?: SettingsSection;
+} {
+  if (typeof window === 'undefined') return {};
+  const params = new URLSearchParams(window.location.search);
+  const hashParts = window.location.hash.replace(/^#\/?/, '').split('?');
+  if (hashParts[1]) {
+    new URLSearchParams(hashParts[1]).forEach((v, k) => params.set(k, v));
+  }
+  const validThemes: ThemeId[] = ['graphite', 'cuplik', 'neon', 'lightpro'];
+  const validModes: ColorMode[] = ['dark', 'light'];
+  const validLangs: LangCode[] = ['id', 'en'];
+  const validRoutes: AppRoute[] = [
+    'onboarding', 'create', 'analyzing', 'highlights', 'style', 'render',
+    'projects', 'clips', 'calendar', 'brand', 'settings'
+  ];
+  const validSettings: SettingsSection[] = [
+    'general', 'ai', 'cookies', 'engine', 'repliz', 'storage', 'about'
+  ];
+
+  const t = params.get('theme') as ThemeId | null;
+  const m = params.get('mode') as ColorMode | null;
+  const l = params.get('lang') as LangCode | null;
+  const segs = (hashParts[0] || '').split('/').filter(Boolean);
+  const r = (segs[0] || '') as AppRoute;
+  const sub = (segs[1] || '') as SettingsSection;
+
+  return {
+    theme: t && validThemes.includes(t) ? t : undefined,
+    mode: m && validModes.includes(m) ? m : undefined,
+    lang: l && validLangs.includes(l) ? l : undefined,
+    route: validRoutes.includes(r) ? r : undefined,
+    settingsSection: validSettings.includes(sub) ? sub : undefined
+  };
+}
+
+function safeLocalGet(key: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeLocalSet(key: string, val: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, val);
+  } catch {
+    // ignore
+  }
+}
+
+const boot = readUrlBootParams();
+const initialTheme = (boot.theme ?? (safeLocalGet('lc_theme') as ThemeId | null) ?? 'graphite') as ThemeId;
+const initialMode = (boot.mode ?? (safeLocalGet('lc_mode') as ColorMode | null) ?? 'dark') as ColorMode;
+const initialLang = (boot.lang ?? (safeLocalGet('lc_lang') as LangCode | null) ?? 'id') as LangCode;
+
+export const useStudioStore = create<StudioState>((set, get) => ({
+  theme: initialTheme,
+  mode: initialMode,
+  lang: initialLang,
+  route: boot.route ?? 'create',
+  settingsSection: boot.settingsSection ?? 'general',
+  queueDrawerOpen: false,
+  clipDrawerId: null,
+  modal: null,
+  toasts: [],
+
+  onboarding: {
+    step: 1,
+    termsAccepted: false,
+    provider: 'gemini',
+    apiKey: '',
+    baseUrl: AI_PROVIDER_BASE_URLS.gemini.baseUrl,
+    model: AI_PROVIDER_BASE_URLS.gemini.defaultModel,
+    availableModels: ['gemini-2.5-flash', 'gemini-2.0-flash', 'gpt-4o-mini', 'qwen3:14b'],
+    connTested: false,
+    cookiesLoaded: false
+  },
+
+  create: {
+    sourceTab: 'youtube',
+    url: '',
+    metadata: null,
+    cookiesValid: false,
+    clipCountMode: 'auto',
+    clipCount: 6,
+    durationPreset: 'standard',
+    outputLang: 'auto',
+    transcriptSource: 'youtube',
+    rangeMode: 'full',
+    rangeStart: '00:00',
+    rangeEnd: '',
+    direction: '',
+    aiModel: 'gemini-2.5-flash',
+    localFileName: ''
+  },
+
+  analyzing: {
+    progress: 0,
+    elapsed: 0,
+    activeStep: 0,
+    showLog: true,
+    logs: []
+  },
+
+  highlights: [],
+  activeHighlightId: '',
+  hlFilter: {
+    query: '',
+    score: 'all',
+    sort: 'score',
+    rightTab: 'detail',
+    playing: false,
+    trimmerPreset: 'original'
+  },
+
+  styleScope: 'all',
+  styleTab: 'reframe',
+  activeBrandKitId: DEFAULT_BRAND_KIT.id,
+  showFaceBoxes: true,
+  activeStyleClipId: '',
+  styleGlobal: clone(DEFAULT_STYLE_GLOBAL),
+  styleOverrides: {},
+
+  renderConfig: {
+    mode: 'separate',
+    filePrefix: '',
+    fileSuffix: '',
+    quality: '1080p',
+    encoder: 'auto',
+    outputFolder: '',
+    started: false
+  },
+
+  queue: [],
+  projects: [],
+  projectFilter: { query: '', status: 'all', view: 'grid' },
+  clips: [],
+  clipFilter: { project: 'all', status: 'all', selectedIds: [] },
+  calendarView: 'month',
+  calendarPosts: [],
+  replizAccounts: [],
+  brandKits: [clone(DEFAULT_BRAND_KIT)],
+  settingsPromptOverride: '',
+  settingsUi: {
+    fallbackChain: [],
+    tempSizeMb: 0
+  },
+  runtime: {
+    isNative: false,
+    engines: [],
+    gpuEncoders: [],
+    cookiesMessage: ''
+  },
+
+  setTheme: (theme) => {
+    safeLocalSet('lc_theme', theme);
+    set({ theme });
+  },
+  setMode: (mode) => {
+    safeLocalSet('lc_mode', mode);
+    set({ mode });
+  },
+  toggleMode: () => {
+    const next: ColorMode = get().mode === 'dark' ? 'light' : 'dark';
+    safeLocalSet('lc_mode', next);
+    set({ mode: next });
+  },
+  setLang: (lang) => {
+    safeLocalSet('lc_lang', lang);
+    set({ lang });
+  },
+  toggleLang: () => {
+    const next: LangCode = get().lang === 'id' ? 'en' : 'id';
+    safeLocalSet('lc_lang', next);
+    set({ lang: next });
+  },
+  navigate: (route, settingsSub) => {
+    if (typeof window !== 'undefined') {
+      const targetHash = settingsSub ? `#/${route}/${settingsSub}` : `#/${route}`;
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState(null, '', targetHash);
+      }
+    }
+    set((s) => ({
+      route,
+      settingsSection: settingsSub ?? s.settingsSection
+    }));
+  },
+  setSettingsSection: (sec) => set({ settingsSection: sec }),
+  setQueueDrawerOpen: (open) =>
+    set((s) => ({ queueDrawerOpen: open, clipDrawerId: open ? null : s.clipDrawerId })),
+  setClipDrawerId: (id) =>
+    set((s) => ({ clipDrawerId: id, queueDrawerOpen: id ? false : s.queueDrawerOpen })),
+  openModal: (cfg) => set({ modal: cfg }),
+  closeModal: () => set({ modal: null }),
+
+  pushToast: (message, kind = 'info') => {
+    const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, message, kind }] }));
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        get().dismissToast(id);
+      }, 4200);
+    }
+  },
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+  patchOnboarding: (patch) => set((s) => ({ onboarding: { ...s.onboarding, ...patch } })),
+  patchCreate: (patch) => set((s) => ({ create: { ...s.create, ...patch } })),
+
+  startAnalyzing: () => {
+    set({
+      analyzing: { progress: 5, elapsed: 0, activeStep: 0, showLog: true, logs: [] },
+      route: 'analyzing'
+    });
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '#/analyzing');
+    }
+  },
+
+  setHighlightsResult: (highlights, metadata) =>
+    set((s) => ({
+      highlights,
+      activeHighlightId: highlights[0]?.id ?? '',
+      activeStyleClipId: highlights.find((h) => h.selected)?.id ?? highlights[0]?.id ?? '',
+      create: metadata ? { ...s.create, metadata } : s.create
+    })),
+
+  toggleAnalyzingLog: () =>
+    set((s) => ({ analyzing: { ...s.analyzing, showLog: !s.analyzing.showLog } })),
+
+  patchHlFilter: (patch) => set((s) => ({ hlFilter: { ...s.hlFilter, ...patch } })),
+  setActiveHighlightId: (id) => set({ activeHighlightId: id }),
+  toggleHighlightSelected: (id) =>
+    set((s) => ({
+      highlights: s.highlights.map((h) => (h.id === id ? { ...h, selected: !h.selected } : h))
+    })),
+  setAllHighlightsSelected: (selected) =>
+    set((s) => ({ highlights: s.highlights.map((h) => ({ ...h, selected })) })),
+
+  nudgeHighlightTime: (id, field, deltaSec) =>
+    set((s) => ({
+      highlights: s.highlights.map((h) => {
+        if (h.id !== id) return h;
+        if (field === 'startSec') {
+          const nextStart = Math.max(0, Math.min(h.endSec - 10, h.startSec + deltaSec));
+          return { ...h, startSec: nextStart };
+        }
+        const nextEnd = Math.max(h.startSec + 10, h.endSec + deltaSec);
+        return { ...h, endSec: nextEnd };
+      })
+    })),
+
+  setHighlightTime: (id, field, valueSec) =>
+    set((s) => ({
+      highlights: s.highlights.map((h) => {
+        if (h.id !== id) return h;
+        if (field === 'startSec') {
+          return { ...h, startSec: Math.max(0, Math.min(h.endSec - 10, valueSec)) };
+        }
+        return { ...h, endSec: Math.max(h.startSec + 10, valueSec) };
+      })
+    })),
+
+  applyTrimmerPreset: (id, preset) => {
+    const deltaMap: Record<StudioState['hlFilter']['trimmerPreset'], number> = {
+      original: 0,
+      '15s': 15,
+      '30s': 30,
+      '60s': 60,
+      '120s': 120
+    };
+    const delta = deltaMap[preset];
+    set((s) => ({
+      hlFilter: { ...s.hlFilter, trimmerPreset: preset },
+      highlights: s.highlights.map((h) =>
+        h.id === id
+          ? { ...h, startSec: Math.max(0, h.aiStartSec - delta), endSec: h.aiEndSec + delta }
+          : h
+      )
+    }));
+  },
+
+  updateHighlightField: (id, field, val) =>
+    set((s) => ({
+      highlights: s.highlights.map((h) => (h.id === id ? { ...h, [field]: val } : h))
+    })),
+
+  setHighlightSpeaker: (id, speaker) =>
+    set((s) => ({
+      highlights: s.highlights.map((h) => (h.id === id ? { ...h, speakerPreset: speaker } : h))
+    })),
+
+  setStyleScope: (scope) => set({ styleScope: scope }),
+  setStyleTab: (tab) => set({ styleTab: tab }),
+  setActiveStyleClipId: (id) => set({ activeStyleClipId: id }),
+  setShowFaceBoxes: (show) => set({ showFaceBoxes: show }),
+
+  patchActiveStyle: (patch) =>
+    set((s) => {
+      if (s.styleScope === 'one' && s.activeStyleClipId) {
+        const clipId = s.activeStyleClipId;
+        const base = s.styleOverrides[clipId] ?? clone(s.styleGlobal);
+        return {
+          styleOverrides: {
+            ...s.styleOverrides,
+            [clipId]: { ...base, ...patch }
+          }
+        };
+      }
+      return { styleGlobal: { ...s.styleGlobal, ...patch } };
+    }),
+
+  applyBrandKit: (kitId) => {
+    const kit = get().brandKits.find((k) => k.id === kitId);
+    if (!kit) return;
+    set({ activeBrandKitId: kitId });
+    get().patchActiveStyle({
+      captionPreset: kit.captionPreset,
+      ratio: kit.ratio,
+      reframeMode: kit.reframeMode,
+      watermarkText: kit.watermark,
+      creditText: kit.credit,
+      captionFont: kit.font
+    });
+  },
+
+  setRenderMode: (mode) => set((s) => ({ renderConfig: { ...s.renderConfig, mode } })),
+  setEncoder: (encoder) => set((s) => ({ renderConfig: { ...s.renderConfig, encoder } })),
+  patchRenderConfig: (patch) => set((s) => ({ renderConfig: { ...s.renderConfig, ...patch } })),
+
+  moveSelectedHighlightUp: (id) =>
+    set((s) => {
+      const arr = [...s.highlights];
+      const idx = arr.findIndex((x) => x.id === id);
+      if (idx <= 0) return s;
+      for (let p = idx - 1; p >= 0; p--) {
+        if (arr[p].selected) {
+          const tmp = arr[p];
+          arr[p] = arr[idx];
+          arr[idx] = tmp;
+          break;
+        }
+      }
+      return { highlights: arr };
+    }),
+
+  launchBatchRender: () => {
+    const enc = get().renderConfig.encoder;
+    set((s) => ({
+      renderConfig: { ...s.renderConfig, started: true },
+      queue: s.queue.map((j) =>
+        j.status === 'waiting' || j.status === 'failed'
+          ? {
+              ...j,
+              status: 'rendering',
+              progress: 10,
+              stage: `Menyiapkan render (${enc.toUpperCase()})`,
+              encoder: enc === 'nvenc' ? 'h264_nvenc' : enc === 'cpu' ? 'libx264' : enc
+            }
+          : j
+      )
+    }));
+  },
+
+  retryQueueJob: (id) =>
+    set((s) => ({
+      queue: s.queue.map((j) =>
+        j.id === id ? { ...j, status: 'rendering', progress: 0, stage: 'Mengulang render...' } : j
+      )
+    })),
+
+  cancelQueueJob: (id) =>
+    set((s) => ({
+      queue: s.queue.map((j) =>
+        j.id === id ? { ...j, status: 'failed', stage: 'Dibatalkan pengguna' } : j
+      )
+    })),
+
+  clearCompletedJobs: () =>
+    set((s) => ({ queue: s.queue.filter((j) => j.status !== 'done') })),
+
+  setProjects: (projects) => set({ projects }),
+  addProject: (project) => set((s) => ({ projects: [project, ...s.projects] })),
+  patchProjectFilter: (patch) => set((s) => ({ projectFilter: { ...s.projectFilter, ...patch } })),
+  patchClipFilter: (patch) => set((s) => ({ clipFilter: { ...s.clipFilter, ...patch } })),
+  toggleClipSelected: (id) =>
+    set((s) => {
+      const exists = s.clipFilter.selectedIds.includes(id);
+      return {
+        clipFilter: {
+          ...s.clipFilter,
+          selectedIds: exists
+            ? s.clipFilter.selectedIds.filter((x) => x !== id)
+            : [...s.clipFilter.selectedIds, id]
+        }
+      };
+    }),
+
+  updateClip: (id, patch) =>
+    set((s) => ({ clips: s.clips.map((c) => (c.id === id ? { ...c, ...patch } : c)) })),
+
+  toggleClipAccount: (clipId, accId) =>
+    set((s) => ({
+      clips: s.clips.map((c) => {
+        if (c.id !== clipId) return c;
+        const has = c.accounts.includes(accId);
+        return {
+          ...c,
+          accounts: has ? c.accounts.filter((x) => x !== accId) : [...c.accounts, accId]
+        };
+      })
+    })),
+
+  setCalendarView: (view) => set({ calendarView: view }),
+
+  scheduleClipToDay: (clipId, day, time = '19:30') =>
+    set((s) => {
+      const clip = s.clips.find((c) => c.id === clipId);
+      if (!clip) return s;
+      const post: CalendarPost = {
+        id: `cp_${Date.now()}`,
+        day,
+        time,
+        title: shortWords(clip.title, 18),
+        platform: 'tiktok',
+        color: '#FF3B5C'
+      };
+      return {
+        clips: s.clips.map((c) => (c.id === clipId ? { ...c, status: 'scheduled' } : c)),
+        calendarPosts: [...s.calendarPosts, post]
+      };
+    }),
+
+  setReplizAccounts: (replizAccounts) => set({ replizAccounts }),
+  setBrandKits: (brandKits) =>
+    set({
+      brandKits: brandKits.length ? brandKits : [clone(DEFAULT_BRAND_KIT)],
+      activeBrandKitId: brandKits[0]?.id ?? DEFAULT_BRAND_KIT.id
+    }),
+
+  createBrandKit: () =>
+    set((s) => {
+      const nk: BrandKit = {
+        id: `bk_${Date.now()}`,
+        name: `Brand Kit #${s.brandKits.length + 1}`,
+        isDefault: false,
+        ratio: '9:16',
+        reframeMode: 'speaker',
+        captionPreset: 'viral_pop',
+        font: 'Plus Jakarta Sans',
+        captionSize: 64,
+        hookStyle: 'Clean Dark Pill',
+        watermark: '',
+        credit: '',
+        bgm: '',
+        sfx: ''
+      };
+      return { brandKits: [...s.brandKits, nk], activeBrandKitId: nk.id };
+    }),
+
+  updateBrandKit: (id, patch) =>
+    set((s) => ({
+      brandKits: s.brandKits.map((k) => (k.id === id ? { ...k, ...patch } : k))
+    })),
+
+  setDefaultBrandKit: (id) =>
+    set((s) => ({
+      brandKits: s.brandKits.map((k) => ({ ...k, isDefault: k.id === id }))
+    })),
+
+  setSettingsPromptOverride: (val) => set({ settingsPromptOverride: val }),
+  clearTempCache: () => set((s) => ({ settingsUi: { ...s.settingsUi, tempSizeMb: 0 } })),
+  setRuntimeSnapshot: (patch) => set((s) => ({ runtime: { ...s.runtime, ...patch } })),
+  setTempSizeMb: (mb) => set((s) => ({ settingsUi: { ...s.settingsUi, tempSizeMb: mb } })),
+
+  applyRenderProgressEvent: (ev) =>
+    set((s) => {
+      const exists = s.queue.some((j) => j.id === ev.jobId);
+      const updatedJob: RenderJob = {
+        id: ev.jobId,
+        title: ev.title,
+        stage: ev.stage,
+        progress: ev.progress,
+        status: ev.status,
+        encoder: ev.encoder
+      };
+      return {
+        queue: exists
+          ? s.queue.map((j) => (j.id === ev.jobId ? updatedJob : j))
+          : [updatedJob, ...s.queue]
+      };
+    }),
+
+  applyPipelineProgressEvent: (ev) =>
+    set((s) => ({
+      analyzing: {
+        ...s.analyzing,
+        activeStep: ev.stepIndex,
+        progress: ev.progress,
+        logs: [...s.analyzing.logs, `[rust-core] ${ev.message}`]
+      }
+    }))
+}));

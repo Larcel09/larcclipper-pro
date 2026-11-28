@@ -1,0 +1,611 @@
+import { useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  ChevronRight,
+  Film,
+  HardDrive,
+  Link2,
+  Minus,
+  Play,
+  Plus,
+  Search,
+  Sparkles,
+  Upload,
+  Youtube
+} from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { BrandMark } from '@/components/brand/BrandMark';
+import { fmtSec } from '@/lib/format';
+import { studioApi } from '@/services/api';
+import { useStudioStore } from '@/store/useStudioStore';
+import type { DurationPreset, OutputLang, SourceTab, TranscriptSource } from '@/types/domain';
+
+function MiniHeatmapWave({ points }: { points: number[] }) {
+  const pathD = useMemo(() => {
+    if (points.length < 2) return '';
+    const w = 480;
+    const h = 24;
+    const stepX = w / (points.length - 1);
+    let d = `M 0 ${h}`;
+    points.forEach((v, i) => {
+      const x = (i * stepX).toFixed(1);
+      const y = (h - (v / 100) * (h - 3) - 1).toFixed(1);
+      d += ` L ${x} ${y}`;
+    });
+    return `${d} L ${w} ${h} Z`;
+  }, [points]);
+
+  if (!pathD) return null;
+
+  return (
+    <svg
+      viewBox="0 0 480 24"
+      preserveAspectRatio="none"
+      style={{ width: '100%', height: 24, display: 'block', marginTop: 8 }}
+      aria-hidden="true"
+    >
+      <path d={pathD} fill="var(--accent-text)" fillOpacity="0.24" />
+    </svg>
+  );
+}
+
+export function CreateScreen() {
+  const { t } = useTranslation();
+  const c = useStudioStore((s) => s.create);
+  const onboarding = useStudioStore((s) => s.onboarding);
+  const fallbackChain = useStudioStore((s) => s.settingsUi.fallbackChain);
+  const customPrompt = useStudioStore((s) => s.settingsPromptOverride);
+  const lang = useStudioStore((s) => s.lang);
+  const projects = useStudioStore((s) => s.projects);
+  const patchCreate = useStudioStore((s) => s.patchCreate);
+  const startAnalyzing = useStudioStore((s) => s.startAnalyzing);
+  const setHighlightsResult = useStudioStore((s) => s.setHighlightsResult);
+  const addProject = useStudioStore((s) => s.addProject);
+  const navigate = useStudioStore((s) => s.navigate);
+  const pushToast = useStudioStore((s) => s.pushToast);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [loadingMeta, setLoadingMeta] = useState(false);
+
+  const isEn = lang === 'en';
+  const meta = c.metadata;
+
+  const sourceTabs: { id: SourceTab; label: string; icon: typeof Youtube }[] = [
+    { id: 'youtube', label: t('create.sourceTabs.youtube'), icon: Youtube },
+    { id: 'twitch', label: t('create.sourceTabs.twitch'), icon: Play },
+    { id: 'gdrive', label: t('create.sourceTabs.gdrive'), icon: HardDrive },
+    { id: 'local', label: t('create.sourceTabs.local'), icon: Upload }
+  ];
+
+  const urlPh =
+    c.sourceTab === 'twitch'
+      ? t('create.twitchPlaceholder')
+      : c.sourceTab === 'gdrive'
+      ? t('create.gdrivePlaceholder')
+      : t('create.urlPlaceholder');
+
+  const handleFetchMetadata = async (targetUrl?: string) => {
+    const u = (targetUrl ?? c.url).trim();
+    if (!u) return;
+    if (!studioApi.isTauriRuntime()) {
+      pushToast(
+        isEn
+          ? 'Run inside desktop app (Tauri) to fetch live video metadata.'
+          : 'Jalankan di aplikasi desktop (Tauri) untuk mengambil metadata video langsung.',
+        'info'
+      );
+      return;
+    }
+    setLoadingMeta(true);
+    try {
+      const m = await studioApi.fetchVideoMetadata(u);
+      if (m) {
+        patchCreate({ metadata: m });
+        pushToast(isEn ? 'Video metadata loaded.' : 'Metadata video berhasil dimuat.', 'success');
+      }
+    } catch (err) {
+      pushToast(String(err), 'danger');
+    } finally {
+      setLoadingMeta(false);
+    }
+  };
+
+  const handleAnalyze = async () => {
+    const target = c.sourceTab === 'local' ? c.localFileName.trim() : c.url.trim();
+    if (!target) {
+      pushToast(
+        isEn
+          ? 'Please enter a video URL or select a local video file first.'
+          : 'Masukkan tautan video atau pilih file video lokal terlebih dahulu.',
+        'danger'
+      );
+      return;
+    }
+    if (!studioApi.isTauriRuntime()) {
+      pushToast(
+        isEn
+          ? 'Launch the Tauri desktop app (`npm run tauri:dev`) to run local AI analysis.'
+          : 'Jalankan aplikasi desktop Tauri (`npm run tauri:dev`) untuk memulai analisis AI lokal.',
+        'info'
+      );
+      return;
+    }
+    startAnalyzing();
+    try {
+      const res = await studioApi.analyzeHighlights({
+        url: target,
+        apiKey: onboarding.apiKey || null,
+        baseUrl: onboarding.baseUrl,
+        model: c.aiModel || onboarding.model,
+        fallbackModels: fallbackChain,
+        numClips: c.clipCountMode === 'auto' ? 6 : c.clipCount,
+        outputLanguage: c.outputLang === 'auto' ? 'Same as video' : c.outputLang === 'id' ? 'Indonesian' : 'English',
+        durationPreset: c.durationPreset,
+        userDirection: c.direction.trim() || null,
+        customTemplate: customPrompt.trim() || null,
+        rangeStart: c.rangeMode === 'custom' ? c.rangeStart : null,
+        rangeEnd: c.rangeMode === 'custom' ? c.rangeEnd : null
+      });
+      setHighlightsResult(res.highlights, res.metadata);
+      const projId = `p_${Date.now()}`;
+      const durStr = fmtSec(Math.round(res.metadata.durationSec));
+      const createdAt = new Date().toISOString().slice(0, 10);
+      addProject({
+        id: projId,
+        title: res.metadata.title,
+        channel: res.metadata.channel,
+        source: c.sourceTab,
+        duration: durStr,
+        date: createdAt,
+        clipsCount: res.highlights.length,
+        renderedCount: 0,
+        stepReached: 'highlights',
+        thumb: res.metadata.thumbnail
+      });
+      void studioApi.dbSaveProject({
+        id: projId,
+        title: res.metadata.title,
+        channel: res.metadata.channel,
+        source: c.sourceTab,
+        url: target,
+        duration: durStr,
+        clipsCount: res.highlights.length,
+        renderedCount: 0,
+        createdAt
+      });
+      pushToast(
+        isEn
+          ? `${res.highlights.length} highlights found via ${res.modelUsed}!`
+          : `${res.highlights.length} highlight ditemukan via ${res.modelUsed}!`,
+        'success'
+      );
+      navigate('highlights');
+    } catch (err) {
+      pushToast(String(err), 'danger');
+      navigate('create');
+    }
+  };
+
+  return (
+    <div className="page-scroll">
+      <div className="create-spotlight">
+        {/* Centered Brand Hero + Source Pill Tabs */}
+        <div className="create-hero-head">
+          <div className="hero-brand-lockup">
+            <BrandMark size={42} tile />
+            <h1 className="hero-wordmark">
+              <strong>Larc</strong>
+              <span className="hero-wordmark-clipper">Clipper</span>
+            </h1>
+            <span className="hero-pro-pill">PRO</span>
+          </div>
+          <p className="muted m-0" style={{ fontSize: 14, maxWidth: 520 }}>
+            {t('create.subtitle')}
+          </p>
+          <div className="flex items-center justify-center gap-3 flex-wrap mt-2">
+            <div className="source-pill-tabs" role="tablist">
+              {sourceTabs.map((st) => {
+                const Icon = st.icon;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={c.sourceTab === st.id}
+                    className={`source-pill-btn${c.sourceTab === st.id ? ' is-active' : ''}`}
+                    onClick={() => patchCreate({ sourceTab: st.id })}
+                  >
+                    <Icon size={14} />
+                    <span>{st.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Full-Pill URL Bar OR Local File Dropzone */}
+        {c.sourceTab === 'local' ? (
+          <div
+            className="dropzone"
+            role="button"
+            tabIndex={0}
+            onClick={async () => {
+              if (studioApi.isTauriRuntime()) {
+                const picked = await studioApi.pickVideoFile();
+                if (picked) {
+                  patchCreate({ localFileName: picked, url: picked, transcriptSource: 'whisper' });
+                  void handleFetchMetadata(picked);
+                }
+                return;
+              }
+              fileRef.current?.click();
+            }}
+            onKeyDown={(e) => e.key === 'Enter' && fileRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const f = e.dataTransfer.files?.[0];
+              if (f) {
+                patchCreate({ localFileName: f.name, transcriptSource: 'whisper' });
+              }
+            }}
+          >
+            <input
+              ref={fileRef}
+              type="file"
+              accept="video/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  patchCreate({ localFileName: f.name, transcriptSource: 'whisper' });
+                }
+              }}
+            />
+            <Upload size={26} style={{ color: 'var(--accent-text)' }} />
+            <strong>{t('create.dropTitle')}</strong>
+            <span className="muted" style={{ fontSize: 12.5 }}>
+              {t('create.dropSub')}
+            </span>
+            {c.localFileName && <span className="badge badge-accent">{c.localFileName}</span>}
+          </div>
+        ) : (
+          <div className="url-pill-bar">
+            <span className="subtle">
+              <Link2 className="lc-icon" />
+            </span>
+            <input
+              type="text"
+              className="url-pill-input mono"
+              value={c.url}
+              onChange={(e) => patchCreate({ url: e.target.value })}
+              onKeyDown={(e) => e.key === 'Enter' && void handleFetchMetadata()}
+              placeholder={urlPh}
+              aria-label="Video URL"
+            />
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-pill"
+              disabled={loadingMeta || !c.url.trim()}
+              onClick={() => void handleFetchMetadata()}
+            >
+              <Search size={13} />
+              {loadingMeta ? '...' : isEn ? 'Check' : 'Cek'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-pill"
+              onClick={async () => {
+                try {
+                  const clip = await navigator.clipboard?.readText();
+                  if (clip?.trim()) {
+                    patchCreate({ url: clip.trim() });
+                    if (studioApi.isTauriRuntime()) void handleFetchMetadata(clip.trim());
+                  }
+                } catch {
+                  // ignore clipboard permission errors
+                }
+              }}
+            >
+              {t('create.pasteBtn')}
+            </button>
+          </div>
+        )}
+
+        {/* Dynamic Video Metadata Card (only shown when real metadata is fetched) */}
+        {meta && (
+          <div className="cuplik-video-card">
+            <div className="cuplik-video-thumb">
+              {meta.thumbnail ? (
+                <img src={meta.thumbnail} alt={meta.title} />
+              ) : (
+                <div className="flex items-center justify-center w-full h-full muted">
+                  <Film size={28} />
+                </div>
+              )}
+              {meta.durationSec > 0 && (
+                <span className="thumb-duration">{fmtSec(Math.round(meta.durationSec))}</span>
+              )}
+            </div>
+            <div className="flex flex-col justify-between flex-1 min-w-0 py-0.5">
+              <div>
+                <div className="font-bold truncate" style={{ fontSize: 15.5, lineHeight: 1.35 }}>
+                  {meta.title}
+                </div>
+                <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
+                  {meta.channel} · {meta.source.toUpperCase()}
+                </div>
+              </div>
+              <div className="flex items-center gap-4 flex-wrap mt-2" style={{ fontSize: 12.5 }}>
+                <button
+                  type="button"
+                  className="flex items-center gap-2 bg-transparent border-0 p-0"
+                  style={{ color: 'var(--text-muted)' }}
+                  onClick={() => navigate('settings', 'cookies')}
+                >
+                  <span className={`status-dot ${c.cookiesValid ? 'is-ok' : 'is-warn'}`} />
+                  <span>{c.cookiesValid ? t('create.cookiesReady') : t('create.cookiesMissing')}</span>
+                </button>
+                {meta.subtitleLangs.length > 0 && (
+                  <span className="flex items-center gap-2 muted">
+                    <span className="status-dot is-ok" />
+                    <span>
+                      {meta.origCaptionCode || meta.subtitleLangs[0]}
+                      {meta.heatmap.length > 0 ? ` · ${t('create.previewHeatmap')}` : ''}
+                    </span>
+                  </span>
+                )}
+              </div>
+              <MiniHeatmapWave points={meta.heatmap} />
+            </div>
+          </div>
+        )}
+
+        {/* 4-Column Pill Options Row */}
+        <div className="create-options-row">
+          <div className="field">
+            <label className="field-label" htmlFor="create-dur-sel">
+              {t('create.targetDuration')}
+            </label>
+            <select
+              id="create-dur-sel"
+              className="select select-pill"
+              value={c.durationPreset}
+              onChange={(e) => patchCreate({ durationPreset: e.target.value as DurationPreset })}
+            >
+              <option value="standard">{t('create.durStandard')} ★</option>
+              <option value="auto">{t('create.durAuto')}</option>
+              <option value="15_45">{t('create.dur15_45')}</option>
+              <option value="30_60">{t('create.dur30_60')}</option>
+              <option value="90_180">{t('create.dur90_180')}</option>
+            </select>
+          </div>
+
+          <div className="field">
+            <span className="field-label">{t('create.clipCount')}</span>
+            <div className="pill-stepper">
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon-sm"
+                aria-label="Decrease"
+                onClick={() =>
+                  patchCreate({ clipCountMode: 'custom', clipCount: Math.max(1, c.clipCount - 1) })
+                }
+              >
+                <Minus size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ fontWeight: 700, color: 'var(--text)' }}
+                onClick={() =>
+                  patchCreate({ clipCountMode: c.clipCountMode === 'auto' ? 'custom' : 'auto' })
+                }
+              >
+                {c.clipCountMode === 'auto' ? 'Auto (AI)' : `${c.clipCount} clips`}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon-sm"
+                aria-label="Increase"
+                onClick={() =>
+                  patchCreate({ clipCountMode: 'custom', clipCount: Math.min(20, c.clipCount + 1) })
+                }
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="create-out-lang">
+              {t('create.outputLang')}
+            </label>
+            <select
+              id="create-out-lang"
+              className="select select-pill"
+              value={c.outputLang}
+              onChange={(e) => patchCreate({ outputLang: e.target.value as OutputLang })}
+            >
+              <option value="auto">{t('create.langSame')}</option>
+              <option value="id">{t('create.langId')}</option>
+              <option value="en">{t('create.langEn')}</option>
+            </select>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="create-ai-model">
+              {t('create.aiModel')}
+            </label>
+            <select
+              id="create-ai-model"
+              className="select select-pill"
+              value={c.aiModel}
+              onChange={(e) => patchCreate({ aiModel: e.target.value })}
+            >
+              {onboarding.availableModels.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Seamless AI Direction + Transcript/Range Drawer */}
+        <div className="create-advanced-drawer">
+          <div className="field">
+            <div className="field-label">
+              <span>{t('create.aiDirection')}</span>
+              <span className="subtle" style={{ fontWeight: 500 }}>
+                {t('create.aiDirectionPriority')}
+              </span>
+            </div>
+            <textarea
+              className="textarea"
+              style={{ minHeight: 60 }}
+              value={c.direction}
+              onChange={(e) => patchCreate({ direction: e.target.value })}
+              placeholder={t('create.aiDirectionPh')}
+            />
+          </div>
+
+          <div className="options-grid-2 pt-2.5" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+            <div className="field">
+              <span className="field-label">{t('create.transcriptSource')}</span>
+              <div className="segmented w-full">
+                {(
+                  [
+                    { id: 'youtube', label: t('create.trYoutube') },
+                    { id: 'whisper', label: t('create.trWhisper') },
+                    { id: 'upload', label: t('create.trUpload') }
+                  ] as { id: TranscriptSource; label: string }[]
+                ).map((tr) => (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    className={`segmented-btn${c.transcriptSource === tr.id ? ' is-active' : ''}`}
+                    onClick={() => patchCreate({ transcriptSource: tr.id })}
+                  >
+                    {tr.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field">
+              <span className="field-label">{t('create.analysisRange')}</span>
+              <div className="segmented w-full">
+                <button
+                  type="button"
+                  className={`segmented-btn${c.rangeMode === 'full' ? ' is-active' : ''}`}
+                  onClick={() => patchCreate({ rangeMode: 'full' })}
+                >
+                  {t('create.rangeFull')}
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn${c.rangeMode === 'custom' ? ' is-active' : ''}`}
+                  onClick={() => patchCreate({ rangeMode: 'custom' })}
+                >
+                  {t('create.rangeCustom')}
+                </button>
+              </div>
+              {c.rangeMode === 'custom' && (
+                <div className="flex items-center gap-2 mt-1.5">
+                  <input
+                    className="input input-sm mono"
+                    placeholder="00:00"
+                    value={c.rangeStart}
+                    onChange={(e) => patchCreate({ rangeStart: e.target.value })}
+                  />
+                  <span className="muted">–</span>
+                  <input
+                    className="input input-sm mono"
+                    placeholder="10:00"
+                    value={c.rangeEnd}
+                    onChange={(e) => patchCreate({ rangeEnd: e.target.value })}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom CTA Row */}
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-pill"
+              onClick={() => navigate('onboarding')}
+            >
+              <Sparkles size={14} />
+              {t('nav.onboarding')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-pill"
+              onClick={() => navigate('settings', 'cookies')}
+            >
+              <span className={`status-dot ${c.cookiesValid ? 'is-ok' : 'is-warn'}`} />
+              <span>{c.cookiesValid ? t('create.cookiesReady') : t('create.cookiesMissing')}</span>
+            </button>
+          </div>
+          <button type="button" className="btn btn-primary btn-lg" onClick={() => void handleAnalyze()}>
+            <span>{t('create.ctaAnalyze')}</span>
+            <ArrowRight size={16} />
+          </button>
+        </div>
+
+        {/* Recent Projects Strip (only shown when real projects exist) */}
+        {projects.length > 0 && (
+          <div className="flex flex-col gap-3 mt-1">
+            <div className="flex items-center justify-between">
+              <span className="muted font-semibold" style={{ fontSize: 12 }}>
+                {t('create.recentProjects')}
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm btn-pill"
+                onClick={() => navigate('projects')}
+              >
+                {t('create.openAllProjects')}
+                <ChevronRight size={14} />
+              </button>
+            </div>
+            <div className="recent-projects-strip">
+              {projects.slice(0, 3).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="recent-item"
+                  onClick={() => navigate('highlights')}
+                >
+                  {p.thumb ? (
+                    <img src={p.thumb} alt="" />
+                  ) : (
+                    <div
+                      className="flex items-center justify-center muted"
+                      style={{ width: 64, height: 38, borderRadius: 6, background: 'var(--surface-2)' }}
+                    >
+                      <Film size={16} />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold truncate" style={{ fontSize: 12.5 }}>
+                      {p.title}
+                    </div>
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      {p.channel} · {p.clipsCount} clips
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,362 @@
+/* ==========================================================================
+   LarcClipper Pro v2 — Refined Studio Design Tokens (Cuplik-Inspired Seamless UI)
+   4 Themes x Dark/Light — All text & CTA pairs verified >= 4.5:1 WCAG AA
+   ========================================================================== */
+
+:root {
+  /* Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Radius Scale — Silky pill & studio cards */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-full: 9999px;
+
+  /* Typography Scale */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 26px;
+  --text-2xl: 36px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 160ms;
+  --dur-panel: 220ms;
+
+  /* Default Font Stacks */
+  --font-sans: "Plus Jakarta Sans", "Geist", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* --------------------------------------------------------------------------
+   1. STUDIO GRAPHITE (Default — Calm Layered Graphite + Electric Violet)
+   -------------------------------------------------------------------------- */
+html[data-theme="graphite"][data-mode="dark"] {
+  --bg: #111216;
+  --bg-ambient: radial-gradient(900px 420px at 18% -10%, rgba(124, 92, 255, 0.13), transparent 70%);
+  --surface: #181A20;
+  --surface-2: #20232B;
+  --surface-3: #292D37;
+  --border: #282C35;
+  --border-subtle: #21252D;
+  --border-strong: #3A404E;
+  --text: #F5F7FA;
+  --text-muted: #9BA4B5;
+  --text-subtle: #8892A4;
+  --accent: #6346EB;
+  --accent-hover: #7156F2;
+  --accent-fg: #FFFFFF;
+  --accent-text: #A291FF;
+  --accent-soft: rgba(99, 70, 235, 0.15);
+  --accent-gradient: linear-gradient(135deg, #6346EB 0%, #8063FF 100%);
+  --success: #34D399;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --success-text: #4ADE80;
+  --warning: #FBBF24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --danger: #F87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+  --info: #60A5FA;
+  --info-soft: rgba(96, 165, 250, 0.14);
+  --focus: #A291FF;
+  --scrim: rgba(7, 8, 11, 0.74);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.44);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.62);
+  --font-sans: "Geist", "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-display: "Geist", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+html[data-theme="graphite"][data-mode="light"] {
+  --bg: #F5F6F9;
+  --bg-ambient: radial-gradient(900px 420px at 18% -10%, rgba(85, 56, 224, 0.08), transparent 70%);
+  --surface: #FFFFFF;
+  --surface-2: #EEF0F5;
+  --surface-3: #E3E7EF;
+  --border: #DDE2EA;
+  --border-subtle: #EAEFF5;
+  --border-strong: #C3CBD8;
+  --text: #101318;
+  --text-muted: #525B6B;
+  --text-subtle: #646F82;
+  --accent: #5538E0;
+  --accent-hover: #472BC9;
+  --accent-fg: #FFFFFF;
+  --accent-text: #4D31D4;
+  --accent-soft: rgba(85, 56, 224, 0.09);
+  --accent-gradient: linear-gradient(135deg, #5538E0 0%, #6D50FA 100%);
+  --success: #0F8B5F;
+  --success-soft: rgba(15, 139, 95, 0.11);
+  --success-text: #0D7A53;
+  --warning: #B45309;
+  --warning-soft: rgba(180, 83, 9, 0.11);
+  --danger: #DC2626;
+  --danger-soft: rgba(220, 38, 38, 0.10);
+  --info: #1D4ED8;
+  --info-soft: rgba(29, 78, 216, 0.10);
+  --focus: #5538E0;
+  --scrim: rgba(16, 19, 24, 0.45);
+  --shadow-sm: 0 2px 6px rgba(16, 19, 24, 0.05);
+  --shadow-md: 0 10px 26px rgba(16, 19, 24, 0.08);
+  --shadow-lg: 0 22px 48px rgba(16, 19, 24, 0.14);
+  --font-sans: "Geist", "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-display: "Geist", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* --------------------------------------------------------------------------
+   2. CUPLIK EVOLVED (Exact Cuplik Charcoal + Warm Coral Red + Plus Jakarta Sans)
+   -------------------------------------------------------------------------- */
+html[data-theme="cuplik"][data-mode="dark"] {
+  --bg: #171717;
+  --bg-ambient: radial-gradient(880px 420px at 14% -12%, rgba(234, 112, 96, 0.13), transparent 68%);
+  --surface: #1F2125;
+  --surface-2: #24272C;
+  --surface-3: #2D3138;
+  --border: #2E3138;
+  --border-subtle: #26292E;
+  --border-strong: #434853;
+  --text: #FFFFFF;
+  --text-muted: #A6ACB7;
+  --text-subtle: #92969E;
+  --accent: #C9382C;
+  --accent-hover: #D64134;
+  --accent-fg: #FFFFFF;
+  --accent-text: #EA7060;
+  --accent-soft: rgba(234, 112, 96, 0.15);
+  --accent-gradient: linear-gradient(135deg, #C9382C 0%, #DF5544 100%);
+  --success: #4ADE80;
+  --success-soft: rgba(74, 222, 128, 0.14);
+  --success-text: #4ADE80;
+  --warning: #FACC15;
+  --warning-soft: rgba(250, 204, 21, 0.14);
+  --danger: #EA7060;
+  --danger-soft: rgba(234, 112, 96, 0.16);
+  --info: #60A5FA;
+  --info-soft: rgba(96, 165, 250, 0.14);
+  --focus: #EA7060;
+  --scrim: rgba(10, 10, 10, 0.75);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.65);
+  --font-sans: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+html[data-theme="cuplik"][data-mode="light"] {
+  --bg: #F9F7F6;
+  --bg-ambient: radial-gradient(880px 420px at 14% -12%, rgba(199, 58, 46, 0.08), transparent 68%);
+  --surface: #FFFFFF;
+  --surface-2: #F2EEEC;
+  --surface-3: #E7E1DD;
+  --border: #E2DBD7;
+  --border-subtle: #EFEAE7;
+  --border-strong: #C9BEB8;
+  --text: #1A1615;
+  --text-muted: #5C5552;
+  --text-subtle: #6D6561;
+  --accent: #BD3226;
+  --accent-hover: #A82A1F;
+  --accent-fg: #FFFFFF;
+  --accent-text: #B42D22;
+  --accent-soft: rgba(189, 50, 38, 0.10);
+  --accent-gradient: linear-gradient(135deg, #BD3226 0%, #D34033 100%);
+  --success: #0F8B5F;
+  --success-soft: rgba(15, 139, 95, 0.11);
+  --success-text: #0D7A53;
+  --warning: #B45309;
+  --warning-soft: rgba(180, 83, 9, 0.11);
+  --danger: #B42D22;
+  --danger-soft: rgba(180, 45, 34, 0.10);
+  --info: #1D4ED8;
+  --info-soft: rgba(29, 78, 216, 0.10);
+  --focus: #BD3226;
+  --scrim: rgba(26, 22, 21, 0.45);
+  --shadow-sm: 0 2px 6px rgba(26, 22, 21, 0.05);
+  --shadow-md: 0 10px 26px rgba(26, 22, 21, 0.08);
+  --shadow-lg: 0 22px 48px rgba(26, 22, 21, 0.14);
+  --font-sans: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* --------------------------------------------------------------------------
+   3. CREATOR NEON (Deep Obsidian + Sunset Orange->Magenta + Sora/Inter)
+   -------------------------------------------------------------------------- */
+html[data-theme="neon"][data-mode="dark"] {
+  --bg: #0B0B10;
+  --bg-ambient: radial-gradient(900px 420px at 18% -12%, rgba(255, 77, 109, 0.15), transparent 70%);
+  --surface: #14141D;
+  --surface-2: #1C1C28;
+  --surface-3: #262636;
+  --border: #2B2B3D;
+  --border-subtle: #222231;
+  --border-strong: #40405A;
+  --text: #F7F7FC;
+  --text-muted: #A4A4BE;
+  --text-subtle: #9191AE;
+  --accent: #D11F5B;
+  --accent-hover: #E02867;
+  --accent-fg: #FFFFFF;
+  --accent-text: #FF6E9C;
+  --accent-soft: rgba(255, 77, 109, 0.16);
+  --accent-gradient: linear-gradient(135deg, #CF4A0A 0%, #C61763 100%);
+  --success: #34D399;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --success-text: #4ADE80;
+  --warning: #FBBF24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --danger: #FB7185;
+  --danger-soft: rgba(251, 113, 133, 0.15);
+  --info: #38BDF8;
+  --info-soft: rgba(56, 189, 248, 0.14);
+  --focus: #FF6E9C;
+  --scrim: rgba(6, 6, 10, 0.78);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.52);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.68);
+  --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-display: "Sora", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+html[data-theme="neon"][data-mode="light"] {
+  --bg: #FFF8F5;
+  --bg-ambient: radial-gradient(900px 420px at 18% -12%, rgba(207, 74, 10, 0.08), transparent 70%);
+  --surface: #FFFFFF;
+  --surface-2: #FCEFE9;
+  --surface-3: #F5E1D8;
+  --border: #EED5CA;
+  --border-subtle: #F6E6DE;
+  --border-strong: #D9B3A3;
+  --text: #181214;
+  --text-muted: #635056;
+  --text-subtle: #735F65;
+  --accent: #C51C55;
+  --accent-hover: #AD1649;
+  --accent-fg: #FFFFFF;
+  --accent-text: #BE185D;
+  --accent-soft: rgba(197, 28, 85, 0.10);
+  --accent-gradient: linear-gradient(135deg, #C74508 0%, #BF1660 100%);
+  --success: #0F8B5F;
+  --success-soft: rgba(15, 139, 95, 0.11);
+  --success-text: #0D7A53;
+  --warning: #B45309;
+  --warning-soft: rgba(180, 83, 9, 0.11);
+  --danger: #BE123C;
+  --danger-soft: rgba(190, 18, 60, 0.10);
+  --info: #0369A1;
+  --info-soft: rgba(3, 105, 161, 0.10);
+  --focus: #C51C55;
+  --scrim: rgba(24, 18, 20, 0.45);
+  --shadow-sm: 0 2px 6px rgba(24, 18, 20, 0.05);
+  --shadow-md: 0 10px 26px rgba(24, 18, 20, 0.08);
+  --shadow-lg: 0 22px 48px rgba(24, 18, 20, 0.14);
+  --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-display: "Sora", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* --------------------------------------------------------------------------
+   4. LIGHT PRO (Crisp Editorial Slate + Royal Blue + Inter)
+   -------------------------------------------------------------------------- */
+html[data-theme="lightpro"][data-mode="dark"] {
+  --bg: #0F1420;
+  --bg-ambient: radial-gradient(900px 420px at 18% -12%, rgba(59, 130, 246, 0.13), transparent 70%);
+  --surface: #161D2C;
+  --surface-2: #1E273B;
+  --surface-3: #28334C;
+  --border: #2C3750;
+  --border-subtle: #232C40;
+  --border-strong: #3F4E6F;
+  --text: #F1F5F9;
+  --text-muted: #9BAAC0;
+  --text-subtle: #8C9CB4;
+  --accent: #2563EB;
+  --accent-hover: #3B82F6;
+  --accent-fg: #FFFFFF;
+  --accent-text: #74A8FF;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --accent-gradient: linear-gradient(135deg, #2563EB 0%, #3B82F6 100%);
+  --success: #34D399;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --success-text: #4ADE80;
+  --warning: #FBBF24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --danger: #F87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+  --info: #60A5FA;
+  --info-soft: rgba(96, 165, 250, 0.14);
+  --focus: #60A5FA;
+  --scrim: rgba(9, 12, 20, 0.74);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.36);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.6);
+  --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-display: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+html[data-theme="lightpro"][data-mode="light"] {
+  --bg: #F6F8FB;
+  --bg-ambient: radial-gradient(900px 420px at 18% -12%, rgba(29, 78, 216, 0.08), transparent 70%);
+  --surface: #FFFFFF;
+  --surface-2: #EEF2F7;
+  --surface-3: #E2E8F0;
+  --border: #DCE3ED;
+  --border-subtle: #EAEFF6;
+  --border-strong: #BAC5D6;
+  --text: #0F172A;
+  --text-muted: #4D5D73;
+  --text-subtle: #607087;
+  --accent: #1D4ED8;
+  --accent-hover: #1E40AF;
+  --accent-fg: #FFFFFF;
+  --accent-text: #1D4ED8;
+  --accent-soft: rgba(29, 78, 216, 0.10);
+  --accent-gradient: linear-gradient(135deg, #1D4ED8 0%, #2563EB 100%);
+  --success: #0F8B5F;
+  --success-soft: rgba(15, 139, 95, 0.11);
+  --success-text: #0D7A53;
+  --warning: #B45309;
+  --warning-soft: rgba(180, 83, 9, 0.11);
+  --danger: #DC2626;
+  --danger-soft: rgba(220, 38, 38, 0.10);
+  --info: #1D4ED8;
+  --info-soft: rgba(29, 78, 216, 0.10);
+  --focus: #1D4ED8;
+  --scrim: rgba(15, 23, 42, 0.45);
+  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 10px 26px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 22px 48px rgba(15, 23, 42, 0.14);
+  --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-display: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-panel: 0ms;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

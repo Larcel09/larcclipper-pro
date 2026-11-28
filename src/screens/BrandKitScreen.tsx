@@ -1,0 +1,232 @@
+import { Check, Plus } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { CAPTION_PRESETS } from '@/lib/defaults';
+import { studioApi } from '@/services/api';
+import { useStudioStore } from '@/store/useStudioStore';
+import type { BrandKit, CaptionPresetId } from '@/types/domain';
+
+export function BrandKitScreen() {
+  const { t } = useTranslation();
+  const brandKits = useStudioStore((s) => s.brandKits);
+  const activeId = useStudioStore((s) => s.activeBrandKitId);
+  const applyBrandKit = useStudioStore((s) => s.applyBrandKit);
+  const createBrandKit = useStudioStore((s) => s.createBrandKit);
+  const updateBrandKit = useStudioStore((s) => s.updateBrandKit);
+  const setDefaultBrandKit = useStudioStore((s) => s.setDefaultBrandKit);
+  const navigate = useStudioStore((s) => s.navigate);
+  const pushToast = useStudioStore((s) => s.pushToast);
+
+  const active = brandKits.find((k) => k.id === activeId) ?? brandKits[0];
+  const preset = CAPTION_PRESETS.find((p) => p.id === active.captionPreset) ?? CAPTION_PRESETS[0];
+
+  const persistKit = (kit: BrandKit) => {
+    void studioApi.dbSaveBrandKit({
+      id: kit.id,
+      name: kit.name,
+      isDefault: kit.isDefault,
+      payloadJson: JSON.stringify(kit)
+    });
+  };
+
+  return (
+    <div className="page-scroll">
+      <div className="page-container flex flex-col gap-5">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div>
+            <h1 className="h1">{t('brand.title')}</h1>
+            <p className="muted mt-1 mb-0" style={{ fontSize: 13 }}>
+              {t('brand.subtitle')}
+            </p>
+          </div>
+          <button type="button" className="btn btn-primary btn-pill" onClick={createBrandKit}>
+            <Plus size={15} />
+            {t('brand.newKit')}
+          </button>
+        </div>
+
+        <div className="brand-workspace">
+          <div className="flex flex-col gap-3">
+            {brandKits.map((bk) => {
+              const pObj = CAPTION_PRESETS.find((p) => p.id === bk.captionPreset) ?? CAPTION_PRESETS[0];
+              const isAct = bk.id === active.id;
+              return (
+                <button
+                  key={bk.id}
+                  type="button"
+                  className="card-sub flex items-center gap-3 text-left"
+                  style={{ borderColor: isAct ? 'var(--accent-text)' : 'var(--border)' }}
+                  onClick={() => useStudioStore.setState({ activeBrandKitId: bk.id })}
+                >
+                  <div
+                    className="flex items-center justify-center"
+                    style={{
+                      width: 52,
+                      aspectRatio: '9 / 15',
+                      borderRadius: 8,
+                      overflow: 'hidden',
+                      position: 'relative',
+                      flexShrink: 0,
+                      background: pObj.bg,
+                      border: '1px solid var(--border)'
+                    }}
+                  >
+                    <span
+                      style={{
+                        textAlign: 'center',
+                        fontSize: 8.5,
+                        fontWeight: 800,
+                        padding: '0 4px',
+                        color: pObj.color,
+                        textShadow: pObj.shadow
+                      }}
+                    >
+                      {pObj.sample}
+                    </span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <strong className="truncate" style={{ fontSize: 13.5 }}>
+                        {bk.name}
+                      </strong>
+                      {bk.isDefault && (
+                        <span className="badge badge-accent">{t('brand.defaultBadge')}</span>
+                      )}
+                    </div>
+                    <div className="muted mt-1" style={{ fontSize: 11.5 }}>
+                      {bk.ratio} · {pObj.name} · {bk.font}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="card flex flex-col gap-4 min-w-0">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h2 className="h2">{active.name}</h2>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-pill"
+                  onClick={() => {
+                    setDefaultBrandKit(active.id);
+                    persistKit({ ...active, isDefault: true });
+                    pushToast('Brand Kit dijadikan default!', 'success');
+                  }}
+                >
+                  {t('brand.setDefault')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm btn-pill"
+                  onClick={() => {
+                    persistKit(active);
+                    applyBrandKit(active.id);
+                    pushToast('Brand Kit diterapkan ke proyek aktif.', 'success');
+                    navigate('style');
+                  }}
+                >
+                  <Check size={14} />
+                  {t('brand.applyToCurrent')}
+                </button>
+              </div>
+            </div>
+
+            <div className="options-grid-2">
+              <div className="field">
+                <span className="field-label">Nama Brand Kit</span>
+                <input
+                  className="input"
+                  value={active.name}
+                  onChange={(e) => updateBrandKit(active.id, { name: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <span className="field-label">Preset Caption</span>
+                <select
+                  className="select"
+                  value={active.captionPreset}
+                  onChange={(e) =>
+                    updateBrandKit(active.id, { captionPreset: e.target.value as CaptionPresetId })
+                  }
+                >
+                  {CAPTION_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <span className="field-label">Font Utama</span>
+                <input
+                  className="input"
+                  value={active.font}
+                  onChange={(e) => updateBrandKit(active.id, { font: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <span className="field-label">Rasio & Mode Reframe</span>
+                <input className="input" value={`${active.ratio} · ${active.reframeMode}`} readOnly />
+              </div>
+              <div className="field">
+                <span className="field-label">Watermark</span>
+                <input
+                  className="input"
+                  placeholder="@yourhandle"
+                  value={active.watermark}
+                  onChange={(e) => updateBrandKit(active.id, { watermark: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <span className="field-label">Credit Text</span>
+                <input
+                  className="input"
+                  placeholder="Source: Channel"
+                  value={active.credit}
+                  onChange={(e) => updateBrandKit(active.id, { credit: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <span className="field-label">BGM Default</span>
+                <input
+                  className="input"
+                  placeholder="Path .mp3 / .wav (opsional)"
+                  value={active.bgm}
+                  onChange={(e) => updateBrandKit(active.id, { bgm: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <span className="field-label">Hook SFX Default</span>
+                <input
+                  className="input"
+                  placeholder="Path .wav / .mp3 (opsional)"
+                  value={active.sfx}
+                  onChange={(e) => updateBrandKit(active.id, { sfx: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="card-sub flex items-center justify-between">
+              <span className="muted" style={{ fontSize: 12 }}>
+                Pratinjau Warna Caption Aktif:
+              </span>
+              <span
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  background: preset.bg,
+                  color: preset.color,
+                  fontWeight: 800,
+                  textShadow: preset.shadow
+                }}
+              >
+                {preset.sample}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
