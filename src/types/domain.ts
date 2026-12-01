@@ -137,11 +137,13 @@ export type RenderJobStatus = 'waiting' | 'rendering' | 'captions' | 'done' | 'f
 
 export interface RenderJob {
   id: string;
+  highlightId?: string;
   title: string;
   stage: string;
   progress: number;
   status: RenderJobStatus;
   encoder: string;
+  outputPath?: string | null;
 }
 
 export interface ProjectItem {
@@ -182,6 +184,7 @@ export interface ClipItem {
   cropPos: string;
   sampleCap: string;
   socialDesc: string;
+  outputPath?: string;
 }
 
 export interface BrandKit {

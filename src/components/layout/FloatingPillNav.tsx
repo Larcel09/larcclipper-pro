@@ -43,8 +43,11 @@ export function FloatingPillNav() {
   const circ = 37.7;
   const offset = circ - (circ * avgPct) / 100;
 
+  const isOnboarding = route === 'onboarding';
+
   return (
     <header className="pill-header" data-tauri-drag-region>
+      {!isOnboarding && (
       <nav className="pill-nav" aria-label="Main Navigation">
         <button
           type="button"
@@ -191,6 +194,7 @@ export function FloatingPillNav() {
           </button>
         </div>
       </nav>
+      )}
 
       <div className="corner-window-controls">
         <button

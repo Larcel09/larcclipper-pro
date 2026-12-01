@@ -43,4 +43,16 @@ describe('i18n Locale Parity & English Default', () => {
     checkNonEmpty(enLocale as unknown as Record<string, unknown>, 'en');
     checkNonEmpty(idLocale as unknown as Record<string, unknown>, 'id');
   });
+
+  it('uses clean Dependencies labels without Portable wording in Settings and Onboarding', () => {
+    expect(enLocale.settings.sections.engine).toBe('Dependencies');
+    expect(enLocale.settings.engineTitle).toBe('Dependencies');
+    expect(enLocale.settings.binariesFolderLabel.toLowerCase()).not.toContain('portable');
+    expect(enLocale.onboarding.step4Title.toLowerCase()).not.toContain('portable');
+
+    expect(idLocale.settings.sections.engine).toBe('Dependensi');
+    expect(idLocale.settings.engineTitle).toBe('Dependensi');
+    expect(idLocale.settings.binariesFolderLabel.toLowerCase()).not.toContain('portabel');
+    expect(idLocale.onboarding.step4Title.toLowerCase()).not.toContain('portabel');
+  });
 });

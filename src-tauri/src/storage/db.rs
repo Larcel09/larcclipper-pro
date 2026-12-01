@@ -207,6 +207,12 @@ impl StudioDb {
         Ok(out)
     }
 
+    pub fn delete_brand_kit(&self, id: &str) -> StudioResult<()> {
+        let conn = self.conn.lock().expect("db lock poisoned");
+        conn.execute("DELETE FROM brand_kits WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
     pub fn cookies_path(&self) -> PathBuf {
         self.data_dir.join("cookies.txt")
     }

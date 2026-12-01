@@ -3,6 +3,7 @@ import {
   Check,
   Crop,
   Film,
+  FolderOpen,
   Layers,
   Monitor,
   Music,
@@ -15,6 +16,7 @@ import { WizardHeader } from '@/components/layout/WizardHeader';
 import { buildCaptionLine } from '@/lib/captionEngine';
 import { CAPTION_PRESETS } from '@/lib/defaults';
 import { shortWords } from '@/lib/format';
+import { studioApi } from '@/services/api';
 import { useStudioStore, type StudioState } from '@/store/useStudioStore';
 import type { AspectRatio, CaptionCase, HookDuration, ReframeMode } from '@/types/domain';
 
@@ -591,13 +593,26 @@ export function StyleScreen() {
                     <label className="field-label" htmlFor="st-bgm">
                       {t('style.bgmTitle')}
                     </label>
-                    <input
-                      id="st-bgm"
-                      className="input input-sm mono"
-                      placeholder={t('style.bgmPlaceholder')}
-                      value={st.bgmName}
-                      onChange={(e) => patchActiveStyle({ bgmName: e.target.value })}
-                    />
+                    <div className="input-group">
+                      <input
+                        id="st-bgm"
+                        className="input input-sm mono"
+                        placeholder={t('style.bgmPlaceholder')}
+                        value={st.bgmName}
+                        onChange={(e) => patchActiveStyle({ bgmName: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm btn-pill"
+                        onClick={async () => {
+                          const picked = await studioApi.pickAudioFile();
+                          if (picked) patchActiveStyle({ bgmName: picked });
+                        }}
+                      >
+                        <FolderOpen size={13} />
+                        {t('render.browse')}
+                      </button>
+                    </div>
                   </div>
                   <div className="field">
                     <div className="field-label">
@@ -630,13 +645,26 @@ export function StyleScreen() {
                     <label className="field-label" htmlFor="st-sfx">
                       {t('style.sfxTitle')}
                     </label>
-                    <input
-                      id="st-sfx"
-                      className="input input-sm mono"
-                      placeholder={t('style.sfxPlaceholder')}
-                      value={st.sfxName}
-                      onChange={(e) => patchActiveStyle({ sfxName: e.target.value })}
-                    />
+                    <div className="input-group">
+                      <input
+                        id="st-sfx"
+                        className="input input-sm mono"
+                        placeholder={t('style.sfxPlaceholder')}
+                        value={st.sfxName}
+                        onChange={(e) => patchActiveStyle({ sfxName: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm btn-pill"
+                        onClick={async () => {
+                          const picked = await studioApi.pickAudioFile();
+                          if (picked) patchActiveStyle({ sfxName: picked });
+                        }}
+                      >
+                        <FolderOpen size={13} />
+                        {t('render.browse')}
+                      </button>
+                    </div>
                   </div>
                   <div className="field">
                     <div className="field-label">

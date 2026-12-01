@@ -1,9 +1,9 @@
-import { Check, Plus } from 'lucide-react';
+import { Check, Plus, Save, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { CAPTION_PRESETS } from '@/lib/defaults';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
-import type { BrandKit, CaptionPresetId } from '@/types/domain';
+import type { AspectRatio, BrandKit, CaptionPresetId, ReframeMode } from '@/types/domain';
 
 export function BrandKitScreen() {
   const { t } = useTranslation();
@@ -12,6 +12,7 @@ export function BrandKitScreen() {
   const applyBrandKit = useStudioStore((s) => s.applyBrandKit);
   const createBrandKit = useStudioStore((s) => s.createBrandKit);
   const updateBrandKit = useStudioStore((s) => s.updateBrandKit);
+  const deleteBrandKit = useStudioStore((s) => s.deleteBrandKit);
   const setDefaultBrandKit = useStudioStore((s) => s.setDefaultBrandKit);
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
@@ -38,7 +39,14 @@ export function BrandKitScreen() {
               {t('brand.subtitle')}
             </p>
           </div>
-          <button type="button" className="btn btn-primary btn-pill" onClick={createBrandKit}>
+          <button
+            type="button"
+            className="btn btn-primary btn-pill"
+            onClick={() => {
+              const created = createBrandKit();
+              persistKit(created);
+            }}
+          >
             <Plus size={15} />
             {t('brand.newKit')}
           </button>
@@ -104,7 +112,32 @@ export function BrandKitScreen() {
           <div className="card flex flex-col gap-4 min-w-0">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h2 className="h2">{active.name}</h2>
-              <div className="flex gap-2">
+              <div className="flex gap-2 flex-wrap">
+                {brandKits.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm btn-pill"
+                    onClick={() => {
+                      void studioApi.dbDeleteBrandKit(active.id);
+                      deleteBrandKit(active.id);
+                      pushToast(t('brand.deletedToast'), 'info');
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    {t('brand.deleteKit')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-pill"
+                  onClick={() => {
+                    persistKit(active);
+                    pushToast(t('brand.savedToast'), 'success');
+                  }}
+                >
+                  <Save size={13} />
+                  {t('brand.saveKit')}
+                </button>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm btn-pill"
@@ -166,8 +199,32 @@ export function BrandKitScreen() {
                 />
               </div>
               <div className="field">
-                <span className="field-label">{t('brand.fieldRatioMode')}</span>
-                <input className="input" value={`${active.ratio} · ${active.reframeMode}`} readOnly />
+                <span className="field-label">{t('brand.fieldRatio')}</span>
+                <select
+                  className="select"
+                  value={active.ratio}
+                  onChange={(e) => updateBrandKit(active.id, { ratio: e.target.value as AspectRatio })}
+                >
+                  <option value="9:16">9:16</option>
+                  <option value="1:1">1:1</option>
+                  <option value="4:3">4:3</option>
+                  <option value="16:9-lb">16:9 Letterbox</option>
+                  <option value="16:9">16:9</option>
+                </select>
+              </div>
+              <div className="field">
+                <span className="field-label">{t('brand.fieldReframe')}</span>
+                <select
+                  className="select"
+                  value={active.reframeMode}
+                  onChange={(e) => updateBrandKit(active.id, { reframeMode: e.target.value as ReframeMode })}
+                >
+                  <option value="speaker">{t('style.modeSpeaker')}</option>
+                  <option value="center_blur">{t('style.modeCenterBlur')}</option>
+                  <option value="center_black">{t('style.modeCenterBlack')}</option>
+                  <option value="split">{t('style.modeSplit')}</option>
+                  <option value="pip">{t('style.modePip')}</option>
+                </select>
               </div>
               <div className="field">
                 <span className="field-label">{t('brand.fieldWatermark')}</span>

@@ -38,9 +38,8 @@ const TEST_HIGHLIGHTS: Highlight[] = [
 ];
 
 const TEST_QUEUE: RenderJob[] = [
-  { id: 'q1', title: 'Clip 1', stage: 'Done', progress: 100, status: 'done', encoder: 'libx264' },
-  { id: 'q2', title: 'Clip 2', stage: 'Waiting', progress: 0, status: 'waiting', encoder: 'libx264' },
-  { id: 'q3', title: 'Clip 3', stage: 'Failed', progress: 10, status: 'failed', encoder: 'libx264' }
+  { id: 'q1', title: 'Clip 1', stage: 'Done', progress: 100, status: 'done', encoder: 'libx264', outputPath: 'C:/out/clip1.mp4' },
+  { id: 'q2', title: 'Clip 2', stage: 'Waiting', progress: 0, status: 'waiting', encoder: 'libx264', outputPath: null }
 ];
 
 const TEST_CLIPS: ClipItem[] = [
@@ -57,14 +56,17 @@ const TEST_CLIPS: ClipItem[] = [
     thumb: '',
     cropPos: '50% 50%',
     sampleCap: '',
-    socialDesc: ''
+    socialDesc: '',
+    outputPath: 'C:/out/c1.mp4'
   }
 ];
 
 describe('useStudioStore — Clean Boot & Studio Workflows', () => {
-  it('boots cleanly in English with zero preloaded dummy data, credentials, or AI models', () => {
+  it('boots into Setup Wizard on first launch in English with zero preloaded dummy data', () => {
     const s = useStudioStore.getState();
     expect(s.lang).toBe('en');
+    expect(s.setupCompleted).toBe(false);
+    expect(s.route).toBe('onboarding');
     expect(s.projects).toEqual([]);
     expect(s.highlights).toEqual([]);
     expect(s.clips).toEqual([]);
@@ -76,6 +78,23 @@ describe('useStudioStore — Clean Boot & Studio Workflows', () => {
     expect(s.onboarding.apiKey).toBe('');
     expect(s.onboarding.model).toBe('');
     expect(s.onboarding.availableModels).toEqual([]);
+  });
+
+  it('completes onboarding and transitions to create screen', () => {
+    useStudioStore.getState().completeSetup();
+    const s = useStudioStore.getState();
+    expect(s.setupCompleted).toBe(true);
+    expect(s.route).toBe('create');
+  });
+
+  it('syncs GPU acceleration toggle with render encoder selection', () => {
+    useStudioStore.getState().setGpuAccelerationEnabled(false);
+    expect(useStudioStore.getState().gpuAccelerationEnabled).toBe(false);
+    expect(useStudioStore.getState().renderConfig.encoder).toBe('cpu');
+
+    useStudioStore.getState().setGpuAccelerationEnabled(true);
+    expect(useStudioStore.getState().gpuAccelerationEnabled).toBe(true);
+    expect(useStudioStore.getState().renderConfig.encoder).toBe('auto');
   });
 
   describe('workflow state transitions (with isolated test fixtures)', () => {
@@ -116,11 +135,23 @@ describe('useStudioStore — Clean Boot & Studio Workflows', () => {
       expect(updated.endSec).toBe(h2.aiEndSec + 30);
     });
 
-    it('moves waiting/failed queue jobs into rendering on batch launch and clears completed jobs', () => {
+    it('seeds batch render jobs, records outputPath on done, and auto-adds rendered clip to Clips library', () => {
       useStudioStore.getState().launchBatchRender();
-      const afterLaunch = useStudioStore.getState().queue;
-      expect(afterLaunch.some((j) => j.status === 'waiting')).toBe(false);
-      expect(afterLaunch.some((j) => j.status === 'failed')).toBe(false);
+      expect(useStudioStore.getState().queue.some((j) => j.id === 'j_h1')).toBe(true);
+
+      useStudioStore.getState().applyRenderProgressEvent({
+        jobId: 'j_h1',
+        title: 'Sample Highlight One',
+        stage: 'Completed · MP4 ready',
+        progress: 100,
+        status: 'done',
+        encoder: 'nvenc',
+        outputPath: 'C:/exports/sample_1.mp4'
+      });
+
+      const finishedJob = useStudioStore.getState().queue.find((j) => j.id === 'j_h1');
+      expect(finishedJob?.outputPath).toBe('C:/exports/sample_1.mp4');
+      expect(useStudioStore.getState().clips.some((c) => c.outputPath === 'C:/exports/sample_1.mp4')).toBe(true);
 
       useStudioStore.getState().clearCompletedJobs();
       expect(useStudioStore.getState().queue.some((j) => j.status === 'done')).toBe(false);

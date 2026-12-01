@@ -31,10 +31,11 @@ import {
   DEFAULT_BRAND_KIT,
   DEFAULT_STYLE_GLOBAL
 } from '@/lib/defaults';
-import { shortWords } from '@/lib/format';
+import { fmtSec, shortWords } from '@/lib/format';
 import type {
   BinaryStatusDto,
   DependencyProgressEventDto,
+  GpuDetectionReportDto,
   GpuEncoderDto,
   PipelineProgressEventDto,
   RenderJobEventDto,
@@ -45,6 +46,8 @@ export interface StudioState {
   theme: ThemeId;
   mode: ColorMode;
   lang: LangCode;
+  setupCompleted: boolean;
+  gpuAccelerationEnabled: boolean;
   route: AppRoute;
   settingsSection: SettingsSection;
   queueDrawerOpen: boolean;
@@ -80,6 +83,8 @@ export interface StudioState {
     direction: string;
     aiModel: string;
     localFileName: string;
+    suppliedSrtName: string;
+    suppliedSrtContent: string;
   };
 
   analyzing: {
@@ -129,8 +134,11 @@ export interface StudioState {
     binariesDir: string;
     engines: BinaryStatusDto[];
     gpuEncoders: GpuEncoderDto[];
+    gpuReport: GpuDetectionReportDto | null;
     depProgress: Record<string, DependencyProgressEventDto>;
     cookiesMessage: string;
+    hasAiKey: boolean;
+    hasReplizKeys: boolean;
   };
 
   setTheme: (theme: ThemeId) => void;
@@ -138,6 +146,9 @@ export interface StudioState {
   toggleMode: () => void;
   setLang: (lang: LangCode) => void;
   toggleLang: () => void;
+  completeSetup: () => void;
+  setSetupCompleted: (done: boolean) => void;
+  setGpuAccelerationEnabled: (enabled: boolean) => void;
   navigate: (route: AppRoute, settingsSub?: SettingsSection) => void;
   setSettingsSection: (sec: SettingsSection) => void;
   setQueueDrawerOpen: (open: boolean) => void;
@@ -174,7 +185,7 @@ export interface StudioState {
   setEncoder: (encoder: EncoderId) => void;
   patchRenderConfig: (patch: Partial<RenderConfig>) => void;
   moveSelectedHighlightUp: (id: string) => void;
-  launchBatchRender: () => void;
+  launchBatchRender: (clips?: Highlight[]) => void;
   retryQueueJob: (id: string) => void;
   cancelQueueJob: (id: string) => void;
   clearCompletedJobs: () => void;
@@ -190,8 +201,9 @@ export interface StudioState {
   scheduleClipToDay: (clipId: string, day: number, time?: string) => void;
   setReplizAccounts: (accounts: ReplizAccount[]) => void;
   setBrandKits: (kits: BrandKit[]) => void;
-  createBrandKit: () => void;
+  createBrandKit: () => BrandKit;
   updateBrandKit: (id: string, patch: Partial<BrandKit>) => void;
+  deleteBrandKit: (id: string) => void;
   setDefaultBrandKit: (id: string) => void;
   setSettingsPromptOverride: (val: string) => void;
   clearTempCache: () => void;
@@ -266,12 +278,16 @@ const boot = readUrlBootParams();
 const initialTheme = (boot.theme ?? (safeLocalGet('lc_theme') as ThemeId | null) ?? 'graphite') as ThemeId;
 const initialMode = (boot.mode ?? (safeLocalGet('lc_mode') as ColorMode | null) ?? 'dark') as ColorMode;
 const initialLang = (boot.lang ?? (safeLocalGet('lc_lang') as LangCode | null) ?? 'en') as LangCode;
+const initialSetupDone = safeLocalGet('lc_setup_done') === 'true';
+const initialGpuEnabled = safeLocalGet('lc_gpu_enabled') !== 'false';
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   theme: initialTheme,
   mode: initialMode,
   lang: initialLang,
-  route: boot.route ?? 'create',
+  setupCompleted: initialSetupDone,
+  gpuAccelerationEnabled: initialGpuEnabled,
+  route: boot.route ?? (initialSetupDone ? 'create' : 'onboarding'),
   settingsSection: boot.settingsSection ?? 'general',
   queueDrawerOpen: false,
   clipDrawerId: null,
@@ -305,7 +321,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     rangeEnd: '',
     direction: '',
     aiModel: '',
-    localFileName: ''
+    localFileName: '',
+    suppliedSrtName: '',
+    suppliedSrtContent: ''
   },
 
   analyzing: {
@@ -340,7 +358,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     filePrefix: '',
     fileSuffix: '',
     quality: '1080p',
-    encoder: 'auto',
+    encoder: initialGpuEnabled ? 'auto' : 'cpu',
     outputFolder: '',
     started: false
   },
@@ -364,8 +382,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     binariesDir: '',
     engines: [],
     gpuEncoders: [],
+    gpuReport: null,
     depProgress: {},
-    cookiesMessage: ''
+    cookiesMessage: '',
+    hasAiKey: false,
+    hasReplizKeys: false
   },
 
   setTheme: (theme) => {
@@ -389,6 +410,25 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const next: LangCode = get().lang === 'id' ? 'en' : 'id';
     safeLocalSet('lc_lang', next);
     set({ lang: next });
+  },
+  completeSetup: () => {
+    safeLocalSet('lc_setup_done', 'true');
+    set({ setupCompleted: true });
+    get().navigate('create');
+  },
+  setSetupCompleted: (done) => {
+    safeLocalSet('lc_setup_done', done ? 'true' : 'false');
+    set({ setupCompleted: done });
+  },
+  setGpuAccelerationEnabled: (enabled) => {
+    safeLocalSet('lc_gpu_enabled', enabled ? 'true' : 'false');
+    set((s) => ({
+      gpuAccelerationEnabled: enabled,
+      renderConfig: {
+        ...s.renderConfig,
+        encoder: enabled ? (s.renderConfig.encoder === 'cpu' ? 'auto' : s.renderConfig.encoder) : 'cpu'
+      }
+    }));
   },
   navigate: (route, settingsSub) => {
     if (typeof window !== 'undefined') {
@@ -542,7 +582,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   setRenderMode: (mode) => set((s) => ({ renderConfig: { ...s.renderConfig, mode } })),
-  setEncoder: (encoder) => set((s) => ({ renderConfig: { ...s.renderConfig, encoder } })),
+  setEncoder: (encoder) => {
+    const gpuOn = encoder !== 'cpu';
+    safeLocalSet('lc_gpu_enabled', gpuOn ? 'true' : 'false');
+    set((s) => ({
+      gpuAccelerationEnabled: gpuOn,
+      renderConfig: { ...s.renderConfig, encoder }
+    }));
+  },
   patchRenderConfig: (patch) => set((s) => ({ renderConfig: { ...s.renderConfig, ...patch } })),
 
   moveSelectedHighlightUp: (id) =>
@@ -561,22 +608,27 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       return { highlights: arr };
     }),
 
-  launchBatchRender: () => {
+  launchBatchRender: (clips) => {
     const enc = get().renderConfig.encoder;
-    set((s) => ({
-      renderConfig: { ...s.renderConfig, started: true },
-      queue: s.queue.map((j) =>
-        j.status === 'waiting' || j.status === 'failed'
-          ? {
-              ...j,
-              status: 'rendering',
-              progress: 10,
-              stage: `Preparing render (${enc.toUpperCase()})`,
-              encoder: enc === 'nvenc' ? 'h264_nvenc' : enc === 'cpu' ? 'libx264' : enc
-            }
-          : j
-      )
-    }));
+    const encLabel = enc === 'nvenc' ? 'h264_nvenc' : enc === 'cpu' ? 'libx264' : enc;
+    set((s) => {
+      const targetClips = clips ?? s.highlights.filter((h) => h.selected);
+      const seededJobs: RenderJob[] = targetClips.map((h) => ({
+        id: `j_${h.id}`,
+        highlightId: h.id,
+        title: h.title,
+        stage: `Queued (${enc.toUpperCase()})`,
+        progress: 2,
+        status: 'waiting',
+        encoder: encLabel,
+        outputPath: null
+      }));
+      const remaining = s.queue.filter((q) => !seededJobs.some((nj) => nj.id === q.id));
+      return {
+        renderConfig: { ...s.renderConfig, started: true },
+        queue: [...seededJobs, ...remaining]
+      };
+    });
   },
 
   retryQueueJob: (id) =>
@@ -655,30 +707,41 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeBrandKitId: brandKits[0]?.id ?? DEFAULT_BRAND_KIT.id
     }),
 
-  createBrandKit: () =>
-    set((s) => {
-      const nk: BrandKit = {
-        id: `bk_${Date.now()}`,
-        name: `Brand Kit #${s.brandKits.length + 1}`,
-        isDefault: false,
-        ratio: '9:16',
-        reframeMode: 'speaker',
-        captionPreset: 'viral_pop',
-        font: 'Plus Jakarta Sans',
-        captionSize: 64,
-        hookStyle: 'Clean Dark Pill',
-        watermark: '',
-        credit: '',
-        bgm: '',
-        sfx: ''
-      };
-      return { brandKits: [...s.brandKits, nk], activeBrandKitId: nk.id };
-    }),
+  createBrandKit: () => {
+    const s = get();
+    const nk: BrandKit = {
+      id: `bk_${Date.now()}`,
+      name: `Brand Kit #${s.brandKits.length + 1}`,
+      isDefault: false,
+      ratio: '9:16',
+      reframeMode: 'speaker',
+      captionPreset: 'viral_pop',
+      font: 'Plus Jakarta Sans',
+      captionSize: 64,
+      hookStyle: 'Clean Dark Pill',
+      watermark: '',
+      credit: '',
+      bgm: '',
+      sfx: ''
+    };
+    set({ brandKits: [...s.brandKits, nk], activeBrandKitId: nk.id });
+    return nk;
+  },
 
   updateBrandKit: (id, patch) =>
     set((s) => ({
       brandKits: s.brandKits.map((k) => (k.id === id ? { ...k, ...patch } : k))
     })),
+
+  deleteBrandKit: (id) =>
+    set((s) => {
+      const remaining = s.brandKits.filter((k) => k.id !== id);
+      const nextList = remaining.length ? remaining : [clone(DEFAULT_BRAND_KIT)];
+      return {
+        brandKits: nextList,
+        activeBrandKitId: s.activeBrandKitId === id ? nextList[0].id : s.activeBrandKitId
+      };
+    }),
 
   setDefaultBrandKit: (id) =>
     set((s) => ({
@@ -692,19 +755,50 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   applyRenderProgressEvent: (ev) =>
     set((s) => {
-      const exists = s.queue.some((j) => j.id === ev.jobId);
+      const prev = s.queue.find((j) => j.id === ev.jobId);
       const updatedJob: RenderJob = {
         id: ev.jobId,
+        highlightId: prev?.highlightId ?? (ev.jobId.startsWith('j_') ? ev.jobId.slice(2) : undefined),
         title: ev.title,
         stage: ev.stage,
         progress: ev.progress,
         status: ev.status,
-        encoder: ev.encoder
+        encoder: ev.encoder,
+        outputPath: ev.outputPath ?? prev?.outputPath ?? null
       };
+
+      let nextClips = s.clips;
+      if (ev.status === 'done' && ev.outputPath) {
+        const hl = s.highlights.find((h) => `j_${h.id}` === ev.jobId);
+        const activeProj = s.projects[0];
+        const clipId = `clip_${ev.jobId}`;
+        const clipEntry: ClipItem = {
+          id: clipId,
+          projectId: activeProj?.id ?? 'local',
+          project: activeProj?.title ?? s.create.metadata?.title ?? 'LarcClipper Project',
+          title: ev.title,
+          duration: hl ? fmtSec(Math.round(hl.endSec - hl.startSec)) : '0:00',
+          score: hl?.virality_score ?? 8,
+          status: 'rendered',
+          date: new Date().toISOString().slice(0, 10),
+          accounts: [],
+          thumb: s.create.metadata?.thumbnail ?? '',
+          cropPos: '50% 42%',
+          sampleCap: hl?.words.slice(0, 3).join(' ') ?? '',
+          socialDesc: hl?.description ?? '',
+          outputPath: ev.outputPath
+        };
+        const clipExists = s.clips.some((c) => c.id === clipId);
+        nextClips = clipExists
+          ? s.clips.map((c) => (c.id === clipId ? { ...c, ...clipEntry } : c))
+          : [clipEntry, ...s.clips];
+      }
+
       return {
-        queue: exists
+        queue: prev
           ? s.queue.map((j) => (j.id === ev.jobId ? updatedJob : j))
-          : [updatedJob, ...s.queue]
+          : [updatedJob, ...s.queue],
+        clips: nextClips
       };
     }),
 

@@ -10,16 +10,21 @@ use crate::ai::client::{
     test_connection, AiRequestConfig, ConnectionTestResult,
 };
 use crate::ai::prompts::{build_highlight_prompt, PromptBuildParams};
-use crate::media::binaries::{portable_binaries_dir, probe_all_binaries};
+use crate::media::binaries::{
+    configure_hidden_command, default_binaries_dir, managed_binaries_dir, probe_all_binaries,
+    resolve_binary, set_custom_binaries_dir,
+};
 use crate::media::cookies::{delete_cookies as rm_cookies, inspect_cookies_file, save_and_validate_cookies};
 use crate::media::downloader::download_or_update_dependency as run_dep_download;
+use crate::media::whisper::transcribe_with_whisper_cli;
 use crate::media::ytdlp::{
     detect_source_kind, download_subtitles, download_video_section, fetch_video_metadata as ytdlp_fetch_meta,
 };
 use crate::models::{
     BinaryStatus, BrandKitRecord, CookiesStatus, DependencyProgressEvent, DurationPreset,
-    GpuEncoderInfo, HighlightDto, PipelineProgressEvent, ProjectRecord, RenderJobEvent,
-    ReplizAccountDto, ReplizScheduleResult, StorageStats, StylePayload, VideoMetadata, WordTiming,
+    GpuDetectionReport, GpuEncoderInfo, HighlightDto, PipelineProgressEvent, ProjectRecord,
+    RenderJobEvent, ReplizAccountDto, ReplizScheduleResult, StorageStats, StylePayload,
+    VideoMetadata, WordTiming,
 };
 use crate::publish::repliz;
 use crate::storage::db::StudioDb;
@@ -27,10 +32,13 @@ use crate::storage::keyring;
 use crate::subtitles::ass::build_ass_subtitle;
 use crate::subtitles::json3::parse_json3_words;
 use crate::subtitles::srt::{format_transcript_for_ai, parse_srt, parse_srt_timestamp};
-use crate::video::gpu::{detect_gpu_encoders as probe_gpus, pick_best_encoder};
+use crate::video::gpu::{
+    detect_gpu_encoders as probe_gpus, detect_gpu_report as probe_gpu_report, pick_best_encoder,
+};
 use crate::video::reframe::{aspect_dimensions, ClipRenderSpec};
 use crate::video::render::{
-    export_clips_as_zip, merge_clips_compilation, render_single_clip, ActiveRenderRegistry,
+    export_clips_as_zip, merge_clips_compilation, probe_has_audio_stream, render_single_clip,
+    ActiveRenderRegistry,
 };
 
 pub struct AppState {
@@ -83,7 +91,33 @@ pub async fn probe_engines() -> Result<Vec<BinaryStatus>, String> {
 
 #[tauri::command]
 pub fn get_binaries_dir() -> String {
-    portable_binaries_dir().to_string_lossy().into_owned()
+    managed_binaries_dir().to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+pub fn set_binaries_dir(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return reset_binaries_dir(state);
+    }
+    let pb = PathBuf::from(trimmed);
+    fs::create_dir_all(&pb).map_err(|e| format!("Cannot create dependencies folder: {e}"))?;
+    set_custom_binaries_dir(Some(pb.clone()));
+    state
+        .db
+        .set_setting("binaries_dir", trimmed)
+        .map_err(|e| e.to_string())?;
+    Ok(pb.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn reset_binaries_dir(state: State<'_, AppState>) -> Result<String, String> {
+    set_custom_binaries_dir(None);
+    state
+        .db
+        .set_setting("binaries_dir", "")
+        .map_err(|e| e.to_string())?;
+    Ok(default_binaries_dir().to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -125,6 +159,7 @@ pub async fn download_or_update_dependency(
 
 #[tauri::command]
 pub async fn download_all_dependencies(app: AppHandle) -> Result<Vec<BinaryStatus>, String> {
+    let mut failures: Vec<String> = Vec::new();
     for dep in ["yt-dlp", "ffmpeg", "deno", "whisper-cli"] {
         let dep_name = dep.to_string();
         let res = run_dep_download(dep, |stage, progress, message| {
@@ -151,7 +186,11 @@ pub async fn download_all_dependencies(app: AppHandle) -> Result<Vec<BinaryStatu
                     message: err.to_string(),
                 },
             );
+            failures.push(format!("{dep}: {err}"));
         }
+    }
+    if !failures.is_empty() {
+        return Err(format!("Some dependencies failed: {}", failures.join("; ")));
     }
     Ok(probe_all_binaries().await)
 }
@@ -159,6 +198,16 @@ pub async fn download_all_dependencies(app: AppHandle) -> Result<Vec<BinaryStatu
 #[tauri::command]
 pub async fn detect_gpu_encoders() -> Result<Vec<GpuEncoderInfo>, String> {
     Ok(probe_gpus().await)
+}
+
+#[tauri::command]
+pub async fn detect_gpu_report() -> Result<GpuDetectionReport, String> {
+    Ok(probe_gpu_report().await)
+}
+
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, String> {
+    fs::read_to_string(&path).map_err(|e| format!("Failed to read file ({path}): {e}"))
 }
 
 #[tauri::command]
@@ -360,6 +409,8 @@ pub struct AnalyzeRequest {
     pub range_start: Option<String>,
     pub range_end: Option<String>,
     pub supplied_srt: Option<String>,
+    #[serde(default)]
+    pub transcript_source: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -406,7 +457,10 @@ pub async fn analyze_highlights(
     let mut srt_content = req.supplied_srt.unwrap_or_default();
     let mut word_timings: Vec<WordTiming> = Vec::new();
 
-    if srt_content.trim().is_empty() && detect_source_kind(&req.url) != "local" {
+    let source_kind = detect_source_kind(&req.url);
+    let tr_source = req.transcript_source.as_deref().unwrap_or("youtube");
+
+    if srt_content.trim().is_empty() && source_kind != "local" && tr_source != "whisper" {
         let sub_lang = metadata
             .orig_caption_code
             .clone()
@@ -427,9 +481,55 @@ pub async fn analyze_highlights(
         }
     }
 
+    if srt_content.trim().is_empty() && (source_kind == "local" || tr_source == "whisper") {
+        let models_dir = managed_binaries_dir().join("models");
+        let _ = fs::create_dir_all(&models_dir);
+        let model_path = fs::read_dir(&models_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().and_then(|e| e.to_str()) == Some("bin"));
+
+        if let Some(model_bin) = model_path {
+            if source_kind == "local" {
+                let ffmpeg = resolve_binary("ffmpeg").ok_or_else(|| {
+                    "FFmpeg is required to extract audio for local Whisper. Download FFmpeg in Settings → Dependencies.".to_string()
+                })?;
+                let _ = fs::create_dir_all(&work_dir);
+                let wav_path = work_dir.join("whisper_input.wav");
+                emit_step(1, 30, "Extracting 16kHz audio for local Whisper...");
+                let mut ex = tokio::process::Command::new(ffmpeg);
+                ex.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+                    .arg(&req.url)
+                    .args(["-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+                    .arg(&wav_path);
+                configure_hidden_command(&mut ex);
+                let out = ex.output().await.map_err(|e| e.to_string())?;
+                if !out.status.success() {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    return Err(format!("Failed to extract audio for Whisper: {}", err.lines().last().unwrap_or("unknown")));
+                }
+
+                emit_step(1, 45, "Transcribing audio offline with whisper-cli...");
+                let out_prefix = work_dir.join("whisper_out");
+                let srt_file = transcribe_with_whisper_cli(&wav_path, &model_bin, "auto", &out_prefix)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                srt_content = fs::read_to_string(srt_file).unwrap_or_default();
+            }
+        } else if source_kind == "local" || tr_source == "whisper" {
+            return Err(format!(
+                "Local Whisper requires a GGML model file (e.g. ggml-base.bin) inside {} — or switch Transcript Source to SRT and upload an .srt file.",
+                models_dir.display()
+            ));
+        }
+    }
+
     if srt_content.trim().is_empty() {
         return Err(
-            "No transcript found for this video. Upload an SRT file or install local Whisper."
+            "No transcript found for this video. Upload an SRT file or configure local Whisper."
                 .into(),
         );
     }
@@ -631,6 +731,7 @@ pub async fn start_batch_render(
                 None,
             );
 
+            let has_audio = probe_has_audio_stream(&input_path).await;
             let spec = ClipRenderSpec {
                 input_video: &input_path,
                 output_video: &output_video,
@@ -642,9 +743,10 @@ pub async fn start_batch_render(
                 ass_subtitle_path: ass_path.as_deref(),
                 encoder_id: &chosen_enc,
                 quality: &req.quality,
+                has_audio,
             };
 
-            match render_single_clip(&spec, &cancel_flag, |pct| {
+            let first_attempt = render_single_clip(&spec, &cancel_flag, |pct| {
                 let mapped = 28 + ((pct as f64) * 0.71).round() as u8;
                 emit(
                     &format!("Render {} ({pct}%)", chosen_enc.to_uppercase()),
@@ -653,8 +755,35 @@ pub async fn start_batch_render(
                     None,
                 );
             })
-            .await
-            {
+            .await;
+
+            // Automatic CPU fallback if hardware GPU encoding fails at runtime
+            let final_result = match first_attempt {
+                Err(crate::error::StudioError::Process(gpu_err)) if chosen_enc != "cpu" => {
+                    emit(
+                        &format!(
+                            "{} failed ({}) — falling back to CPU (libx264)...",
+                            chosen_enc.to_uppercase(),
+                            gpu_err.chars().take(60).collect::<String>()
+                        ),
+                        30,
+                        "rendering",
+                        None,
+                    );
+                    let cpu_spec = ClipRenderSpec {
+                        encoder_id: "cpu",
+                        ..spec
+                    };
+                    render_single_clip(&cpu_spec, &cancel_flag, |pct| {
+                        let mapped = 30 + ((pct as f64) * 0.69).round() as u8;
+                        emit(&format!("Render CPU ({pct}%)"), mapped.min(99), "rendering", None);
+                    })
+                    .await
+                }
+                other => other,
+            };
+
+            match final_result {
                 Ok(out_p) => {
                     let out_str = out_p.to_string_lossy().into_owned();
                     rendered_files.push(out_p);
@@ -678,7 +807,49 @@ pub async fn start_batch_render(
                 "{}Compilation{}.mp4",
                 req.file_prefix, req.file_suffix
             ));
-            let _ = merge_clips_compilation(&rendered_files, &merged_out, &db.temp_dir).await;
+            let merge_id = format!("j_merge_{}", uuid::Uuid::new_v4());
+            let _ = app.emit(
+                "render:progress",
+                RenderJobEvent {
+                    job_id: merge_id.clone(),
+                    title: "Merged Compilation".into(),
+                    stage: "Merging selected clips...".into(),
+                    progress: 50,
+                    status: "rendering".into(),
+                    encoder: "copy".into(),
+                    output_path: None,
+                },
+            );
+            match merge_clips_compilation(&rendered_files, &merged_out, &db.temp_dir).await {
+                Ok(p) => {
+                    let _ = app.emit(
+                        "render:progress",
+                        RenderJobEvent {
+                            job_id: merge_id,
+                            title: "Merged Compilation".into(),
+                            stage: "Compilation MP4 ready".into(),
+                            progress: 100,
+                            status: "done".into(),
+                            encoder: "copy".into(),
+                            output_path: Some(p.to_string_lossy().into_owned()),
+                        },
+                    );
+                }
+                Err(e) => {
+                    let _ = app.emit(
+                        "render:progress",
+                        RenderJobEvent {
+                            job_id: merge_id,
+                            title: "Merged Compilation".into(),
+                            stage: format!("Merge failed: {e}"),
+                            progress: 0,
+                            status: "failed".into(),
+                            encoder: "copy".into(),
+                            output_path: None,
+                        },
+                    );
+                }
+            }
         }
     });
 
@@ -764,6 +935,11 @@ pub fn db_list_brand_kits(state: State<'_, AppState>) -> Result<Vec<BrandKitReco
 #[tauri::command]
 pub fn db_save_brand_kit(state: State<'_, AppState>, kit: BrandKitRecord) -> Result<(), String> {
     state.db.upsert_brand_kit(&kit).map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn db_delete_brand_kit(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_brand_kit(&id).map_err(Into::into)
 }
 
 #[tauri::command]

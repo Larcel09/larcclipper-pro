@@ -323,7 +323,7 @@ where
         }
     };
 
-    on_progress("done", 100, &format!("{name} installed in portable binaries/."));
+    on_progress("done", 100, &format!("{name} installed successfully."));
     Ok(result_path)
 }
 

@@ -19,6 +19,12 @@ pub fn run() {
     use video::render::ActiveRenderRegistry;
 
     let db = StudioDb::open_default().expect("Failed to initialize LarcClipper Pro SQLite database");
+    if let Ok(Some(saved_bin_dir)) = db.get_setting("binaries_dir") {
+        let trimmed = saved_bin_dir.trim();
+        if !trimmed.is_empty() {
+            media::binaries::set_custom_binaries_dir(Some(std::path::PathBuf::from(trimmed)));
+        }
+    }
     let state = AppState {
         db: Arc::new(db),
         renders: Arc::new(ActiveRenderRegistry::default()),
@@ -31,12 +37,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::probe_engines,
             commands::get_binaries_dir,
+            commands::set_binaries_dir,
+            commands::reset_binaries_dir,
             commands::download_or_update_dependency,
             commands::download_all_dependencies,
             commands::detect_gpu_encoders,
+            commands::detect_gpu_report,
             commands::get_storage_stats,
             commands::clear_temp_cache,
             commands::open_folder_in_explorer,
+            commands::read_text_file,
             commands::get_cookies_status,
             commands::save_cookies,
             commands::save_cookies_from_file,
@@ -58,6 +68,7 @@ pub fn run() {
             commands::db_save_project,
             commands::db_list_brand_kits,
             commands::db_save_brand_kit,
+            commands::db_delete_brand_kit,
             commands::db_get_setting,
             commands::db_set_setting,
         ])

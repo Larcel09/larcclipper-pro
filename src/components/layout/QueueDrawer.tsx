@@ -8,11 +8,43 @@ export function QueueDrawer() {
   const { t } = useTranslation();
   const open = useStudioStore((s) => s.queueDrawerOpen);
   const queue = useStudioStore((s) => s.queue);
-  const outputFolder = useStudioStore((s) => s.renderConfig.outputFolder);
+  const rc = useStudioStore((s) => s.renderConfig);
+  const createState = useStudioStore((s) => s.create);
+  const styleGlobal = useStudioStore((s) => s.styleGlobal);
+  const styleOverrides = useStudioStore((s) => s.styleOverrides);
+  const highlights = useStudioStore((s) => s.highlights);
   const setOpen = useStudioStore((s) => s.setQueueDrawerOpen);
   const navigate = useStudioStore((s) => s.navigate);
+  const launchBatchRender = useStudioStore((s) => s.launchBatchRender);
   const retryJob = useStudioStore((s) => s.retryQueueJob);
   const clearDone = useStudioStore((s) => s.clearCompletedJobs);
+  const pushToast = useStudioStore((s) => s.pushToast);
+
+  const handleRetry = async (jobId: string, highlightId?: string) => {
+    const hl = highlights.find((h) => h.id === highlightId || `j_${h.id}` === jobId);
+    if (!hl) {
+      retryJob(jobId);
+      return;
+    }
+    launchBatchRender([hl]);
+    try {
+      await studioApi.startBatchRender([hl], rc.encoder, {
+        sourceUrlOrPath:
+          createState.sourceTab === 'local' && createState.localFileName
+            ? createState.localFileName
+            : createState.url,
+        mode: 'separate',
+        quality: rc.quality,
+        filePrefix: rc.filePrefix,
+        fileSuffix: rc.fileSuffix,
+        outputFolder: rc.outputFolder,
+        styleGlobal,
+        styleOverrides
+      });
+    } catch (err) {
+      pushToast(String(err), 'danger');
+    }
+  };
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -68,7 +100,7 @@ export function QueueDrawer() {
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm btn-pill"
-                            onClick={() => retryJob(job.id)}
+                            onClick={() => void handleRetry(job.id, job.highlightId)}
                           >
                             <RefreshCw size={13} />
                             {t('render.retry')}
@@ -78,7 +110,7 @@ export function QueueDrawer() {
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm btn-pill"
-                            onClick={() => void studioApi.openFolder(outputFolder)}
+                            onClick={() => void studioApi.openFolder(job.outputPath || rc.outputFolder)}
                           >
                             <Folder size={13} />
                             {t('render.openFolder')}

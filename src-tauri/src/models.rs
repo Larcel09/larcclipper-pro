@@ -165,6 +165,28 @@ pub struct GpuEncoderInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GpuHardwareInfo {
+    pub gpu_type: String, // "nvidia" | "amd" | "intel" | "apple" | "none"
+    pub name: String,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuDetectionReport {
+    pub primary_gpu: GpuHardwareInfo,
+    pub all_gpus: Vec<GpuHardwareInfo>,
+    pub recommended_encoder_id: String,
+    pub recommended_codec: String,
+    pub recommended_label: String,
+    pub hardware_ready: bool,
+    pub ffmpeg_installed: bool,
+    pub reason: String,
+    pub encoders: Vec<GpuEncoderInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CookiesStatus {
     pub valid: bool,
     pub path: String,

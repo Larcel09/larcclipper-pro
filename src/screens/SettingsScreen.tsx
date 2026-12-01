@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Cpu,
+  Folder,
+  FolderOpen,
   HardDrive,
   Info,
   KeyRound,
@@ -18,6 +20,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { BrandMark } from '@/components/brand/BrandMark';
 import { DependenciesManager } from '@/components/settings/DependenciesManager';
+import { GpuAccelerationCard } from '@/components/settings/GpuAccelerationCard';
 import { AI_PROVIDER_BASE_URLS } from '@/lib/defaults';
 import { DEFAULT_HIGHLIGHT_PROMPT } from '@/lib/prompts';
 import { studioApi } from '@/services/api';
@@ -44,6 +47,7 @@ export function SettingsScreen() {
   const setLang = useStudioStore((s) => s.setLang);
   const patchOnboarding = useStudioStore((s) => s.patchOnboarding);
   const patchCreate = useStudioStore((s) => s.patchCreate);
+  const patchRenderConfig = useStudioStore((s) => s.patchRenderConfig);
   const setReplizAccounts = useStudioStore((s) => s.setReplizAccounts);
   const setRuntimeSnapshot = useStudioStore((s) => s.setRuntimeSnapshot);
   const setPromptOverride = useStudioStore((s) => s.setSettingsPromptOverride);
@@ -55,6 +59,10 @@ export function SettingsScreen() {
   const [fetchingModels, setFetchingModels] = useState(false);
   const [replizAk, setReplizAk] = useState('');
   const [replizSk, setReplizSk] = useState('');
+
+  useEffect(() => {
+    setAiKeyInput(onboarding.apiKey);
+  }, [onboarding.apiKey]);
 
   const sections: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
     { id: 'general', label: t('settings.sections.general'), icon: Palette },
@@ -98,84 +106,88 @@ export function SettingsScreen() {
       <section className="settings-content">
         <div className="page-container-narrow">
           {sec === 'general' && (
-            <div className="card flex flex-col gap-4">
-              <h2 className="h3">{t('settings.generalThemeTitle')}</h2>
-              <div className="theme-cards-grid">
-                {themeCards.map((tc) => (
-                  <button
-                    key={tc.id}
-                    type="button"
-                    className={`theme-preview-card${theme === tc.id ? ' is-active' : ''}`}
-                    onClick={() => setTheme(tc.id)}
-                  >
-                    <div className="theme-mini-mock" style={{ background: tc.bg, color: tc.txt }}>
-                      <div className="flex justify-between items-center">
-                        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '-0.02em' }}>
-                          Larc<span style={{ fontWeight: 500, opacity: 0.75 }}>Clipper</span>
-                        </span>
-                        <span style={{ width: 28, height: 10, borderRadius: 99, background: tc.acc }} />
+            <div className="flex flex-col gap-5">
+              <div className="card flex flex-col gap-4">
+                <h2 className="h3">{t('settings.generalThemeTitle')}</h2>
+                <div className="theme-cards-grid">
+                  {themeCards.map((tc) => (
+                    <button
+                      key={tc.id}
+                      type="button"
+                      className={`theme-preview-card${theme === tc.id ? ' is-active' : ''}`}
+                      onClick={() => setTheme(tc.id)}
+                    >
+                      <div className="theme-mini-mock" style={{ background: tc.bg, color: tc.txt }}>
+                        <div className="flex justify-between items-center">
+                          <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '-0.02em' }}>
+                            Larc<span style={{ fontWeight: 500, opacity: 0.75 }}>Clipper</span>
+                          </span>
+                          <span style={{ width: 28, height: 10, borderRadius: 99, background: tc.acc }} />
+                        </div>
+                        <div
+                          style={{
+                            height: 26,
+                            borderRadius: 6,
+                            background: tc.surf,
+                            border: '1px solid rgba(128,128,128,0.2)'
+                          }}
+                        />
                       </div>
-                      <div
-                        style={{
-                          height: 26,
-                          borderRadius: 6,
-                          background: tc.surf,
-                          border: '1px solid rgba(128,128,128,0.2)'
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <strong style={{ fontSize: 13.5 }}>{tc.name}</strong>
-                      <div className="muted" style={{ fontSize: 11.5 }}>
-                        {tc.desc}
+                      <div>
+                        <strong style={{ fontSize: 13.5 }}>{tc.name}</strong>
+                        <div className="muted" style={{ fontSize: 11.5 }}>
+                          {tc.desc}
+                        </div>
                       </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="options-grid-2">
+                  <div className="field">
+                    <span className="field-label">{t('settings.generalModeTitle')}</span>
+                    <div className="segmented w-full">
+                      <button
+                        type="button"
+                        className={`segmented-btn${mode === 'dark' ? ' is-active' : ''}`}
+                        onClick={() => setMode('dark')}
+                      >
+                        <Moon size={14} />
+                        {t('themes.dark')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`segmented-btn${mode === 'light' ? ' is-active' : ''}`}
+                        onClick={() => setMode('light')}
+                      >
+                        <Sun size={14} />
+                        {t('themes.light')}
+                      </button>
                     </div>
-                  </button>
-                ))}
+                  </div>
+                  <div className="field">
+                    <span className="field-label">{t('settings.generalLangTitle')}</span>
+                    <div className="segmented w-full">
+                      <button
+                        type="button"
+                        className={`segmented-btn${lang === 'en' ? ' is-active' : ''}`}
+                        onClick={() => setLang('en')}
+                      >
+                        English (EN)
+                      </button>
+                      <button
+                        type="button"
+                        className={`segmented-btn${lang === 'id' ? ' is-active' : ''}`}
+                        onClick={() => setLang('id')}
+                      >
+                        Indonesia (ID)
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div className="options-grid-2">
-                <div className="field">
-                  <span className="field-label">{t('settings.generalModeTitle')}</span>
-                  <div className="segmented w-full">
-                    <button
-                      type="button"
-                      className={`segmented-btn${mode === 'dark' ? ' is-active' : ''}`}
-                      onClick={() => setMode('dark')}
-                    >
-                      <Moon size={14} />
-                      {t('themes.dark')}
-                    </button>
-                    <button
-                      type="button"
-                      className={`segmented-btn${mode === 'light' ? ' is-active' : ''}`}
-                      onClick={() => setMode('light')}
-                    >
-                      <Sun size={14} />
-                      {t('themes.light')}
-                    </button>
-                  </div>
-                </div>
-                <div className="field">
-                  <span className="field-label">{t('settings.generalLangTitle')}</span>
-                  <div className="segmented w-full">
-                    <button
-                      type="button"
-                      className={`segmented-btn${lang === 'en' ? ' is-active' : ''}`}
-                      onClick={() => setLang('en')}
-                    >
-                      English (EN)
-                    </button>
-                    <button
-                      type="button"
-                      className={`segmented-btn${lang === 'id' ? ' is-active' : ''}`}
-                      onClick={() => setLang('id')}
-                    >
-                      Indonesia (ID)
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <GpuAccelerationCard />
             </div>
           )}
 
@@ -184,7 +196,9 @@ export function SettingsScreen() {
               <div className="card flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <h2 className="h3">{t('settings.aiProvidersTitle')}</h2>
-                  <span className="badge badge-success">{t('settings.keyringBadge')}</span>
+                  <span className="badge badge-success">
+                    {runtime.hasAiKey ? t('settings.keyStoredBadge') : t('settings.keyringBadge')}
+                  </span>
                 </div>
                 <div className="options-grid-2">
                   <div className="field">
@@ -195,14 +209,18 @@ export function SettingsScreen() {
                       onChange={(e) => {
                         const prov = e.target.value;
                         const preset = AI_PROVIDER_BASE_URLS[prov];
+                        const nextBase = preset?.baseUrl ?? onboarding.baseUrl;
                         patchOnboarding({
                           provider: prov,
-                          baseUrl: preset?.baseUrl ?? onboarding.baseUrl,
+                          baseUrl: nextBase,
                           model: '',
                           availableModels: [],
                           connTested: false
                         });
                         patchCreate({ aiModel: '' });
+                        void studioApi.dbSetSetting('ai_provider', prov);
+                        void studioApi.dbSetSetting('ai_base_url', nextBase);
+                        void studioApi.dbSetSetting('ai_model', '');
                       }}
                     >
                       <option value="gemini">{t('onboarding.providers.gemini.name')}</option>
@@ -219,7 +237,9 @@ export function SettingsScreen() {
                       <input
                         type="password"
                         className="input mono"
-                        placeholder={t('settings.apiKeyPlaceholder')}
+                        placeholder={
+                          runtime.hasAiKey ? t('settings.apiKeySavedPh') : t('settings.apiKeyPlaceholder')
+                        }
                         value={aiKeyInput}
                         onChange={(e) => setAiKeyInput(e.target.value)}
                       />
@@ -229,6 +249,7 @@ export function SettingsScreen() {
                         onClick={async () => {
                           await studioApi.saveSecretKey('ai_api_key', aiKeyInput);
                           patchOnboarding({ apiKey: aiKeyInput });
+                          setRuntimeSnapshot({ hasAiKey: Boolean(aiKeyInput.trim()) });
                           pushToast(t('settings.apiKeySaved'), 'success');
                         }}
                       >
@@ -244,7 +265,10 @@ export function SettingsScreen() {
                     className="input mono"
                     placeholder="https://api.openai.com/v1"
                     value={onboarding.baseUrl}
-                    onChange={(e) => patchOnboarding({ baseUrl: e.target.value })}
+                    onChange={(e) => {
+                      patchOnboarding({ baseUrl: e.target.value });
+                      void studioApi.dbSetSetting('ai_base_url', e.target.value);
+                    }}
                   />
                 </div>
 
@@ -257,6 +281,7 @@ export function SettingsScreen() {
                       onChange={(e) => {
                         patchOnboarding({ model: e.target.value, connTested: false });
                         patchCreate({ aiModel: e.target.value });
+                        void studioApi.dbSetSetting('ai_model', e.target.value);
                       }}
                     >
                       <option value="">{t('create.selectModelPh')}</option>
@@ -274,15 +299,23 @@ export function SettingsScreen() {
                     onClick={async () => {
                       setFetchingModels(true);
                       try {
+                        const explicitKey = (aiKeyInput || onboarding.apiKey).trim();
+                        if (explicitKey) {
+                          await studioApi.saveSecretKey('ai_api_key', explicitKey);
+                          setRuntimeSnapshot({ hasAiKey: true });
+                        }
                         const list = await studioApi.fetchAiModels({
-                          apiKey: aiKeyInput || onboarding.apiKey,
+                          apiKey: explicitKey || undefined,
                           baseUrl: onboarding.baseUrl
                         });
+                        const chosen = list[0] ?? '';
                         patchOnboarding({
                           availableModels: list,
-                          model: list[0] ?? ''
+                          model: chosen
                         });
-                        patchCreate({ aiModel: list[0] ?? '' });
+                        patchCreate({ aiModel: chosen });
+                        void studioApi.dbSetSetting('ai_models_list', JSON.stringify(list));
+                        void studioApi.dbSetSetting('ai_model', chosen);
                         pushToast(t('create.modelsLoaded', { n: list.length }), 'success');
                       } catch (err) {
                         pushToast(String(err), 'danger');
@@ -291,7 +324,7 @@ export function SettingsScreen() {
                       }
                     }}
                   >
-                    <RefreshCw size={14} />
+                    <RefreshCw size={14} className={fetchingModels ? 'animate-spin' : undefined} />
                     {fetchingModels ? t('common.loading') : t('settings.fetchModelsBtn')}
                   </button>
                   <button
@@ -300,13 +333,20 @@ export function SettingsScreen() {
                     disabled={!onboarding.model.trim()}
                     onClick={async () => {
                       try {
-                        await studioApi.saveSecretKey('ai_api_key', aiKeyInput || onboarding.apiKey);
+                        const explicitKey = (aiKeyInput || onboarding.apiKey).trim();
+                        if (explicitKey) {
+                          await studioApi.saveSecretKey('ai_api_key', explicitKey);
+                          setRuntimeSnapshot({ hasAiKey: true });
+                        }
                         const res = await studioApi.testAiConnection(onboarding.provider, onboarding.model, {
-                          apiKey: aiKeyInput || onboarding.apiKey,
+                          apiKey: explicitKey || undefined,
                           baseUrl: onboarding.baseUrl
                         });
                         if (res.ok) {
                           patchOnboarding({ connTested: true });
+                          void studioApi.dbSetSetting('ai_provider', onboarding.provider);
+                          void studioApi.dbSetSetting('ai_base_url', onboarding.baseUrl);
+                          void studioApi.dbSetSetting('ai_model', onboarding.model);
                           pushToast(
                             t('settings.connVerified', { model: onboarding.model, ms: res.latencyMs }),
                             'success'
@@ -345,7 +385,10 @@ export function SettingsScreen() {
                   <textarea
                     className="textarea"
                     value={promptOverride}
-                    onChange={(e) => setPromptOverride(e.target.value)}
+                    onChange={(e) => {
+                      setPromptOverride(e.target.value);
+                      void studioApi.dbSetSetting('prompt_override', e.target.value);
+                    }}
                     placeholder={t('settings.customPromptPh')}
                   />
                 </div>
@@ -371,12 +414,13 @@ export function SettingsScreen() {
                   onClick={async () => {
                     const picked = await studioApi.pickCookiesFile();
                     if (!picked) {
-                      pushToast(t('common.desktopRequired'), 'info');
+                      if (!studioApi.isTauriRuntime()) pushToast(t('common.desktopRequired'), 'info');
                       return;
                     }
                     try {
                       const st = await studioApi.saveCookiesFromFile(picked);
                       patchCreate({ cookiesValid: st.valid });
+                      patchOnboarding({ cookiesLoaded: st.valid });
                       setRuntimeSnapshot({ cookiesMessage: st.message });
                       pushToast(st.message, st.valid ? 'success' : 'danger');
                     } catch (err) {
@@ -393,6 +437,7 @@ export function SettingsScreen() {
                   onClick={async () => {
                     const st = await studioApi.deleteCookies();
                     patchCreate({ cookiesValid: st.valid });
+                    patchOnboarding({ cookiesLoaded: st.valid });
                     setRuntimeSnapshot({ cookiesMessage: st.message });
                     pushToast(t('settings.cookiesRemoved'), 'info');
                   }}
@@ -404,16 +449,24 @@ export function SettingsScreen() {
           )}
 
           {sec === 'engine' && (
-            <div className="card flex flex-col gap-4">
-              <h2 className="h3">{t('settings.engineTitle')}</h2>
-              <DependenciesManager />
+            <div className="flex flex-col gap-5">
+              <div className="card flex flex-col gap-4">
+                <h2 className="h3">{t('settings.engineTitle')}</h2>
+                <DependenciesManager />
+              </div>
+              <GpuAccelerationCard />
             </div>
           )}
 
           {sec === 'repliz' && (
             <div className="card flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h2 className="h3">{t('settings.replizTitle')}</h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="h3">{t('settings.replizTitle')}</h2>
+                  {runtime.hasReplizKeys && (
+                    <span className="badge badge-success">{t('settings.keyStoredBadge')}</span>
+                  )}
+                </div>
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -421,6 +474,9 @@ export function SettingsScreen() {
                     onClick={async () => {
                       await studioApi.saveSecretKey('repliz_access_key', replizAk);
                       await studioApi.saveSecretKey('repliz_secret_key', replizSk);
+                      setRuntimeSnapshot({
+                        hasReplizKeys: Boolean(replizAk.trim() && replizSk.trim())
+                      });
                       pushToast(t('settings.replizSavedToast'), 'success');
                     }}
                   >
@@ -466,7 +522,9 @@ export function SettingsScreen() {
                   <span className="field-label">{t('settings.replizAccessKey')}</span>
                   <input
                     className="input mono"
-                    placeholder={t('settings.replizAccessPh')}
+                    placeholder={
+                      runtime.hasReplizKeys ? t('settings.apiKeySavedPh') : t('settings.replizAccessPh')
+                    }
                     value={replizAk}
                     onChange={(e) => setReplizAk(e.target.value)}
                   />
@@ -476,7 +534,9 @@ export function SettingsScreen() {
                   <input
                     type="password"
                     className="input mono"
-                    placeholder={t('settings.replizSecretPh')}
+                    placeholder={
+                      runtime.hasReplizKeys ? t('settings.apiKeySavedPh') : t('settings.replizSecretPh')
+                    }
                     value={replizSk}
                     onChange={(e) => setReplizSk(e.target.value)}
                   />
@@ -508,12 +568,37 @@ export function SettingsScreen() {
               <h2 className="h3">{t('settings.storageTitle')}</h2>
               <div className="field">
                 <span className="field-label">{t('settings.defaultOutputFolder')}</span>
-                <input
-                  className="input mono"
-                  placeholder={t('render.outputFolderPh')}
-                  value={outputFolder}
-                  readOnly
-                />
+                <div className="input-group">
+                  <input
+                    className="input mono"
+                    placeholder={t('render.outputFolderPh')}
+                    value={outputFolder}
+                    readOnly
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm btn-pill"
+                    onClick={async () => {
+                      const picked = await studioApi.pickOutputFolder();
+                      if (!picked) return;
+                      patchRenderConfig({ outputFolder: picked });
+                      void studioApi.dbSetSetting('output_folder', picked);
+                      pushToast(t('render.outputFolderToast', { path: picked }), 'success');
+                    }}
+                  >
+                    <FolderOpen size={13} />
+                    {t('render.browse')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm btn-pill"
+                    disabled={!outputFolder}
+                    onClick={() => void studioApi.openFolder(outputFolder)}
+                  >
+                    <Folder size={13} />
+                    {t('common.openFolder')}
+                  </button>
+                </div>
               </div>
               <div className="card-sub flex items-center justify-between gap-3 flex-wrap">
                 <div>

@@ -57,6 +57,31 @@ pub fn parse_ffmpeg_out_time_secs(line: &str) -> Option<f64> {
     None
 }
 
+/// Probes whether an input video contains at least one audio stream via `ffprobe`.
+/// Defaults to `true` if `ffprobe` is unavailable so audio is never silently dropped.
+pub async fn probe_has_audio_stream(video_path: &Path) -> bool {
+    let Some(ffprobe) = resolve_binary("ffprobe") else {
+        return true;
+    };
+    let mut cmd = Command::new(ffprobe);
+    cmd.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=codec_type",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+    ])
+    .arg(video_path);
+    configure_hidden_command(&mut cmd);
+    match cmd.output().await {
+        Ok(out) if out.status.success() => !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
+        _ => true,
+    }
+}
+
 /// Executes FFmpeg asynchronously with live progress callbacks and instant cancellation support.
 pub async fn render_single_clip<F>(
     spec: &ClipRenderSpec<'_>,

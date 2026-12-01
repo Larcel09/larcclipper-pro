@@ -70,8 +70,21 @@ export function ClipsScreen() {
                   type="button"
                   className="btn btn-secondary btn-sm btn-pill"
                   onClick={async () => {
+                    const selectedPaths = clips
+                      .filter((c) => cf.selectedIds.includes(c.id) && c.outputPath)
+                      .map((c) => c.outputPath as string);
+                    if (selectedPaths.length === 0) {
+                      pushToast(t('clips.noOutputFiles'), 'info');
+                      return;
+                    }
                     const zipDest = await studioApi.pickZipSavePath('LarcClipper_Selected.zip');
-                    if (zipDest) pushToast(t('render.zipPreparing', { path: zipDest }), 'info');
+                    if (!zipDest) return;
+                    try {
+                      const outZip = await studioApi.exportBatchZip(selectedPaths, zipDest);
+                      pushToast(t('render.zipCreated', { path: outZip }), 'success');
+                    } catch (err) {
+                      pushToast(String(err), 'danger');
+                    }
                   }}
                 >
                   <Download size={14} />
@@ -259,7 +272,7 @@ export function ClipsScreen() {
                         type="button"
                         className="btn btn-ghost btn-sm btn-pill"
                         style={{ height: 23, padding: '0 8px' }}
-                        onClick={() => void studioApi.openFolder(outputFolder)}
+                        onClick={() => void studioApi.openFolder(activeClip.outputPath || outputFolder)}
                       >
                         <Folder size={13} />
                         Folder
@@ -384,10 +397,27 @@ export function ClipsScreen() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-pill"
-                  onClick={() => {
+                  onClick={async () => {
+                    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0 && activeClip.outputPath) {
+                      try {
+                        const res = await studioApi.scheduleReplizPost({
+                          accountIds: activeClip.accounts,
+                          title: activeClip.title,
+                          description: activeClip.socialDesc,
+                          videoUrl: activeClip.outputPath,
+                          scheduleIso: new Date().toISOString()
+                        });
+                        const ok = res.filter((r) => r.success).length;
+                        pushToast(t('clips.replizScheduled', { ok, total: res.length }), ok > 0 ? 'success' : 'danger');
+                      } catch (err) {
+                        pushToast(String(err), 'danger');
+                        return;
+                      }
+                    } else {
+                      pushToast(t('clips.markedPosted'), 'success');
+                    }
                     updateClip(activeClip.id, { status: 'posted' });
                     setClipDrawerId(null);
-                    pushToast(t('clips.markedPosted'), 'success');
                   }}
                 >
                   <Send size={14} />
@@ -396,10 +426,28 @@ export function ClipsScreen() {
                 <button
                   type="button"
                   className="btn btn-primary btn-pill"
-                  onClick={() => {
+                  onClick={async () => {
+                    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0 && activeClip.outputPath) {
+                      try {
+                        const iso = scheduleDt ? new Date(scheduleDt).toISOString() : new Date().toISOString();
+                        const res = await studioApi.scheduleReplizPost({
+                          accountIds: activeClip.accounts,
+                          title: activeClip.title,
+                          description: activeClip.socialDesc,
+                          videoUrl: activeClip.outputPath,
+                          scheduleIso: iso
+                        });
+                        const ok = res.filter((r) => r.success).length;
+                        pushToast(t('clips.replizScheduled', { ok, total: res.length }), ok > 0 ? 'success' : 'danger');
+                      } catch (err) {
+                        pushToast(String(err), 'danger');
+                        return;
+                      }
+                    } else {
+                      pushToast(t('clips.markedScheduled'), 'success');
+                    }
                     updateClip(activeClip.id, { status: 'scheduled' });
                     setClipDrawerId(null);
-                    pushToast(t('clips.markedScheduled'), 'success');
                   }}
                 >
                   <Calendar size={14} />

@@ -51,6 +51,7 @@ pub struct ClipRenderSpec<'a> {
     pub ass_subtitle_path: Option<&'a Path>,
     pub encoder_id: &'a str,
     pub quality: &'a str,
+    pub has_audio: bool,
 }
 
 fn hook_duration_secs(raw: &str, clip_dur: f64) -> Option<f64> {
@@ -254,11 +255,13 @@ pub fn build_render_command_args(spec: &ClipRenderSpec<'_>) -> Vec<String> {
         }
     }
 
-    // --- 2. Audio Filtergraph (Voice Boost + BGM + Hook SFX) ---
-    let voice_gain = (spec.style.voice_boost.max(50).min(200) as f64) / 100.0;
-    fc_parts.push(format!("[0:a]volume={voice_gain:.2}[a_voice]"));
-
-    let mut mix_inputs = vec!["[a_voice]".to_string()];
+    // --- 2. Audio Filtergraph (Voice Boost + BGM + Hook SFX, safe for silent videos) ---
+    let mut mix_inputs: Vec<String> = Vec::new();
+    if spec.has_audio {
+        let voice_gain = (spec.style.voice_boost.max(50).min(200) as f64) / 100.0;
+        fc_parts.push(format!("[0:a]volume={voice_gain:.2}[a_voice]"));
+        mix_inputs.push("[a_voice]".into());
+    }
 
     if let Some(bgm_idx) = bgm_input_idx {
         let bgm_gain = (spec.style.bgm_volume.min(100) as f64) / 100.0;
@@ -280,31 +283,36 @@ pub fn build_render_command_args(spec: &ClipRenderSpec<'_>) -> Vec<String> {
         mix_inputs.push("[a_sfx]".into());
     }
 
-    let final_audio_label = if mix_inputs.len() > 1 {
+    let final_audio_label: Option<&str> = if mix_inputs.len() > 1 {
         fc_parts.push(format!(
             "{}amix=inputs={}:duration=first:dropout_transition=2[a_out]",
             mix_inputs.join(""),
             mix_inputs.len()
         ));
-        "a_out"
+        Some("a_out")
+    } else if mix_inputs.len() == 1 {
+        Some(mix_inputs[0].trim_matches(|c| c == '[' || c == ']'))
     } else {
-        "a_voice"
+        None
     };
 
     args.push("-filter_complex".into());
     args.push(fc_parts.join(";"));
     args.push("-map".into());
     args.push(format!("[{cur_v}]"));
-    args.push("-map".into());
-    args.push(format!("[{final_audio_label}]"));
+    if let Some(a_lbl) = final_audio_label {
+        args.push("-map".into());
+        args.push(format!("[{a_lbl}]"));
+    }
 
     let (_, codec_args) = resolve_ffmpeg_codec(spec.encoder_id, spec.quality);
     args.extend(codec_args);
+    if final_audio_label.is_some() {
+        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+    } else {
+        args.push("-an".into());
+    }
     args.extend([
-        "-c:a".into(),
-        "aac".into(),
-        "-b:a".into(),
-        "192k".into(),
         "-movflags".into(),
         "+faststart".into(),
         spec.output_video.to_string_lossy().into_owned(),
@@ -352,10 +360,10 @@ mod tests {
 
     #[test]
     fn escapes_windows_paths_cleanly_for_ffmpeg_ass_filter() {
-        let p = Path::new(r"C:\Users\subad\AppData\Local\LarcClipperPro\temp\clip_1.ass");
+        let p = Path::new(r"C:\Users\demo\AppData\Local\LarcClipperPro\temp\clip_1.ass");
         assert_eq!(
             escape_ffmpeg_filter_path(p),
-            "C\\:/Users/subad/AppData/Local/LarcClipperPro/temp/clip_1.ass"
+            "C\\:/Users/demo/AppData/Local/LarcClipperPro/temp/clip_1.ass"
         );
     }
 
@@ -377,6 +385,7 @@ mod tests {
             ass_subtitle_path: Some(&ass),
             encoder_id: "nvenc",
             quality: "balanced",
+            has_audio: true,
         });
 
         let fc_idx = args.iter().position(|a| a == "-filter_complex").unwrap();
@@ -412,6 +421,7 @@ mod tests {
                 ass_subtitle_path: None,
                 encoder_id: "cpu",
                 quality: "fast",
+                has_audio: true,
             });
             let fc_idx = args.iter().position(|a| a == "-filter_complex").unwrap();
             let fc = &args[fc_idx + 1];
@@ -426,5 +436,31 @@ mod tests {
         assert_eq!(aspect_dimensions("1:1"), (1080, 1080));
         assert_eq!(aspect_dimensions("4:3"), (1440, 1080));
         assert_eq!(aspect_dimensions("16:9"), (1920, 1080));
+    }
+
+    #[test]
+    fn handles_silent_video_without_referencing_missing_audio_stream() {
+        let mut st = sample_style();
+        st.bgm_path = None;
+        st.sfx_path = None;
+        let in_vid = PathBuf::from("silent.mp4");
+        let out_vid = PathBuf::from("silent_out.mp4");
+        let args = build_render_command_args(&ClipRenderSpec {
+            input_video: &in_vid,
+            output_video: &out_vid,
+            start_sec: None,
+            duration_sec: 15.0,
+            style: &st,
+            speaker_preset: "a",
+            hook_text: "",
+            ass_subtitle_path: None,
+            encoder_id: "cpu",
+            quality: "fast",
+            has_audio: false,
+        });
+        let fc_idx = args.iter().position(|a| a == "-filter_complex").unwrap();
+        let fc = &args[fc_idx + 1];
+        assert!(!fc.contains("[0:a]"), "silent video must not map [0:a]");
+        assert!(args.iter().any(|a| a == "-an"));
     }
 }

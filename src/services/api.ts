@@ -35,6 +35,24 @@ export interface GpuEncoderDto {
   detail: string;
 }
 
+export interface GpuHardwareDto {
+  gpuType: 'nvidia' | 'amd' | 'intel' | 'apple' | 'none' | string;
+  name: string;
+  available: boolean;
+}
+
+export interface GpuDetectionReportDto {
+  primaryGpu: GpuHardwareDto;
+  allGpus: GpuHardwareDto[];
+  recommendedEncoderId: string;
+  recommendedCodec: string;
+  recommendedLabel: string;
+  hardwareReady: boolean;
+  ffmpegInstalled: boolean;
+  reason: string;
+  encoders: GpuEncoderDto[];
+}
+
 export interface CookiesStatusDto {
   valid: boolean;
   path: string;
@@ -126,15 +144,21 @@ export interface StudioEngineApi {
 
   pickVideoFile(): Promise<string | null>;
   pickCookiesFile(): Promise<string | null>;
+  pickSrtFile(): Promise<string | null>;
+  pickAudioFile(): Promise<string | null>;
   pickOutputFolder(): Promise<string | null>;
   pickZipSavePath(defaultName: string): Promise<string | null>;
   openFolder(path: string): Promise<void>;
+  readTextFile(path: string): Promise<string>;
 
   probeEngines(): Promise<BinaryStatusDto[]>;
   getBinariesDir(): Promise<string>;
+  setBinariesDir(path: string): Promise<string>;
+  resetBinariesDir(): Promise<string>;
   downloadOrUpdateDependency(name: string): Promise<BinaryStatusDto[]>;
   downloadAllDependencies(): Promise<BinaryStatusDto[]>;
   detectGpuEncoders(): Promise<GpuEncoderDto[]>;
+  detectGpuReport(): Promise<GpuDetectionReportDto | null>;
   getCookiesStatus(): Promise<CookiesStatusDto>;
   saveCookiesFromFile(filePath: string): Promise<CookiesStatusDto>;
   deleteCookies(): Promise<CookiesStatusDto>;
@@ -165,6 +189,7 @@ export interface StudioEngineApi {
     rangeStart?: string | null;
     rangeEnd?: string | null;
     suppliedSrt?: string | null;
+    transcriptSource?: string | null;
   }): Promise<AnalyzeResponseDto>;
   generateSocialCopy(
     title: string,
@@ -213,6 +238,9 @@ export interface StudioEngineApi {
   dbSaveProject(project: ProjectRecordDto): Promise<void>;
   dbListBrandKits(): Promise<BrandKitRecordDto[]>;
   dbSaveBrandKit(kit: BrandKitRecordDto): Promise<void>;
+  dbDeleteBrandKit(id: string): Promise<void>;
+  dbGetSetting(key: string): Promise<string | null>;
+  dbSetSetting(key: string, value: string): Promise<void>;
 
   onRenderProgress(cb: (ev: RenderJobEventDto) => void): Promise<UnlistenFn>;
   onPipelineProgress(cb: (ev: PipelineProgressEventDto) => void): Promise<UnlistenFn>;
@@ -297,12 +325,32 @@ export const studioApi: StudioEngineApi = {
     return typeof selected === 'string' ? selected : null;
   },
 
+  async pickSrtFile() {
+    if (!hasTauri()) return null;
+    const selected = await openDialog({
+      multiple: false,
+      title: 'Select Subtitle File (.srt)',
+      filters: [{ name: 'SubRip Subtitle', extensions: ['srt'] }]
+    });
+    return typeof selected === 'string' ? selected : null;
+  },
+
+  async pickAudioFile() {
+    if (!hasTauri()) return null;
+    const selected = await openDialog({
+      multiple: false,
+      title: 'Select Audio File',
+      filters: [{ name: 'Audio', extensions: ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac'] }]
+    });
+    return typeof selected === 'string' ? selected : null;
+  },
+
   async pickOutputFolder() {
     if (!hasTauri()) return null;
     const selected = await openDialog({
       directory: true,
       multiple: false,
-      title: 'Select Output Folder'
+      title: 'Select Folder'
     });
     return typeof selected === 'string' ? selected : null;
   },
@@ -322,6 +370,11 @@ export const studioApi: StudioEngineApi = {
     await invoke('open_folder_in_explorer', { path });
   },
 
+  async readTextFile(path) {
+    if (!hasTauri()) throw requireDesktopError();
+    return invoke<string>('read_text_file', { path });
+  },
+
   async probeEngines() {
     if (!hasTauri()) return [];
     return invoke<BinaryStatusDto[]>('probe_engines');
@@ -330,6 +383,16 @@ export const studioApi: StudioEngineApi = {
   async getBinariesDir() {
     if (!hasTauri()) return '';
     return invoke<string>('get_binaries_dir');
+  },
+
+  async setBinariesDir(path) {
+    if (!hasTauri()) throw requireDesktopError();
+    return invoke<string>('set_binaries_dir', { path });
+  },
+
+  async resetBinariesDir() {
+    if (!hasTauri()) throw requireDesktopError();
+    return invoke<string>('reset_binaries_dir');
   },
 
   async downloadOrUpdateDependency(name) {
@@ -345,6 +408,11 @@ export const studioApi: StudioEngineApi = {
   async detectGpuEncoders() {
     if (!hasTauri()) return [];
     return invoke<GpuEncoderDto[]>('detect_gpu_encoders');
+  },
+
+  async detectGpuReport() {
+    if (!hasTauri()) return null;
+    return invoke<GpuDetectionReportDto>('detect_gpu_report');
   },
 
   async getCookiesStatus() {
@@ -536,6 +604,21 @@ export const studioApi: StudioEngineApi = {
   async dbSaveBrandKit(kit) {
     if (!hasTauri()) return;
     await invoke('db_save_brand_kit', { kit });
+  },
+
+  async dbDeleteBrandKit(id) {
+    if (!hasTauri()) return;
+    await invoke('db_delete_brand_kit', { id });
+  },
+
+  async dbGetSetting(key) {
+    if (!hasTauri()) return null;
+    return invoke<string | null>('db_get_setting', { key });
+  },
+
+  async dbSetSetting(key, value) {
+    if (!hasTauri()) return;
+    await invoke('db_set_setting', { key, value });
   },
 
   async onRenderProgress(cb) {

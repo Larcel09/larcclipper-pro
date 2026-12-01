@@ -13,6 +13,7 @@ export function RenderScreen() {
   const styleGlobal = useStudioStore((s) => s.styleGlobal);
   const styleOverrides = useStudioStore((s) => s.styleOverrides);
   const runtimeGpus = useStudioStore((s) => s.runtime.gpuEncoders);
+  const runtimeGpuReport = useStudioStore((s) => s.runtime.gpuReport);
   const highlights = useStudioStore((s) => s.highlights);
   const queue = useStudioStore((s) => s.queue);
   const setRenderMode = useStudioStore((s) => s.setRenderMode);
@@ -30,7 +31,14 @@ export function RenderScreen() {
 
   const gpuById = (id: string) => runtimeGpus.find((g) => g.id === id);
   const encoders: { id: EncoderId; name: string; sub: string; badge?: string }[] = [
-    { id: 'auto', name: t('render.autoDetect'), sub: t('render.autoDetectSub') },
+    {
+      id: 'auto',
+      name: t('render.autoDetect'),
+      sub: runtimeGpuReport?.hardwareReady
+        ? `${runtimeGpuReport.primaryGpu.name} (${runtimeGpuReport.recommendedCodec})`
+        : t('render.autoDetectSub'),
+      badge: runtimeGpuReport?.hardwareReady ? runtimeGpuReport.recommendedLabel : undefined
+    },
     {
       id: 'nvenc',
       name: 'NVIDIA NVENC',
@@ -60,6 +68,28 @@ export function RenderScreen() {
   const baseTitle = selClips[0] ? sanitizeFilename(selClips[0].title, 26) : 'Clip_1';
   const sampleFile = `${rc.filePrefix}${baseTitle}${rc.fileSuffix}.mp4`;
 
+  const startClipsRender = async (targets: typeof selClips) => {
+    launchBatchRender(targets);
+    try {
+      await studioApi.startBatchRender(targets, rc.encoder, {
+        sourceUrlOrPath:
+          createState.sourceTab === 'local' && createState.localFileName
+            ? createState.localFileName
+            : createState.url,
+        mode: targets.length > 1 ? rc.mode : 'separate',
+        quality: rc.quality,
+        filePrefix: rc.filePrefix,
+        fileSuffix: rc.fileSuffix,
+        outputFolder: rc.outputFolder,
+        styleGlobal,
+        styleOverrides
+      });
+      pushToast(t('render.renderStarted'), 'success');
+    } catch (err) {
+      pushToast(String(err), 'danger');
+    }
+  };
+
   const rightSlot = (
     <>
       <button
@@ -74,27 +104,7 @@ export function RenderScreen() {
         type="button"
         className="btn btn-primary btn-sm btn-pill"
         disabled={selClips.length === 0}
-        onClick={async () => {
-          launchBatchRender();
-          try {
-            await studioApi.startBatchRender(selClips, rc.encoder, {
-              sourceUrlOrPath:
-                createState.sourceTab === 'local' && createState.localFileName
-                  ? createState.localFileName
-                  : createState.url,
-              mode: rc.mode,
-              quality: rc.quality,
-              filePrefix: rc.filePrefix,
-              fileSuffix: rc.fileSuffix,
-              outputFolder: rc.outputFolder,
-              styleGlobal,
-              styleOverrides
-            });
-            pushToast(t('render.renderStarted'), 'success');
-          } catch (err) {
-            pushToast(String(err), 'danger');
-          }
-        }}
+        onClick={() => void startClipsRender(selClips)}
       >
         <Sparkles size={14} />
         <span>
@@ -241,7 +251,10 @@ export function RenderScreen() {
                       type="button"
                       className={`choice-card${on ? ' is-active' : ''}`}
                       style={{ padding: '9px 11px' }}
-                      onClick={() => setEncoder(en.id)}
+                      onClick={() => {
+                        setEncoder(en.id);
+                        void studioApi.dbSetSetting('gpu_acceleration_enabled', en.id === 'cpu' ? 'false' : 'true');
+                      }}
                     >
                       <span className="flex-1 min-w-0">
                         <span className="flex items-center gap-2">
@@ -277,6 +290,7 @@ export function RenderScreen() {
                       const picked = await studioApi.pickOutputFolder();
                       if (picked) {
                         patchRenderConfig({ outputFolder: picked });
+                        void studioApi.dbSetSetting('output_folder', picked);
                         pushToast(t('render.outputFolderToast', { path: picked }), 'success');
                       }
                     }}
@@ -296,11 +310,20 @@ export function RenderScreen() {
               <button
                 type="button"
                 className="btn btn-secondary btn-sm btn-pill"
-                disabled={queue.filter((q) => q.status === 'done').length === 0}
+                disabled={queue.filter((q) => q.status === 'done' && q.outputPath).length === 0}
                 onClick={async () => {
+                  const donePaths = queue
+                    .filter((q) => q.status === 'done' && q.outputPath)
+                    .map((q) => q.outputPath as string);
+                  if (donePaths.length === 0) return;
                   const zipDest = await studioApi.pickZipSavePath('LarcClipper_Batch.zip');
                   if (!zipDest) return;
-                  pushToast(t('render.zipPreparing', { path: zipDest }), 'info');
+                  try {
+                    const outZip = await studioApi.exportBatchZip(donePaths, zipDest);
+                    pushToast(t('render.zipCreated', { path: outZip }), 'success');
+                  } catch (err) {
+                    pushToast(String(err), 'danger');
+                  }
                 }}
               >
                 <Download size={14} />
@@ -366,7 +389,16 @@ export function RenderScreen() {
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm btn-pill"
-                                onClick={() => retryQueueJob(job.id)}
+                                onClick={() => {
+                                  const hl = highlights.find(
+                                    (h) => h.id === job.highlightId || `j_${h.id}` === job.id
+                                  );
+                                  if (hl) {
+                                    void startClipsRender([hl]);
+                                  } else {
+                                    retryQueueJob(job.id);
+                                  }
+                                }}
                               >
                                 {t('render.retry')}
                               </button>
@@ -376,7 +408,7 @@ export function RenderScreen() {
                                 className="btn btn-ghost btn-icon-sm"
                                 aria-label={t('render.openFolder')}
                                 onClick={async () => {
-                                  await studioApi.openFolder(rc.outputFolder);
+                                  await studioApi.openFolder(job.outputPath || rc.outputFolder);
                                 }}
                               >
                                 <Folder size={14} />

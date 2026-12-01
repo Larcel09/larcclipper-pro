@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Cpu, Download, Folder, RefreshCw } from 'lucide-react';
+import { Download, Folder, FolderOpen, RefreshCw, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
@@ -21,12 +21,17 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
   const [busyAll, setBusyAll] = useState(false);
 
   const refreshDiagnostics = async (notify = false) => {
-    const [engines, gpuEncoders, binariesDir] = await Promise.all([
+    const [engines, gpuReport, binariesDir] = await Promise.all([
       studioApi.probeEngines(),
-      studioApi.detectGpuEncoders(),
+      studioApi.detectGpuReport(),
       studioApi.getBinariesDir()
     ]);
-    setRuntimeSnapshot({ engines, gpuEncoders, binariesDir });
+    setRuntimeSnapshot({
+      engines,
+      gpuReport,
+      gpuEncoders: gpuReport?.encoders ?? [],
+      binariesDir
+    });
     if (notify) {
       const ready = engines.filter((e) => e.available).length;
       pushToast(
@@ -42,8 +47,12 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
     setBusyDep(depId);
     try {
       const engines = await studioApi.downloadOrUpdateDependency(depId);
-      const gpuEncoders = await studioApi.detectGpuEncoders();
-      setRuntimeSnapshot({ engines, gpuEncoders });
+      const gpuReport = await studioApi.detectGpuReport();
+      setRuntimeSnapshot({
+        engines,
+        gpuReport,
+        gpuEncoders: gpuReport?.encoders ?? []
+      });
       pushToast(t('settings.depUpdatedToast', { name: depId }), 'success');
     } catch (err) {
       pushToast(String(err), 'danger');
@@ -56,13 +65,42 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
     setBusyAll(true);
     try {
       const engines = await studioApi.downloadAllDependencies();
-      const gpuEncoders = await studioApi.detectGpuEncoders();
-      setRuntimeSnapshot({ engines, gpuEncoders });
+      const gpuReport = await studioApi.detectGpuReport();
+      setRuntimeSnapshot({
+        engines,
+        gpuReport,
+        gpuEncoders: gpuReport?.encoders ?? []
+      });
       pushToast(t('settings.depAllDoneToast'), 'success');
     } catch (err) {
       pushToast(String(err), 'danger');
+      await refreshDiagnostics(false);
     } finally {
       setBusyAll(false);
+    }
+  };
+
+  const handleChangeFolder = async () => {
+    const picked = await studioApi.pickOutputFolder();
+    if (!picked) return;
+    try {
+      const nextDir = await studioApi.setBinariesDir(picked);
+      setRuntimeSnapshot({ binariesDir: nextDir });
+      await refreshDiagnostics(false);
+      pushToast(t('settings.binariesDirChanged', { path: nextDir }), 'success');
+    } catch (err) {
+      pushToast(String(err), 'danger');
+    }
+  };
+
+  const handleResetFolder = async () => {
+    try {
+      const nextDir = await studioApi.resetBinariesDir();
+      setRuntimeSnapshot({ binariesDir: nextDir });
+      await refreshDiagnostics(false);
+      pushToast(t('settings.binariesDirReset', { path: nextDir }), 'info');
+    } catch (err) {
+      pushToast(String(err), 'danger');
     }
   };
 
@@ -79,6 +117,28 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
           <span className="field-label">{t('settings.binariesFolderLabel')}</span>
           <div className="input-group">
             <input className="input input-sm mono" value={runtime.binariesDir} readOnly />
+            {!compact && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-pill"
+                  disabled={busyAll || busyDep !== null}
+                  onClick={() => void handleChangeFolder()}
+                >
+                  <FolderOpen size={13} />
+                  {t('render.browse')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-pill"
+                  title={t('settings.resetDefaultDir')}
+                  disabled={busyAll || busyDep !== null}
+                  onClick={() => void handleResetFolder()}
+                >
+                  <RotateCcw size={13} />
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="btn btn-secondary btn-sm btn-pill"
@@ -111,27 +171,6 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
             <RefreshCw size={13} />
             {t('common.rescan')}
           </button>
-          {!compact && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm btn-pill"
-              onClick={async () => {
-                const gpus = await studioApi.detectGpuEncoders();
-                setRuntimeSnapshot({ gpuEncoders: gpus });
-                const active = gpus
-                  .filter((g) => g.detected)
-                  .map((g) => g.name)
-                  .join(', ');
-                pushToast(
-                  t('settings.gpuActiveToast', { list: active || t('common.notInstalled') }),
-                  active ? 'success' : 'info'
-                );
-              }}
-            >
-              <Cpu size={13} />
-              {t('settings.testGpuBtn')}
-            </button>
-          )}
         </div>
       </div>
 
@@ -148,11 +187,16 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
           <tbody>
             {MANAGED_DEPS.map((dep) => {
               const st = runtime.engines.find((e) => e.name === dep.id);
+              const ffprobeSt =
+                dep.id === 'ffmpeg' ? runtime.engines.find((e) => e.name === 'ffprobe') : null;
               const prog = runtime.depProgress[dep.id];
               const isRunning =
                 busyDep === dep.id ||
                 (busyAll && prog && (prog.status === 'downloading' || prog.status === 'extracting'));
-              const available = Boolean(st?.available);
+              const available =
+                dep.id === 'ffmpeg'
+                  ? Boolean(st?.available && (!ffprobeSt || ffprobeSt.available))
+                  : Boolean(st?.available);
 
               return (
                 <tr key={dep.id}>
@@ -177,9 +221,9 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
                     ) : (
                       <div className="flex flex-col gap-0.5">
                         <span className="mono truncate" style={{ fontSize: 11.5 }}>
-                          {st?.version || '—'}
+                          {available ? st?.version || '—' : '—'}
                         </span>
-                        {st?.source && st.source !== 'missing' && (
+                        {available && st?.source && st.source !== 'missing' && (
                           <span className="subtle mono" style={{ fontSize: 10 }}>
                             {st.source.toUpperCase()}
                           </span>

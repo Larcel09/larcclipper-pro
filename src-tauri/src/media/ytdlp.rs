@@ -14,6 +14,11 @@ fn apply_common_ytdlp_args(cmd: &mut Command, cookies_path: Option<&Path>) {
             cmd.arg("--cookies").arg(c);
         }
     }
+    if let Some(ffmpeg) = resolve_binary("ffmpeg") {
+        if let Some(parent) = ffmpeg.parent() {
+            cmd.arg("--ffmpeg-location").arg(parent);
+        }
+    }
     if let Some(deno) = resolve_binary("deno") {
         cmd.arg("--js-runtimes")
             .arg(format!("deno:{}", deno.to_string_lossy()));

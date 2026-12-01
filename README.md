@@ -16,7 +16,7 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 
 ## Key Features
 
-- **Portable & Lightweight (~10 MB `.exe`)** — Runs natively on Windows with no installation required. Core media tools (`yt-dlp`, `ffmpeg`/`ffprobe`, `deno`, `whisper-cli`) are downloaded and updated on demand directly inside the app into a portable `binaries/` folder.
+- **Portable & Lightweight (~10 MB `.exe`)** — Runs natively on Windows with no installation required. Core media tools (`yt-dlp`, `ffmpeg`/`ffprobe`, `deno`, `whisper-cli`) are downloaded and updated on demand directly inside the app.
 - **Bring Your Own AI Key** — Works with Gemini, OpenAI, OpenRouter, Groq, local Ollama, or any OpenAI-compatible API. Fetch available models live and store credentials securely in your OS Keyring.
 - **Smart AI Highlight Detection** — Automatically finds viral moments and hooks with multi-model fallback, JSON salvage parsing, custom AI direction, and YouTube *Most Replayed* heatmap sampling.
 - **Auto-Reframing & Animated Captions** — 5 aspect ratios (`9:16`, `1:1`, `4:3`, `16:9 Letterbox`, `16:9`), 5 reframe modes (Active Speaker, Center Blur, Center Black, 2-Speaker Split, Corner PiP), 7 animated ASS caption presets, local emoji/keyword highlights, hook banners, watermarks, BGM, and SFX mixing.
@@ -31,7 +31,7 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 2. Launch **`LarcClipper Pro.exe`** (Windows 10/11 with WebView2 Runtime).
 3. Open **Setup Wizard** or **Settings**:
    - **AI Providers**: Enter your API key, click **Fetch Models**, and choose a model.
-   - **Dependencies (Portable)**: Click **Download / Update All** to install `yt-dlp`, `ffmpeg`, `deno`, and `whisper-cli` into `./binaries/`.
+   - **Dependencies**: Click **Download / Update All** to install `yt-dlp`, `ffmpeg`, `deno`, and `whisper-cli`.
    - **YouTube & Cookies** *(optional)*: Upload `cookies.txt` to unlock 1080p YouTube streams.
 
 ---

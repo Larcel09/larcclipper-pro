@@ -15,7 +15,8 @@ export function OnboardingScreen() {
   const setLang = useStudioStore((s) => s.setLang);
   const patchOnboarding = useStudioStore((s) => s.patchOnboarding);
   const patchCreate = useStudioStore((s) => s.patchCreate);
-  const navigate = useStudioStore((s) => s.navigate);
+  const setRuntimeSnapshot = useStudioStore((s) => s.setRuntimeSnapshot);
+  const completeSetup = useStudioStore((s) => s.completeSetup);
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -28,6 +29,13 @@ export function OnboardingScreen() {
     { id: 'ollama', name: t('onboarding.providers.ollama.name'), desc: t('onboarding.providers.ollama.desc') },
     { id: 'custom', name: t('onboarding.providers.custom.name'), desc: t('onboarding.providers.custom.desc') }
   ];
+
+  const finishWizard = () => {
+    void studioApi.dbSetSetting('setup_completed', 'true');
+    completeSetup();
+  };
+
+  const canProceed = ob.step !== 1 || ob.termsAccepted;
 
   return (
     <div className="page-scroll">
@@ -53,9 +61,12 @@ export function OnboardingScreen() {
           <div className="onboarding-body">
             {ob.step === 1 && (
               <>
-                <div>
-                  <h1 className="h1">{t('onboarding.step1Title')}</h1>
-                  <p className="muted mt-1.5 mb-0">{t('onboarding.step1Desc')}</p>
+                <div className="flex items-center gap-3">
+                  <BrandMark size={44} tile />
+                  <div>
+                    <h1 className="h1">{t('onboarding.step1Title')}</h1>
+                    <p className="muted mt-1 mb-0">{t('onboarding.step1Desc')}</p>
+                  </div>
                 </div>
                 <div className="options-grid-2">
                   <button
@@ -105,14 +116,18 @@ export function OnboardingScreen() {
                       className={`provider-card${ob.provider === p.id ? ' is-active' : ''}`}
                       onClick={() => {
                         const preset = AI_PROVIDER_BASE_URLS[p.id];
+                        const nextBase = preset?.baseUrl ?? ob.baseUrl;
                         patchOnboarding({
                           provider: p.id,
-                          baseUrl: preset?.baseUrl ?? ob.baseUrl,
+                          baseUrl: nextBase,
                           model: '',
                           availableModels: [],
                           connTested: false
                         });
                         patchCreate({ aiModel: '' });
+                        void studioApi.dbSetSetting('ai_provider', p.id);
+                        void studioApi.dbSetSetting('ai_base_url', nextBase);
+                        void studioApi.dbSetSetting('ai_model', '');
                       }}
                     >
                       <strong style={{ fontSize: 13 }}>{p.name}</strong>
@@ -128,7 +143,9 @@ export function OnboardingScreen() {
                     <input
                       className="input mono"
                       type="password"
-                      placeholder={t('settings.apiKeyPlaceholder')}
+                      placeholder={
+                        runtime.hasAiKey ? t('settings.apiKeySavedPh') : t('settings.apiKeyPlaceholder')
+                      }
                       value={ob.apiKey}
                       onChange={(e) => patchOnboarding({ apiKey: e.target.value, connTested: false })}
                     />
@@ -140,7 +157,10 @@ export function OnboardingScreen() {
                       type="text"
                       placeholder="https://api.openai.com/v1"
                       value={ob.baseUrl}
-                      onChange={(e) => patchOnboarding({ baseUrl: e.target.value, connTested: false })}
+                      onChange={(e) => {
+                        patchOnboarding({ baseUrl: e.target.value, connTested: false });
+                        void studioApi.dbSetSetting('ai_base_url', e.target.value);
+                      }}
                     />
                   </div>
                 </div>
@@ -153,6 +173,7 @@ export function OnboardingScreen() {
                       onChange={(e) => {
                         patchOnboarding({ model: e.target.value, connTested: false });
                         patchCreate({ aiModel: e.target.value });
+                        void studioApi.dbSetSetting('ai_model', e.target.value);
                       }}
                     >
                       <option value="">{t('create.selectModelPh')}</option>
@@ -170,15 +191,22 @@ export function OnboardingScreen() {
                     onClick={async () => {
                       setFetchingModels(true);
                       try {
+                        if (ob.apiKey.trim()) {
+                          await studioApi.saveSecretKey('ai_api_key', ob.apiKey.trim());
+                          setRuntimeSnapshot({ hasAiKey: true });
+                        }
                         const list = await studioApi.fetchAiModels({
-                          apiKey: ob.apiKey,
+                          apiKey: ob.apiKey || undefined,
                           baseUrl: ob.baseUrl
                         });
+                        const chosen = list[0] ?? '';
                         patchOnboarding({
                           availableModels: list,
-                          model: list[0] ?? ''
+                          model: chosen
                         });
-                        patchCreate({ aiModel: list[0] ?? '' });
+                        patchCreate({ aiModel: chosen });
+                        void studioApi.dbSetSetting('ai_models_list', JSON.stringify(list));
+                        void studioApi.dbSetSetting('ai_model', chosen);
                         pushToast(t('create.modelsLoaded', { n: list.length }), 'success');
                       } catch (err) {
                         pushToast(String(err), 'danger');
@@ -187,7 +215,7 @@ export function OnboardingScreen() {
                       }
                     }}
                   >
-                    <RefreshCw size={14} />
+                    <RefreshCw size={14} className={fetchingModels ? 'animate-spin' : undefined} />
                     {fetchingModels ? t('common.loading') : t('onboarding.fetchModels')}
                   </button>
                   <button
@@ -196,13 +224,19 @@ export function OnboardingScreen() {
                     disabled={!ob.model.trim()}
                     onClick={async () => {
                       try {
-                        await studioApi.saveSecretKey('ai_api_key', ob.apiKey);
+                        if (ob.apiKey.trim()) {
+                          await studioApi.saveSecretKey('ai_api_key', ob.apiKey.trim());
+                          setRuntimeSnapshot({ hasAiKey: true });
+                        }
                         const res = await studioApi.testAiConnection(ob.provider, ob.model, {
-                          apiKey: ob.apiKey,
+                          apiKey: ob.apiKey || undefined,
                           baseUrl: ob.baseUrl
                         });
                         if (res.ok) {
                           patchOnboarding({ connTested: true });
+                          void studioApi.dbSetSetting('ai_provider', ob.provider);
+                          void studioApi.dbSetSetting('ai_base_url', ob.baseUrl);
+                          void studioApi.dbSetSetting('ai_model', ob.model);
                           pushToast(
                             t('settings.connVerified', { model: ob.model, ms: res.latencyMs }),
                             'success'
@@ -239,13 +273,14 @@ export function OnboardingScreen() {
                   onClick={async () => {
                     const picked = await studioApi.pickCookiesFile();
                     if (!picked) {
-                      pushToast(t('common.desktopRequired'), 'info');
+                      if (!studioApi.isTauriRuntime()) pushToast(t('common.desktopRequired'), 'info');
                       return;
                     }
                     try {
                       const st = await studioApi.saveCookiesFromFile(picked);
                       patchOnboarding({ cookiesLoaded: st.valid });
                       patchCreate({ cookiesValid: st.valid });
+                      setRuntimeSnapshot({ cookiesMessage: st.message });
                       pushToast(st.message, st.valid ? 'success' : 'danger');
                     } catch (err) {
                       pushToast(String(err), 'danger');
@@ -296,12 +331,10 @@ export function OnboardingScreen() {
                   {t('onboarding.step5Desc')}
                 </p>
                 <div className="chip-row justify-center">
-                  <span className="badge badge-accent">{t('onboarding.badgePortable')}</span>
+                  <span className="badge badge-accent">{t('onboarding.badgeReady')}</span>
                   {ob.model && <span className="badge badge-info">{ob.model}</span>}
-                  {runtime.gpuEncoders.some((g) => g.detected) && (
-                    <span className="badge badge-info">
-                      {runtime.gpuEncoders.find((g) => g.detected)?.name}
-                    </span>
+                  {runtime.gpuReport?.primaryGpu.available && (
+                    <span className="badge badge-success">{runtime.gpuReport.primaryGpu.name}</span>
                   )}
                 </div>
               </div>
@@ -319,24 +352,21 @@ export function OnboardingScreen() {
               {t('stepper.back')}
             </button>
             <div className="flex items-center gap-2">
-              <button type="button" className="btn btn-ghost btn-pill" onClick={() => navigate('create')}>
+              <button type="button" className="btn btn-ghost btn-pill" onClick={finishWizard}>
                 {t('onboarding.skipSetup')}
               </button>
               {ob.step < 5 ? (
                 <button
                   type="button"
                   className="btn btn-primary btn-pill"
+                  disabled={!canProceed}
                   onClick={() => patchOnboarding({ step: Math.min(5, ob.step + 1) })}
                 >
                   {t('onboarding.nextBtn')}
                   <ChevronRight size={14} />
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-pill"
-                  onClick={() => navigate('create')}
-                >
+                <button type="button" className="btn btn-primary btn-pill" onClick={finishWizard}>
                   <Sparkles size={14} />
                   {t('onboarding.finishBtn')}
                 </button>

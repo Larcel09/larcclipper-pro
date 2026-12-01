@@ -65,6 +65,7 @@ export function CreateScreen() {
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
   const fileRef = useRef<HTMLInputElement>(null);
+  const srtFileRef = useRef<HTMLInputElement>(null);
   const [loadingMeta, setLoadingMeta] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
 
@@ -91,13 +92,16 @@ export function CreateScreen() {
         apiKey: onboarding.apiKey || undefined,
         baseUrl: onboarding.baseUrl
       });
+      const chosen = onboarding.model || list[0] || '';
       patchOnboarding({
         availableModels: list,
-        model: onboarding.model || list[0] || ''
+        model: chosen
       });
       if (!c.aiModel && list.length > 0) {
         patchCreate({ aiModel: list[0] });
       }
+      void studioApi.dbSetSetting('ai_models_list', JSON.stringify(list));
+      void studioApi.dbSetSetting('ai_model', c.aiModel || chosen);
       pushToast(t('create.modelsLoaded', { n: list.length }), 'success');
     } catch (err) {
       pushToast(String(err), 'danger');
@@ -157,7 +161,9 @@ export function CreateScreen() {
         userDirection: c.direction.trim() || null,
         customTemplate: customPrompt.trim() || null,
         rangeStart: c.rangeMode === 'custom' ? c.rangeStart : null,
-        rangeEnd: c.rangeMode === 'custom' ? c.rangeEnd : null
+        rangeEnd: c.rangeMode === 'custom' ? c.rangeEnd : null,
+        suppliedSrt: c.transcriptSource === 'upload' && c.suppliedSrtContent.trim() ? c.suppliedSrtContent : null,
+        transcriptSource: c.transcriptSource
       });
       setHighlightsResult(res.highlights, res.metadata);
       const projId = `p_${Date.now()}`;
@@ -466,6 +472,7 @@ export function CreateScreen() {
               onChange={(e) => {
                 patchCreate({ aiModel: e.target.value });
                 patchOnboarding({ model: e.target.value });
+                void studioApi.dbSetSetting('ai_model', e.target.value);
               }}
             >
               <option value="">{t('create.selectModelPh')}</option>
@@ -517,6 +524,48 @@ export function CreateScreen() {
                   </button>
                 ))}
               </div>
+              {c.transcriptSource === 'upload' && (
+                <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                  <input
+                    ref={srtFileRef}
+                    type="file"
+                    accept=".srt,text/plain"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const txt = await f.text();
+                      patchCreate({ suppliedSrtName: f.name, suppliedSrtContent: txt });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm btn-pill"
+                    onClick={async () => {
+                      if (studioApi.isTauriRuntime()) {
+                        const picked = await studioApi.pickSrtFile();
+                        if (!picked) return;
+                        try {
+                          const content = await studioApi.readTextFile(picked);
+                          const base = picked.split(/[\\/]/).pop() || picked;
+                          patchCreate({ suppliedSrtName: base, suppliedSrtContent: content });
+                          pushToast(t('create.srtLoaded', { name: base }), 'success');
+                        } catch (err) {
+                          pushToast(String(err), 'danger');
+                        }
+                        return;
+                      }
+                      srtFileRef.current?.click();
+                    }}
+                  >
+                    <Upload size={13} />
+                    {t('create.uploadSrtBtn')}
+                  </button>
+                  {c.suppliedSrtName && (
+                    <span className="badge badge-success mono">{c.suppliedSrtName}</span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="field">
