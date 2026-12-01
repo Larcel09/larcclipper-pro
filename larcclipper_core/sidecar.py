@@ -1,0 +1,426 @@
+"""JSON-Lines stdin/stdout IPC server bridging Tauri (Rust) with LarcClipper Pro Python core."""
+
+from __future__ import annotations
+
+import json
+import platform
+import sys
+import threading
+import traceback
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+
+from . import (
+    clip_processor,
+    constants,
+    cookies,
+    dependencies,
+    gpu,
+    helpers,
+    highlight_finder,
+    json3_parser,
+    proxy_downloader,
+    repliz,
+    session,
+    srt_parser,
+    subtitle_downloader,
+    subtitle_fetcher,
+)
+
+EmitFn = Callable[[str, Dict[str, Any]], None]
+
+_STDOUT_LOCK = threading.Lock()
+
+
+def _write_json_line(payload: Dict[str, Any]) -> None:
+    line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    with _STDOUT_LOCK:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+
+
+def _resolve_cookies_path(params: Dict[str, Any]) -> Optional[Path]:
+    raw = params.get("cookies_path")
+    if raw:
+        p = Path(str(raw))
+        return p if p.is_file() else None
+    default = constants.get_cookies_path()
+    return default if default.is_file() else None
+
+
+def dispatch_command(
+    command: str,
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    emit: Optional[EmitFn] = None,
+) -> Dict[str, Any]:
+    """Execute one sidecar command synchronously and return a JSON-serializable dict."""
+    p = params or {}
+    bin_dir = p.get("binaries_dir") or None
+
+    def log(msg: str) -> None:
+        if emit:
+            emit("log", {"message": str(msg)})
+
+    def progress(pct: float, message: str, stage: str = "working") -> None:
+        if emit:
+            emit("progress", {"percent": float(pct), "message": str(message), "stage": stage})
+
+    cmd = (command or "").strip().lower()
+
+    if cmd == "ping":
+        return {
+            "status": "ok",
+            "version": constants.APP_VERSION,
+            "python": platform.python_version(),
+            "platform": sys.platform,
+            "app_data_dir": str(constants.get_app_data_dir()),
+            "binaries_dir": str(helpers.resolve_binaries_dir(bin_dir)),
+            "sessions_dir": str(constants.get_default_sessions_dir()),
+        }
+
+    if cmd == "probe_dependencies":
+        return helpers.probe_all_dependencies(bin_dir)
+
+    if cmd == "download_dependency":
+        dep_id = str(p.get("id") or p.get("dependency") or "all")
+
+        def on_dep_progress(
+            name: str, pct: float, message: str, downloaded: int, total: int
+        ) -> None:
+            if emit:
+                emit(
+                    "dependency_progress",
+                    {
+                        "id": name,
+                        "percent": pct,
+                        "message": message,
+                        "downloaded_bytes": downloaded,
+                        "total_bytes": total,
+                    },
+                )
+
+        return dependencies.download_dependency(
+            dep_id, bin_dir=bin_dir, on_progress=on_dep_progress, on_log=log
+        )
+
+    if cmd == "detect_gpu":
+        return gpu.detect_gpu(bin_dir)
+
+    if cmd == "validate_cookies":
+        return cookies.validate_cookies_text(str(p.get("content") or ""))
+
+    if cmd == "save_cookies":
+        return cookies.save_cookies(str(p.get("content") or ""))
+
+    if cmd == "load_cookies_status":
+        return cookies.load_cookies_status()
+
+    if cmd == "clear_cookies":
+        return cookies.clear_cookies()
+
+    if cmd == "list_ai_models":
+        models = highlight_finder.list_ai_models(
+            base_url=p.get("base_url"),
+            api_key=p.get("api_key"),
+        )
+        return {"models": models}
+
+    if cmd == "test_ai_connection":
+        return highlight_finder.test_ai_connection(
+            base_url=p.get("base_url"),
+            api_key=p.get("api_key"),
+            model=p.get("model"),
+        )
+
+    if cmd == "get_subtitles":
+        return subtitle_fetcher.fetch_video_subtitles(
+            str(p.get("url") or ""),
+            bin_dir=bin_dir,
+            cookies_path=_resolve_cookies_path(p),
+            on_log=log,
+        )
+
+    if cmd == "analyze_video":
+        url = str(p.get("url") or "").strip()
+        if not url:
+            raise ValueError("Video URL or local file path is required.")
+
+        cookies_path = _resolve_cookies_path(p)
+        progress(8.0, "Fetching video metadata...", "metadata")
+        video_meta = p.get("video_meta")
+        if not isinstance(video_meta, dict) or not video_meta.get("title"):
+            video_meta = subtitle_fetcher.fetch_video_subtitles(
+                url, bin_dir=bin_dir, cookies_path=cookies_path, on_log=log
+            )
+
+        sdir = session.create_session_dir(
+            str(video_meta.get("video_id") or "video"),
+            str(video_meta.get("title") or ""),
+            sessions_root=p.get("sessions_dir") or None,
+        )
+
+        progress(28.0, "Downloading subtitles & word timings...", "subtitles")
+        sub_lang = str(p.get("subtitle_lang") or video_meta.get("recommended_subtitle") or "id")
+        sub_res = subtitle_downloader.download_subtitles(
+            url,
+            sdir,
+            subtitle_lang=sub_lang,
+            bin_dir=bin_dir,
+            cookies_path=cookies_path,
+            local_srt_path=p.get("local_srt_path") or None,
+            on_log=log,
+        )
+
+        progress(55.0, "Analyzing transcript with AI...", "ai")
+        transcript_text = srt_parser.format_transcript_for_ai(sub_res["segments"])
+        video_context = (
+            f"Title: {video_meta.get('title', '')}\n"
+            f"Channel: {video_meta.get('channel', '')}\n"
+            f"Duration: {video_meta.get('duration', 0)}s"
+        )
+        output_lang = str(p.get("output_language") or sub_lang or "Indonesian")
+        ai_res = highlight_finder.find_highlights(
+            transcript=transcript_text,
+            base_url=p.get("base_url"),
+            api_key=p.get("api_key"),
+            model=str(p.get("model") or ""),
+            fallback_models=p.get("fallback_models") or [],
+            num_clips=int(p.get("num_clips") or 5),
+            output_language=output_lang,
+            video_context=video_context,
+            user_direction=str(p.get("user_direction") or ""),
+            duration_preset=str(p.get("duration_preset") or "medium"),
+            custom_prompt=p.get("custom_prompt") or None,
+            video_duration=float(video_meta.get("duration") or 0.0),
+            on_log=log,
+        )
+
+        progress(90.0, "Saving session data...", "saving")
+        session_payload = {
+            "video_id": video_meta.get("video_id", ""),
+            "source_type": video_meta.get("source_type", "url"),
+            "source_url": video_meta.get("url") or url,
+            "title": video_meta.get("title", "Untitled"),
+            "channel": video_meta.get("channel", ""),
+            "thumbnail": video_meta.get("thumbnail", ""),
+            "duration": float(video_meta.get("duration") or 0.0),
+            "heatmap": video_meta.get("heatmap") or [],
+            "subtitle_lang": sub_lang,
+            "output_language": output_lang,
+            "srt_path": sub_res["srt_path"],
+            "json3_path": sub_res["json3_path"],
+            "proxy_path": None,
+            "thumbs": [],
+            "model": ai_res["model"],
+            "highlights": ai_res["highlights"],
+            "segments_count": len(sub_res["segments"]),
+            "words_count": len(sub_res["words"]),
+        }
+        session.save_session_data(sdir, session_payload)
+
+        progress(100.0, f"Found {len(ai_res['highlights'])} viral highlights!", "done")
+        return {
+            "session_id": sdir.name,
+            "session_dir": str(sdir),
+            "video": video_meta,
+            "segments": sub_res["segments"],
+            "words_count": len(sub_res["words"]),
+            "highlights": ai_res["highlights"],
+            "model": ai_res["model"],
+        }
+
+    if cmd == "download_proxy":
+        sdir = Path(str(p.get("session_dir") or ""))
+        if not str(sdir).strip():
+            raise ValueError("session_dir is required for download_proxy.")
+        sdata = session.load_session_data(sdir) or {}
+        url = str(p.get("url") or sdata.get("source_url") or "")
+        duration = float(p.get("duration") or sdata.get("duration") or 0.0)
+
+        res = proxy_downloader.download_proxy_video(
+            url,
+            sdir,
+            bin_dir=bin_dir,
+            cookies_path=_resolve_cookies_path(p),
+            duration=duration,
+            on_progress=lambda pct, msg: progress(pct, msg, "proxy"),
+            on_log=log,
+        )
+        if sdata:
+            sdata["proxy_path"] = res["proxy_path"]
+            sdata["thumbs"] = res.get("thumbs") or []
+            session.save_session_data(sdir, sdata)
+        return res
+
+    if cmd == "process_selected_highlights":
+        sdir = Path(str(p.get("session_dir") or ""))
+        if not str(sdir).strip():
+            raise ValueError("session_dir is required.")
+        sdata = session.load_session_data(sdir) or {}
+
+        # Load parsed words/segments directly from session files on disk
+        segments_list = p.get("segments")
+        if not segments_list and sdata.get("srt_path") and Path(str(sdata["srt_path"])).is_file():
+            segments_list = srt_parser.parse_srt_file(sdata["srt_path"])
+        segments_list = segments_list or []
+
+        words_list = p.get("words")
+        if not words_list:
+            if sdata.get("json3_path") and Path(str(sdata["json3_path"])).is_file():
+                words_list = json3_parser.parse_json3_file(sdata["json3_path"])
+            elif segments_list:
+                words_list = json3_parser.words_from_srt_segments(segments_list)
+        words_list = words_list or []
+
+        def on_clip_progress(
+            clip_id: str,
+            index: int,
+            total: int,
+            pct: float,
+            status: str,
+            message: str,
+        ) -> None:
+            if emit:
+                emit(
+                    "clip_progress",
+                    {
+                        "clip_id": clip_id,
+                        "index": index,
+                        "total": total,
+                        "percent": pct,
+                        "status": status,
+                        "message": message,
+                    },
+                )
+
+        res = clip_processor.process_selected_highlights(
+            session_dir=sdir,
+            source_url=str(p.get("source_url") or sdata.get("source_url") or ""),
+            video_title=str(p.get("video_title") or sdata.get("title") or "Untitled"),
+            channel_name=str(p.get("channel_name") or sdata.get("channel") or ""),
+            video_duration=float(p.get("video_duration") or sdata.get("duration") or 0.0),
+            highlights=list(p.get("highlights") or []),
+            words=words_list,
+            segments=segments_list,
+            options=dict(p.get("options") or {}),
+            bin_dir=bin_dir,
+            cookies_path=_resolve_cookies_path(p),
+            on_log=log,
+            on_progress=on_clip_progress,
+        )
+        return res
+
+    if cmd == "generate_social_title":
+        return highlight_finder.generate_social_title(
+            title=str(p.get("title") or ""),
+            hook_text=str(p.get("hook_text") or ""),
+            transcript_excerpt=str(p.get("transcript_excerpt") or ""),
+            base_url=p.get("base_url"),
+            api_key=p.get("api_key"),
+            model=str(p.get("model") or ""),
+            output_language=str(p.get("output_language") or "Indonesian"),
+            platform=str(p.get("platform") or "TikTok / Reels / Shorts"),
+        )
+
+    if cmd == "list_sessions":
+        return {"sessions": session.list_sessions(p.get("sessions_dir") or None)}
+
+    if cmd == "load_session":
+        sdir = str(p.get("session_dir") or "")
+        data = session.load_session_data(sdir)
+        if data is None:
+            raise FileNotFoundError(f"Session not found: {sdir}")
+        segs = []
+        if data.get("srt_path") and Path(str(data["srt_path"])).is_file():
+            segs = srt_parser.parse_srt_file(data["srt_path"])
+        return {"session": data, "segments": segs}
+
+    if cmd == "delete_session":
+        return {"deleted": session.delete_session(str(p.get("session_dir") or ""))}
+
+    if cmd == "list_clips":
+        return {"clips": session.list_all_clips(p.get("sessions_dir") or None)}
+
+    if cmd == "delete_clip":
+        return {"deleted": session.delete_clip(str(p.get("clip_dir") or ""))}
+
+    if cmd == "repliz_list_accounts":
+        return repliz.list_accounts(
+            access_key=str(p.get("access_key") or ""),
+            secret_key=str(p.get("secret_key") or ""),
+            base_url=p.get("base_url"),
+        )
+
+    if cmd == "repliz_schedule_post":
+        return repliz.schedule_post(
+            access_key=str(p.get("access_key") or ""),
+            secret_key=str(p.get("secret_key") or ""),
+            account_ids=list(p.get("account_ids") or []),
+            title=str(p.get("title") or ""),
+            description=str(p.get("description") or ""),
+            media_url=str(p.get("media_url") or ""),
+            schedule_at=str(p.get("schedule_at") or ""),
+            base_url=p.get("base_url"),
+        )
+
+    if cmd == "shutdown":
+        return {"status": "bye"}
+
+    raise ValueError(f"Unknown sidecar command: {command}")
+
+
+def run_stdio_loop() -> int:
+    """Main stdin/stdout JSON-Lines IPC loop."""
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        req_id: Any = None
+        try:
+            req = json.loads(line)
+            req_id = req.get("id")
+            command = str(req.get("command") or "")
+            params = req.get("params") if isinstance(req.get("params"), dict) else {}
+
+            def emit(event_name: str, data: Dict[str, Any]) -> None:
+                _write_json_line(
+                    {
+                        "type": "event",
+                        "id": req_id,
+                        "event": event_name,
+                        "data": data,
+                    }
+                )
+
+            result = dispatch_command(command, params, emit=emit)
+            _write_json_line(
+                {
+                    "type": "response",
+                    "id": req_id,
+                    "ok": True,
+                    "data": result,
+                }
+            )
+            if command.strip().lower() == "shutdown":
+                break
+        except Exception as exc:
+            _write_json_line(
+                {
+                    "type": "response",
+                    "id": req_id,
+                    "ok": False,
+                    "error": str(exc),
+                    "traceback": traceback.format_exc(limit=4),
+                }
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_stdio_loop())
