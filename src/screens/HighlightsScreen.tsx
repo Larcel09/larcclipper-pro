@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import {
   ArrowRight,
   Copy,
+  Download,
   Film,
   Flame,
   Pause,
@@ -13,15 +14,15 @@ import {
   SkipBack,
   SkipForward,
   Volume2,
-  Zap,
-  ZoomIn,
-  ZoomOut
+  VolumeX,
+  Zap
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { WizardHeader } from '@/components/layout/WizardHeader';
 import { buildTranscriptForHighlight } from '@/lib/defaults';
 import { copyOrDownloadExport, type ExportFormat } from '@/lib/exporters';
 import { fmtSec } from '@/lib/format';
+import { studioApi } from '@/services/api';
 import { useStudioStore, type StudioState } from '@/store/useStudioStore';
 
 function DockHeatmapSvg({ points }: { points: number[] }) {
@@ -54,7 +55,13 @@ export function HighlightsScreen() {
   const activeId = useStudioStore((s) => s.activeHighlightId);
   const f = useStudioStore((s) => s.hlFilter);
   const metadata = useStudioStore((s) => s.create.metadata);
+  const sourceUrl = useStudioStore((s) => s.create.url);
+  const session = useStudioStore((s) => s.session);
+  const padBefore = useStudioStore((s) => s.clipPaddingBefore);
+  const padAfter = useStudioStore((s) => s.clipPaddingAfter);
+
   const patchHlFilter = useStudioStore((s) => s.patchHlFilter);
+  const patchSession = useStudioStore((s) => s.patchSession);
   const setActiveHighlightId = useStudioStore((s) => s.setActiveHighlightId);
   const toggleHighlightSelected = useStudioStore((s) => s.toggleHighlightSelected);
   const setAllHighlightsSelected = useStudioStore((s) => s.setAllHighlightsSelected);
@@ -64,6 +71,42 @@ export function HighlightsScreen() {
   const updateHighlightField = useStudioStore((s) => s.updateHighlightField);
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [muted, setMuted] = useState(false);
+
+  // Auto-download lightweight 480p proxy video in desktop mode for real playable preview
+  useEffect(() => {
+    if (!studioApi.isTauriRuntime()) return;
+    if (!session.dir || session.proxyPath || session.proxyLoading) return;
+    const url = metadata?.url || sourceUrl;
+    if (!url) return;
+
+    let cancelled = false;
+    patchSession({ proxyLoading: true, proxyProgress: 5, proxyMessage: t('highlights.proxyLoading') });
+    studioApi
+      .downloadProxy(session.dir, url, metadata?.durationSec ?? 0)
+      .then((res) => {
+        if (cancelled) return;
+        patchSession({
+          proxyPath: res.proxyPath,
+          thumbs: res.thumbs,
+          proxyLoading: false,
+          proxyProgress: 100,
+          proxyMessage: ''
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        patchSession({ proxyLoading: false, proxyProgress: 0, proxyMessage: '' });
+        pushToast(String(err), 'danger');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session.dir, session.proxyPath, session.proxyLoading, metadata?.url, metadata?.durationSec, sourceUrl, patchSession, pushToast, t]);
 
   const filtered = useMemo(() => {
     const q = f.query.trim().toLowerCase();
@@ -87,7 +130,36 @@ export function HighlightsScreen() {
   }, [highlights, f.query, f.score, f.sort]);
 
   const active = highlights.find((h) => h.id === activeId) ?? highlights[0] ?? null;
-  const transcriptLines = useMemo(() => (active ? buildTranscriptForHighlight(active) : []), [active]);
+
+  // Seek proxy video cleanly whenever the active clip or its start bound changes
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !active) return;
+    if (v.readyState >= 1) {
+      v.currentTime = active.startSec;
+      setCurrentTime(active.startSec);
+    }
+  }, [active?.id, active?.startSec]);
+
+  const transcriptLines = useMemo(() => {
+    if (!active) return [];
+    if (session.segments.length > 0) {
+      const ctxStart = Math.max(0, active.startSec - 45);
+      const ctxEnd = active.endSec + 45;
+      return session.segments
+        .filter((seg) => seg.endSec >= ctxStart && seg.startSec <= ctxEnd)
+        .map((seg) => ({
+          ...seg,
+          zone:
+            seg.endSec < active.startSec
+              ? ('intro' as const)
+              : seg.startSec > active.endSec
+              ? ('outro' as const)
+              : ('ai' as const)
+        }));
+    }
+    return buildTranscriptForHighlight(active);
+  }, [active, session.segments]);
 
   if (!active) {
     return (
@@ -117,6 +189,33 @@ export function HighlightsScreen() {
   const selCount = highlights.filter((h) => h.selected).length;
   const durSec = active.endSec - active.startSec;
   const srcImg = metadata?.thumbnail || '';
+  const proxyVideoUrl = session.proxyPath ? studioApi.toAssetUrl(session.proxyPath) : '';
+  const filmstripThumbs = session.thumbs.map((p) => studioApi.toAssetUrl(p));
+
+  const seekVideoTo = (sec: number) => {
+    setCurrentTime(sec);
+    if (videoRef.current) {
+      videoRef.current.currentTime = Math.max(0, sec);
+    }
+  };
+
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v || !proxyVideoUrl) {
+      patchHlFilter({ playing: !f.playing });
+      return;
+    }
+    if (v.paused) {
+      if (v.currentTime < active.startSec || v.currentTime >= active.endSec) {
+        v.currentTime = active.startSec;
+      }
+      void v.play();
+      patchHlFilter({ playing: true });
+    } else {
+      v.pause();
+      patchHlFilter({ playing: false });
+    }
+  };
 
   const handleExport = async (fmt: ExportFormat) => {
     const targetList = highlights.filter((h) => h.selected);
@@ -131,6 +230,10 @@ export function HighlightsScreen() {
     { id: '60s', label: '±1m' },
     { id: '120s', label: '±2m' }
   ];
+
+  const activeCaptionLine =
+    transcriptLines.find((ln) => currentTime >= ln.startSec && currentTime <= ln.endSec)?.text ||
+    active.words.slice(0, 7).join(' ');
 
   const rightSlot = (
     <>
@@ -298,9 +401,33 @@ export function HighlightsScreen() {
             </div>
           </aside>
 
-          {/* Center Cinema 16:9 Stage */}
+          {/* Center Cinema 16:9 Stage — Real Playable 480p Proxy <video> */}
           <section className="cinema-stage" aria-label="Video player">
-            {srcImg ? (
+            {proxyVideoUrl ? (
+              <video
+                ref={videoRef}
+                src={proxyVideoUrl}
+                muted={muted}
+                playsInline
+                preload="metadata"
+                style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+                onClick={togglePlay}
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  v.currentTime = active.startSec;
+                  setCurrentTime(active.startSec);
+                }}
+                onTimeUpdate={(e) => {
+                  const v = e.currentTarget;
+                  setCurrentTime(v.currentTime);
+                  if (v.currentTime >= active.endSec && !v.paused) {
+                    v.pause();
+                    patchHlFilter({ playing: false });
+                  }
+                }}
+                onEnded={() => patchHlFilter({ playing: false })}
+              />
+            ) : srcImg ? (
               <img src={srcImg} alt="Active clip video preview" />
             ) : (
               <div className="flex flex-col items-center justify-center w-full h-full gap-2 muted">
@@ -310,9 +437,20 @@ export function HighlightsScreen() {
                 </span>
               </div>
             )}
-            {active.words.length > 0 && (
-              <div className="cinema-subtitle-bar">{active.words.slice(0, 7).join(' ')}</div>
+
+            {session.proxyLoading && (
+              <div
+                className="badge badge-accent"
+                style={{ position: 'absolute', top: 12, left: 12, zIndex: 4 }}
+              >
+                <Download size={12} />
+                <span>
+                  {session.proxyMessage || t('highlights.proxyLoading')} ({session.proxyProgress}%)
+                </span>
+              </div>
             )}
+
+            {activeCaptionLine && <div className="cinema-subtitle-bar">{activeCaptionLine}</div>}
           </section>
 
           {/* Right Detail & Transcript Inspector */}
@@ -401,7 +539,7 @@ export function HighlightsScreen() {
                       className="subtle"
                       style={{ fontSize: 11, paddingTop: 4, borderTop: '1px solid var(--border-subtle)' }}
                     >
-                      {t('highlights.renderPaddingNote')}
+                      {t('highlights.renderPaddingNote', { before: padBefore, after: padAfter })}
                     </div>
                   </div>
 
@@ -434,7 +572,11 @@ export function HighlightsScreen() {
                 transcriptLines.map((line) => {
                   const isAi = line.zone === 'ai';
                   return (
-                    <div key={line.id} className={`transcript-line${isAi ? ' is-in-ai' : ''}`}>
+                    <div
+                      key={line.id}
+                      className={`transcript-line${isAi ? ' is-in-ai' : ''} cursor-pointer`}
+                      onClick={() => seekVideoTo(line.startSec)}
+                    >
                       <div className="flex items-center justify-between">
                         <span className="mono muted" style={{ fontSize: 11 }}>
                           {line.time}
@@ -447,13 +589,14 @@ export function HighlightsScreen() {
                         </span>
                       </div>
                       <div style={{ fontSize: 12.5, lineHeight: 1.45 }}>{line.text}</div>
-                      <div className="flex gap-2">
+                      <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm btn-pill"
                           style={{ height: 24, fontSize: 11 }}
                           onClick={() => {
                             setHighlightTime(active.id, 'startSec', line.startSec);
+                            seekVideoTo(line.startSec);
                             pushToast(t('highlights.startSetToast', { time: fmtSec(line.startSec) }), 'info');
                           }}
                         >
@@ -483,7 +626,9 @@ export function HighlightsScreen() {
         <section className="timeline-dock" aria-label="Transport and timeline">
           <div className="transport-row">
             <div className="mono" style={{ fontSize: 12 }}>
-              <strong style={{ color: 'var(--text)' }}>{fmtSec(active.startSec)}</strong>
+              <strong style={{ color: 'var(--text)' }}>
+                {fmtSec(Math.round(currentTime || active.startSec))}
+              </strong>
               <span className="subtle">
                 {' '}
                 · {fmtSec(active.startSec)} – {fmtSec(active.endSec)} ({durSec.toFixed(1)}s)
@@ -503,7 +648,7 @@ export function HighlightsScreen() {
                 type="button"
                 className="btn btn-ghost btn-icon-sm"
                 aria-label="-5s"
-                onClick={() => nudgeHighlightTime(active.id, 'startSec', -5)}
+                onClick={() => seekVideoTo(Math.max(active.startSec, (currentTime || active.startSec) - 5))}
               >
                 <RotateCcw size={15} />
               </button>
@@ -511,7 +656,7 @@ export function HighlightsScreen() {
                 type="button"
                 className="transport-play-btn"
                 aria-label="Play / Pause"
-                onClick={() => patchHlFilter({ playing: !f.playing })}
+                onClick={togglePlay}
               >
                 {f.playing ? <Pause size={16} /> : <Play size={16} />}
               </button>
@@ -519,7 +664,7 @@ export function HighlightsScreen() {
                 type="button"
                 className="btn btn-ghost btn-icon-sm"
                 aria-label="+5s"
-                onClick={() => nudgeHighlightTime(active.id, 'endSec', 5)}
+                onClick={() => seekVideoTo(Math.min(active.endSec, (currentTime || active.startSec) + 5))}
               >
                 <RotateCw size={15} />
               </button>
@@ -549,35 +694,44 @@ export function HighlightsScreen() {
                   </button>
                 ))}
               </div>
-              <button type="button" className="btn btn-ghost btn-icon-sm" aria-label="Zoom out">
-                <ZoomOut size={15} />
-              </button>
-              <button type="button" className="btn btn-ghost btn-icon-sm" aria-label="Zoom in">
-                <ZoomIn size={15} />
-              </button>
-              <button type="button" className="btn btn-ghost btn-icon-sm" aria-label="Volume">
-                <Volume2 size={15} />
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon-sm"
+                aria-label="Volume"
+                onClick={() => setMuted((m) => !m)}
+              >
+                {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
               </button>
             </div>
           </div>
 
-          <div className="dock-timeline-track">
+          <div
+            className="dock-timeline-track cursor-pointer"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+              seekVideoTo(active.startSec + ratio * durSec);
+            }}
+          >
             <div className="dock-heatmap-layer">
               <DockHeatmapSvg points={metadata?.heatmap ?? []} />
             </div>
-            <div className="dock-context-zone">{t('highlights.introCtx')} (-2m)</div>
+            <div className="dock-context-zone">{t('highlights.introCtx')} (-{padBefore}s)</div>
             <div className="dock-active-bracket">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="dock-film-cell"
-                  style={srcImg ? { backgroundImage: `url('${srcImg}')` } : undefined}
-                />
-              ))}
-              <div className="dock-handle is-left" title="Drag start" />
-              <div className="dock-handle is-right" title="Drag end" />
+              {Array.from({ length: 8 }).map((_, i) => {
+                const bgUrl = filmstripThumbs[i % Math.max(1, filmstripThumbs.length)] || srcImg;
+                return (
+                  <div
+                    key={i}
+                    className="dock-film-cell"
+                    style={bgUrl ? { backgroundImage: `url('${bgUrl}')` } : undefined}
+                  />
+                );
+              })}
+              <div className="dock-handle is-left" title="Clip start" />
+              <div className="dock-handle is-right" title="Clip end" />
             </div>
-            <div className="dock-context-zone">{t('highlights.outroCtx')} (+2m)</div>
+            <div className="dock-context-zone">{t('highlights.outroCtx')} (+{padAfter}s)</div>
           </div>
         </section>
       </div>

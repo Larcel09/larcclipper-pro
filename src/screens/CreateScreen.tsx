@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Subtitles,
   Upload,
   Youtube
 } from 'lucide-react';
@@ -121,13 +122,37 @@ export function CreateScreen() {
     try {
       const m = await studioApi.fetchVideoMetadata(u);
       if (m) {
-        patchCreate({ metadata: m });
+        patchCreate({
+          metadata: m,
+          selectedSubtitleLang: m.origCaptionCode || m.subtitleTracks[0]?.code || ''
+        });
         pushToast(t('create.metaLoaded'), 'success');
       }
     } catch (err) {
       pushToast(String(err), 'danger');
     } finally {
       setLoadingMeta(false);
+    }
+  };
+
+  const handleOpenRecentSession = async (sessionDir?: string) => {
+    if (!sessionDir || !studioApi.isTauriRuntime()) {
+      navigate('highlights');
+      return;
+    }
+    try {
+      const loaded = await studioApi.loadSession(sessionDir);
+      patchCreate({ url: loaded.metadata.url, metadata: loaded.metadata });
+      setHighlightsResult(loaded.highlights, loaded.metadata, {
+        id: loaded.sessionId,
+        dir: loaded.sessionDir,
+        segments: loaded.segments,
+        proxyPath: loaded.proxyPath,
+        thumbs: loaded.thumbs
+      });
+      navigate('highlights');
+    } catch (err) {
+      pushToast(String(err), 'danger');
     }
   };
 
@@ -148,29 +173,43 @@ export function CreateScreen() {
     }
     startAnalyzing();
     try {
+      const subLang =
+        c.selectedSubtitleLang ||
+        meta?.origCaptionCode ||
+        meta?.subtitleTracks?.[0]?.code ||
+        'id';
+      const outLang =
+        c.outputLang === 'auto' ? subLang : c.outputLang === 'id' ? 'Indonesian' : 'English';
+
       const res = await studioApi.analyzeHighlights({
         url: target,
         apiKey: onboarding.apiKey || null,
         baseUrl: onboarding.baseUrl,
         model: chosenModel,
         fallbackModels: fallbackChain,
-        numClips: c.clipCountMode === 'auto' ? 6 : c.clipCount,
-        outputLanguage:
-          c.outputLang === 'auto' ? 'Same as video' : c.outputLang === 'id' ? 'Indonesian' : 'English',
+        numClips: c.clipCountMode === 'auto' ? 5 : c.clipCount,
+        outputLanguage: outLang,
+        subtitleLang: subLang,
         durationPreset: c.durationPreset,
         userDirection: c.direction.trim() || null,
         customTemplate: customPrompt.trim() || null,
-        rangeStart: c.rangeMode === 'custom' ? c.rangeStart : null,
-        rangeEnd: c.rangeMode === 'custom' ? c.rangeEnd : null,
-        suppliedSrt: c.transcriptSource === 'upload' && c.suppliedSrtContent.trim() ? c.suppliedSrtContent : null,
-        transcriptSource: c.transcriptSource
+        localSrtPath: c.transcriptSource === 'upload' && c.suppliedSrtPath ? c.suppliedSrtPath : null
       });
-      setHighlightsResult(res.highlights, res.metadata);
-      const projId = `p_${Date.now()}`;
+
+      setHighlightsResult(res.highlights, res.metadata, {
+        id: res.sessionId,
+        dir: res.sessionDir,
+        segments: res.segments,
+        proxyPath: '',
+        thumbs: []
+      });
+
       const durStr = fmtSec(Math.round(res.metadata.durationSec));
       const createdAt = new Date().toISOString().slice(0, 10);
       addProject({
-        id: projId,
+        id: res.sessionId || `p_${Date.now()}`,
+        sessionDir: res.sessionDir,
+        sourceUrl: target,
         title: res.metadata.title,
         channel: res.metadata.channel,
         source: c.sourceTab,
@@ -181,17 +220,7 @@ export function CreateScreen() {
         stepReached: 'highlights',
         thumb: res.metadata.thumbnail
       });
-      void studioApi.dbSaveProject({
-        id: projId,
-        title: res.metadata.title,
-        channel: res.metadata.channel,
-        source: c.sourceTab,
-        url: target,
-        duration: durStr,
-        clipsCount: res.highlights.length,
-        renderedCount: 0,
-        createdAt
-      });
+
       pushToast(
         t('create.highlightsFound', { n: res.highlights.length, model: res.modelUsed }),
         'success'
@@ -251,7 +280,7 @@ export function CreateScreen() {
               if (studioApi.isTauriRuntime()) {
                 const picked = await studioApi.pickVideoFile();
                 if (picked) {
-                  patchCreate({ localFileName: picked, url: picked, transcriptSource: 'whisper' });
+                  patchCreate({ localFileName: picked, url: picked, transcriptSource: 'upload' });
                   void handleFetchMetadata(picked);
                 }
                 return;
@@ -264,7 +293,7 @@ export function CreateScreen() {
               e.preventDefault();
               const f = e.dataTransfer.files?.[0];
               if (f) {
-                patchCreate({ localFileName: f.name, transcriptSource: 'whisper' });
+                patchCreate({ localFileName: f.name, transcriptSource: 'upload' });
               }
             }}
           >
@@ -276,7 +305,7 @@ export function CreateScreen() {
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) {
-                  patchCreate({ localFileName: f.name, transcriptSource: 'whisper' });
+                  patchCreate({ localFileName: f.name, transcriptSource: 'upload' });
                 }
               }}
             />
@@ -330,7 +359,7 @@ export function CreateScreen() {
           </div>
         )}
 
-        {/* Dynamic Video Metadata Card */}
+        {/* Dynamic Video Metadata Card + Live Subtitle Track Picker */}
         {meta && (
           <div className="cuplik-video-card">
             <div className="cuplik-video-thumb">
@@ -354,7 +383,7 @@ export function CreateScreen() {
                   {meta.channel} · {meta.source.toUpperCase()}
                 </div>
               </div>
-              <div className="flex items-center gap-4 flex-wrap mt-2" style={{ fontSize: 12.5 }}>
+              <div className="flex items-center gap-3 flex-wrap mt-2" style={{ fontSize: 12.5 }}>
                 <button
                   type="button"
                   className="flex items-center gap-2 bg-transparent border-0 p-0"
@@ -364,14 +393,22 @@ export function CreateScreen() {
                   <span className={`status-dot ${c.cookiesValid ? 'is-ok' : 'is-warn'}`} />
                   <span>{c.cookiesValid ? t('create.cookiesReady') : t('create.cookiesMissing')}</span>
                 </button>
-                {meta.subtitleLangs.length > 0 && (
-                  <span className="flex items-center gap-2 muted">
-                    <span className="status-dot is-ok" />
-                    <span>
-                      {meta.origCaptionCode || meta.subtitleLangs[0]}
-                      {meta.heatmap.length > 0 ? ` · ${t('create.previewHeatmap')}` : ''}
-                    </span>
-                  </span>
+                {meta.subtitleTracks && meta.subtitleTracks.length > 0 && (
+                  <label className="flex items-center gap-1.5 muted">
+                    <Subtitles size={13} />
+                    <select
+                      className="select select-sm"
+                      style={{ height: 26, fontSize: 11.5, borderRadius: 999, width: 'auto', minWidth: 150 }}
+                      value={c.selectedSubtitleLang || meta.origCaptionCode || ''}
+                      onChange={(e) => patchCreate({ selectedSubtitleLang: e.target.value })}
+                    >
+                      {meta.subtitleTracks.map((tr) => (
+                        <option key={`${tr.code}_${tr.auto ? 'auto' : 'man'}`} value={tr.code}>
+                          {tr.name} ({tr.code}) · {tr.auto ? 'Auto' : 'Manual'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 )}
               </div>
               <MiniHeatmapWave points={meta.heatmap} />
@@ -510,7 +547,6 @@ export function CreateScreen() {
                 {(
                   [
                     { id: 'youtube', label: t('create.trYoutube') },
-                    { id: 'whisper', label: t('create.trWhisper') },
                     { id: 'upload', label: t('create.trUpload') }
                   ] as { id: TranscriptSource; label: string }[]
                 ).map((tr) => (
@@ -529,7 +565,7 @@ export function CreateScreen() {
                   <input
                     ref={srtFileRef}
                     type="file"
-                    accept=".srt,text/plain"
+                    accept=".srt,.vtt,text/plain"
                     className="hidden"
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
@@ -548,7 +584,11 @@ export function CreateScreen() {
                         try {
                           const content = await studioApi.readTextFile(picked);
                           const base = picked.split(/[\\/]/).pop() || picked;
-                          patchCreate({ suppliedSrtName: base, suppliedSrtContent: content });
+                          patchCreate({
+                            suppliedSrtName: base,
+                            suppliedSrtPath: picked,
+                            suppliedSrtContent: content
+                          });
                           pushToast(t('create.srtLoaded', { name: base }), 'success');
                         } catch (err) {
                           pushToast(String(err), 'danger');
@@ -655,7 +695,7 @@ export function CreateScreen() {
                   key={p.id}
                   type="button"
                   className="recent-item"
-                  onClick={() => navigate('highlights')}
+                  onClick={() => void handleOpenRecentSession(p.sessionDir)}
                 >
                   {p.thumb ? (
                     <img src={p.thumb} alt="" />

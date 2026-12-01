@@ -1,22 +1,90 @@
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
-import type { DurationPreset, EncoderId, Highlight, RenderMode, StyleConfig } from '@/types/domain';
+import type {
+  ClipItem,
+  DurationPreset,
+  EncoderId,
+  Highlight,
+  ProjectItem,
+  RenderMode,
+  StyleConfig,
+  SubtitleTrack,
+  TranscriptLine
+} from '@/types/domain';
+import { fmtSec } from '@/lib/format';
 import { buildHighlightPrompt } from '@/lib/prompts';
 
 /**
- * Typed Frontend → Tauri 2 Rust Core IPC bridge (zero Python sidecar).
- * In browser-only preview mode (`npm run dev`), methods fail safely or return
- * empty diagnostics without injecting mock or test data.
+ * Typed Frontend -> Thin Tauri 2 Rust Shell -> Python Sidecar Core (`larcclipper_core`) bridge.
+ * In browser-only dev preview (`npm run dev`), methods fail safely without injecting fake/seed data.
  */
+
+export interface AppConfigDto {
+  onboarding_completed: boolean;
+  language: string;
+  theme: string;
+  color_mode: string;
+  binaries_dir: string;
+  sessions_dir: string;
+  ai_provider: string;
+  ai_base_url: string;
+  ai_model: string;
+  ai_fallback_models: string[];
+  custom_highlight_prompt: string;
+  use_gpu: boolean;
+  quality_preset: string;
+  clip_padding_before: number;
+  clip_padding_after: number;
+  default_aspect_ratio: string;
+  default_reframe_mode: string;
+  default_duration_preset: string;
+  default_num_clips: number;
+  captions_enabled: boolean;
+  caption_style: string;
+  caption_position: string;
+  caption_words_per_line: number;
+  caption_primary_color: string;
+  caption_highlight_color: string;
+  hook_enabled: boolean;
+  hook_style: string;
+  hook_duration: number;
+  hook_accent_color: string;
+  logo_path: string;
+  logo_position: string;
+  logo_scale: number;
+  logo_opacity: number;
+  credit_enabled: boolean;
+  credit_prefix: string;
+  credit_text: string;
+  credit_position: string;
+  repliz_base_url: string;
+}
+
+export interface SecretStatusDto {
+  has_ai_api_key: boolean;
+  has_repliz_access_key: boolean;
+  has_repliz_secret_key: boolean;
+}
+
+export interface RuntimeInfoDto {
+  version: string;
+  app_data_dir: string;
+  default_binaries_dir: string;
+  binaries_dir: string;
+  default_sessions_dir: string;
+  sessions_dir: string;
+  config_path: string;
+  sidecar_mode: string;
+}
 
 export interface BinaryStatusDto {
   name: string;
   available: boolean;
   path: string | null;
   version: string | null;
-  source: 'portable' | 'appdata' | 'path' | 'missing' | string;
+  source: 'managed' | 'missing' | 'broken' | string;
 }
 
 export interface DependencyProgressEventDto {
@@ -82,9 +150,11 @@ export interface PipelineProgressEventDto {
   stepIndex: number;
   progress: number;
   message: string;
+  stage?: string;
 }
 
 export interface VideoMetadataDto {
+  videoId?: string;
   url: string;
   source: string;
   title: string;
@@ -92,14 +162,24 @@ export interface VideoMetadataDto {
   durationSec: number;
   thumbnail: string;
   subtitleLangs: string[];
+  subtitleTracks: SubtitleTrack[];
   origCaptionCode: string | null;
   heatmap: number[];
 }
 
 export interface AnalyzeResponseDto {
+  sessionId: string;
+  sessionDir: string;
   metadata: VideoMetadataDto;
+  segments: TranscriptLine[];
   highlights: Highlight[];
   modelUsed: string;
+}
+
+export interface ProxyDownloadDto {
+  proxyPath: string;
+  thumbs: string[];
+  cached: boolean;
 }
 
 export interface ReplizAccountDto {
@@ -116,18 +196,6 @@ export interface ReplizScheduleResultDto {
   message: string;
 }
 
-export interface ProjectRecordDto {
-  id: string;
-  title: string;
-  channel: string;
-  source: string;
-  url: string;
-  duration: string;
-  clipsCount: number;
-  renderedCount: number;
-  createdAt: string;
-}
-
 export interface BrandKitRecordDto {
   id: string;
   name: string;
@@ -135,160 +203,269 @@ export interface BrandKitRecordDto {
   payloadJson: string;
 }
 
-export interface StudioEngineApi {
-  isTauriRuntime(): boolean;
-
-  windowMinimize(): Promise<void>;
-  windowToggleMaximize(): Promise<void>;
-  windowClose(): Promise<void>;
-
-  pickVideoFile(): Promise<string | null>;
-  pickCookiesFile(): Promise<string | null>;
-  pickSrtFile(): Promise<string | null>;
-  pickAudioFile(): Promise<string | null>;
-  pickOutputFolder(): Promise<string | null>;
-  pickZipSavePath(defaultName: string): Promise<string | null>;
-  openFolder(path: string): Promise<void>;
-  readTextFile(path: string): Promise<string>;
-
-  probeEngines(): Promise<BinaryStatusDto[]>;
-  getBinariesDir(): Promise<string>;
-  setBinariesDir(path: string): Promise<string>;
-  resetBinariesDir(): Promise<string>;
-  downloadOrUpdateDependency(name: string): Promise<BinaryStatusDto[]>;
-  downloadAllDependencies(): Promise<BinaryStatusDto[]>;
-  detectGpuEncoders(): Promise<GpuEncoderDto[]>;
-  detectGpuReport(): Promise<GpuDetectionReportDto | null>;
-  getCookiesStatus(): Promise<CookiesStatusDto>;
-  saveCookiesFromFile(filePath: string): Promise<CookiesStatusDto>;
-  deleteCookies(): Promise<CookiesStatusDto>;
-  getStorageStats(): Promise<StorageStatsDto>;
-  clearTempCache(): Promise<number>;
-
-  saveSecretKey(key: string, value: string): Promise<void>;
-  hasSecretKey(key: string): Promise<boolean>;
-
-  testAiConnection(
-    provider: string,
-    model: string,
-    opts?: { apiKey?: string; baseUrl?: string }
-  ): Promise<{ ok: boolean; latencyMs: number; message?: string }>;
-  fetchAiModels(opts: { apiKey?: string; baseUrl: string }): Promise<string[]>;
-  fetchVideoMetadata(url: string): Promise<VideoMetadataDto | null>;
-  analyzeHighlights(req: {
-    url: string;
-    apiKey?: string | null;
-    baseUrl: string;
-    model: string;
-    fallbackModels: string[];
-    numClips: number;
-    outputLanguage: string;
-    durationPreset: DurationPreset;
-    userDirection?: string | null;
-    customTemplate?: string | null;
-    rangeStart?: string | null;
-    rangeEnd?: string | null;
-    suppliedSrt?: string | null;
-    transcriptSource?: string | null;
-  }): Promise<AnalyzeResponseDto>;
-  generateSocialCopy(
-    title: string,
-    lang: 'id' | 'en',
-    opts?: { description?: string; baseUrl?: string; model?: string; apiKey?: string }
-  ): Promise<{ description: string }>;
-  previewCompiledPrompt(input: {
-    numClips: number;
-    outputLanguage: string;
-    durationPreset: DurationPreset;
-    userDirection: string;
-    videoContext?: string;
-    transcript?: string;
-    customTemplate?: string;
-  }): string;
-
-  startBatchRender(
-    highlights: Highlight[],
-    encoder: EncoderId,
-    opts?: {
-      sourceUrlOrPath?: string;
-      mode?: RenderMode;
-      quality?: string;
-      filePrefix?: string;
-      fileSuffix?: string;
-      outputFolder?: string;
-      styleGlobal?: StyleConfig;
-      styleOverrides?: Record<string, StyleConfig>;
-    }
-  ): Promise<{ accepted: number }>;
-  cancelRenderJob(jobId: string): Promise<boolean>;
-  exportBatchZip(clipPaths: string[], zipPath: string): Promise<string>;
-
-  listReplizAccounts(opts?: { accessKey?: string; secretKey?: string }): Promise<ReplizAccountDto[]>;
-  scheduleReplizPost(args: {
-    accessKey?: string;
-    secretKey?: string;
-    accountIds: string[];
-    title: string;
-    description: string;
-    videoUrl: string;
-    scheduleIso: string;
-  }): Promise<ReplizScheduleResultDto[]>;
-
-  dbListProjects(): Promise<ProjectRecordDto[]>;
-  dbSaveProject(project: ProjectRecordDto): Promise<void>;
-  dbListBrandKits(): Promise<BrandKitRecordDto[]>;
-  dbSaveBrandKit(kit: BrandKitRecordDto): Promise<void>;
-  dbDeleteBrandKit(id: string): Promise<void>;
-  dbGetSetting(key: string): Promise<string | null>;
-  dbSetSetting(key: string, value: string): Promise<void>;
-
-  onRenderProgress(cb: (ev: RenderJobEventDto) => void): Promise<UnlistenFn>;
-  onPipelineProgress(cb: (ev: PipelineProgressEventDto) => void): Promise<UnlistenFn>;
-  onDependencyProgress(cb: (ev: DependencyProgressEventDto) => void): Promise<UnlistenFn>;
-}
-
 function hasTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
 function requireDesktopError(): Error {
-  return new Error('Run LarcClipper Pro as a desktop app (Tauri) to use this native feature.');
+  return new Error('Run LarcClipper Pro as a desktop app to use this feature.');
 }
 
-function toStylePayload(style: StyleConfig) {
+async function sidecarCall<T = Record<string, unknown>>(
+  command: string,
+  params: Record<string, unknown> = {}
+): Promise<T> {
+  if (!hasTauri()) throw requireDesktopError();
+  return invoke<T>('sidecar_invoke', { command, params });
+}
+
+function mapDependenciesPayload(raw: Record<string, any>): BinaryStatusDto[] {
+  const entries = [
+    { key: 'yt_dlp', name: 'yt-dlp' },
+    { key: 'ffmpeg', name: 'ffmpeg' },
+    { key: 'ffprobe', name: 'ffprobe' },
+    { key: 'deno', name: 'deno' },
+    { key: 'face_landmarker', name: 'face_landmarker' }
+  ];
+  return entries.map(({ key, name }) => {
+    const item = raw?.[key] ?? {};
+    return {
+      name,
+      available: Boolean(item.installed),
+      path: item.path ?? null,
+      version: item.version ?? null,
+      source: item.source ?? 'missing'
+    };
+  });
+}
+
+function mapGpuPayload(raw: Record<string, any>): GpuDetectionReportDto {
+  const hwList: GpuHardwareDto[] = Array.isArray(raw.hardware_gpus)
+    ? raw.hardware_gpus.map((g: any) => ({
+        gpuType: String(g.vendor || 'none'),
+        name: String(g.name || 'Unknown GPU'),
+        available: true
+      }))
+    : [];
+
+  const primaryGpu: GpuHardwareDto = hwList[0] ?? {
+    gpuType: raw.gpu_type || 'none',
+    name: raw.gpu_name || 'CPU (libx264)',
+    available: Boolean(raw.hardware_detected)
+  };
+
+  const codecToId = (codec: string): string => {
+    if (codec.includes('nvenc')) return 'nvenc';
+    if (codec.includes('amf')) return 'amf';
+    if (codec.includes('qsv')) return 'qsv';
+    if (codec.includes('videotoolbox')) return 'videotoolbox';
+    return 'cpu';
+  };
+
+  const encoders: GpuEncoderDto[] = Array.isArray(raw.encoders)
+    ? raw.encoders.map((e: any) => ({
+        id: codecToId(String(e.id || '')),
+        ffmpegCodec: String(e.id || 'libx264'),
+        name: String(e.label || e.id || 'Encoder'),
+        detected: Boolean(e.available),
+        detail: e.available ? 'Verified' : String(e.error || 'Unavailable')
+      }))
+    : [];
+
+  encoders.push({
+    id: 'cpu',
+    ffmpegCodec: 'libx264',
+    name: 'CPU (libx264)',
+    detected: Boolean(raw.ffmpeg_installed),
+    detail: raw.ffmpeg_installed ? 'Software fallback ready' : 'Install FFmpeg first'
+  });
+
+  const recCodec = String(raw.encoder || 'libx264');
+  const recEnc = encoders.find((e) => e.ffmpegCodec === recCodec);
+
   return {
-    ratio: style.ratio,
-    reframeMode: style.reframeMode,
-    smoothing: style.smoothing,
-    autoSplit2: style.autoSplit2,
-    facecamCorner: style.facecamCorner,
-    captionPreset: style.captionPreset,
-    captionFont: style.captionFont,
-    captionSize: style.captionSize,
-    captionCase: style.captionCase,
-    oneLineStrict: style.oneLineStrict,
-    captionPosY: style.captionPosY,
-    syncOffset: style.syncOffset,
-    autoEmoji: style.autoEmoji,
-    highlightKeywords: style.highlightKeywords,
-    hookPrefix: style.hookPrefix,
-    hookSuffix: style.hookSuffix,
-    hookDuration: style.hookDuration,
-    watermarkText: style.watermarkText,
-    watermarkOpacity: style.watermarkOpacity,
-    creditText: style.creditText,
-    bgmPath: style.bgmName.trim() ? style.bgmName.trim() : null,
-    bgmVolume: style.bgmVolume,
-    bgmStart: style.bgmStart,
-    bgmFade: style.bgmFade,
-    sfxPath: style.sfxName.trim() ? style.sfxName.trim() : null,
-    sfxVolume: style.sfxVolume,
-    voiceBoost: style.voiceBoost
+    primaryGpu,
+    allGpus: hwList,
+    recommendedEncoderId: codecToId(recCodec),
+    recommendedCodec: recCodec,
+    recommendedLabel: recEnc?.name || (recCodec === 'libx264' ? 'CPU (libx264)' : recCodec),
+    hardwareReady: Boolean(raw.available),
+    ffmpegInstalled: Boolean(raw.ffmpeg_installed),
+    reason: String(raw.status_message || ''),
+    encoders
   };
 }
 
-export const studioApi: StudioEngineApi = {
+function mapVideoMetadata(raw: Record<string, any>): VideoMetadataDto {
+  const manual: SubtitleTrack[] = Array.isArray(raw.subtitles)
+    ? raw.subtitles.map((t: any) => ({
+        code: String(t.code || ''),
+        name: String(t.name || t.code || ''),
+        auto: false,
+        hasJson3: Boolean(t.has_json3)
+      }))
+    : [];
+  const auto: SubtitleTrack[] = Array.isArray(raw.automatic_captions)
+    ? raw.automatic_captions.map((t: any) => ({
+        code: String(t.code || ''),
+        name: String(t.name || t.code || ''),
+        auto: true,
+        hasJson3: Boolean(t.has_json3)
+      }))
+    : [];
+
+  const allTracks = [...manual, ...auto];
+  const rawHeat = Array.isArray(raw.heatmap) ? raw.heatmap : [];
+  const maxVal = rawHeat.reduce((mx: number, p: any) => Math.max(mx, Number(p?.value ?? 0)), 0.001);
+  const heatmap = rawHeat.map((p: any) => Math.round((Number(p?.value ?? 0) / maxVal) * 100));
+
+  return {
+    videoId: String(raw.video_id || ''),
+    url: String(raw.url || ''),
+    source: String(raw.source_type === 'local' ? 'local' : 'youtube'),
+    title: String(raw.title || 'Untitled Video'),
+    channel: String(raw.channel || ''),
+    durationSec: Number(raw.duration || 0),
+    thumbnail: String(raw.thumbnail || ''),
+    subtitleLangs: allTracks.map((t) => t.code),
+    subtitleTracks: allTracks,
+    origCaptionCode: raw.recommended_subtitle ? String(raw.recommended_subtitle) : allTracks[0]?.code ?? null,
+    heatmap
+  };
+}
+
+function mapHighlight(raw: Record<string, any>, idx: number): Highlight {
+  const startSec = Number(raw.start_seconds ?? 0);
+  const endSec = Number(raw.end_seconds ?? startSec + 60);
+  const hook = String(raw.hook_text || raw.title || '');
+  return {
+    id: String(raw.id || `hl_${idx + 1}`),
+    startSec,
+    endSec,
+    startTime: String(raw.start_time || fmtSec(Math.round(startSec))),
+    endTime: String(raw.end_time || fmtSec(Math.round(endSec))),
+    aiStartSec: startSec,
+    aiEndSec: endSec,
+    title: String(raw.title || `Clip ${idx + 1}`),
+    description: String(raw.description || ''),
+    virality_score: Number(raw.virality_score ?? 7),
+    hook_text: hook,
+    selected: raw.selected !== false,
+    speakerPreset: 'a',
+    words: hook.split(/\s+/).filter(Boolean)
+  };
+}
+
+function mapSegments(rawSegments: any[]): TranscriptLine[] {
+  if (!Array.isArray(rawSegments)) return [];
+  return rawSegments.map((seg, i) => ({
+    id: `seg_${seg.index ?? i + 1}`,
+    startSec: Number(seg.start ?? 0),
+    endSec: Number(seg.end ?? 0),
+    time: String(seg.start_time || fmtSec(Math.round(Number(seg.start ?? 0)))),
+    text: String(seg.text || ''),
+    zone: 'ai'
+  }));
+}
+
+function mapStyleToPythonOptions(
+  style: StyleConfig,
+  opts: {
+    useGpu: boolean;
+    quality: string;
+    paddingBefore: number;
+    paddingAfter: number;
+  }
+): Record<string, unknown> {
+  const reframeMap: Record<StyleConfig['reframeMode'], string> = {
+    speaker: 'face_tracking',
+    center_blur: 'center_blur',
+    center_black: 'center_black',
+    split: 'split_screen',
+    pip: 'corner_pip'
+  };
+
+  const captionStyleMap: Record<StyleConfig['captionPreset'], string> = {
+    viral_pop: 'hormozi',
+    beast_punch: 'mrbeast',
+    cyber_violet: 'karaoke',
+    fire_crimson: 'hormozi',
+    electric_cyan: 'neon',
+    golden_aura: 'hormozi',
+    clean_minimal: 'minimal',
+    none: 'classic'
+  };
+
+  const aspectMap: Record<string, string> = {
+    '9:16': '9:16',
+    '1:1': '1:1',
+    '4:5': '4:5',
+    '4:3': '4:3',
+    '16:9': '16:9',
+    '16:9-lb': '9:16'
+  };
+
+  const position = style.captionPosY < 35 ? 'top' : style.captionPosY < 62 ? 'center' : 'bottom';
+  const hookDuration = style.hookDuration === '10s' ? 10.0 : style.hookDuration === '5s' ? 5.0 : 3.5;
+  const qualityTier = opts.quality === '4k' ? 'high' : opts.quality === '720p' ? 'fast' : 'balanced';
+
+  return {
+    aspect_ratio: aspectMap[style.ratio] || '9:16',
+    reframe_mode: style.ratio === '16:9-lb' ? 'center_black' : reframeMap[style.reframeMode] || 'face_tracking',
+    quality: qualityTier,
+    use_gpu: opts.useGpu,
+    padding_before: opts.paddingBefore,
+    padding_after: opts.paddingAfter,
+    captions_enabled: style.captionPreset !== 'none',
+    caption_style: captionStyleMap[style.captionPreset] || 'hormozi',
+    caption_position: position,
+    caption_font_size: style.captionSize,
+    caption_words_per_line: style.oneLineStrict ? 3 : 4,
+    hook_enabled: true,
+    hook_style: 'viral_box',
+    hook_duration: hookDuration,
+    logo_path: style.watermarkLogoPath || '',
+    logo_position: style.watermarkPos || 'top-right',
+    logo_opacity: Math.max(0.1, Math.min(1, style.watermarkOpacity / 100)),
+    credit_enabled: Boolean(style.creditText.trim() || style.watermarkText.trim()),
+    credit_text: (style.creditText || style.watermarkText).trim(),
+    credit_position: 'bottom-right'
+  };
+}
+
+function mapDurationPresetToPython(preset: DurationPreset): string {
+  if (preset === '15_45' || preset === '30_60') return 'short';
+  if (preset === '90_180') return 'long';
+  return 'medium';
+}
+
+function safeLocalGet(key: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeLocalSet(key: string, val: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, val);
+  } catch {
+    // ignore
+  }
+}
+
+export const studioApi = {
   isTauriRuntime: hasTauri,
+
+  toAssetUrl(filePath: string | null | undefined): string {
+    if (!filePath) return '';
+    if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('data:')) {
+      return filePath;
+    }
+    if (!hasTauri()) return filePath;
+    return convertFileSrc(filePath);
+  },
 
   async windowMinimize() {
     if (!hasTauri()) return;
@@ -305,7 +482,7 @@ export const studioApi: StudioEngineApi = {
     await getCurrentWindow().close();
   },
 
-  async pickVideoFile() {
+  async pickVideoFile(): Promise<string | null> {
     if (!hasTauri()) return null;
     const selected = await openDialog({
       multiple: false,
@@ -315,7 +492,17 @@ export const studioApi: StudioEngineApi = {
     return typeof selected === 'string' ? selected : null;
   },
 
-  async pickCookiesFile() {
+  async pickLogoImage(): Promise<string | null> {
+    if (!hasTauri()) return null;
+    const selected = await openDialog({
+      multiple: false,
+      title: 'Select Watermark Logo Image',
+      filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+    });
+    return typeof selected === 'string' ? selected : null;
+  },
+
+  async pickCookiesFile(): Promise<string | null> {
     if (!hasTauri()) return null;
     const selected = await openDialog({
       multiple: false,
@@ -325,17 +512,17 @@ export const studioApi: StudioEngineApi = {
     return typeof selected === 'string' ? selected : null;
   },
 
-  async pickSrtFile() {
+  async pickSrtFile(): Promise<string | null> {
     if (!hasTauri()) return null;
     const selected = await openDialog({
       multiple: false,
       title: 'Select Subtitle File (.srt)',
-      filters: [{ name: 'SubRip Subtitle', extensions: ['srt'] }]
+      filters: [{ name: 'SubRip Subtitle', extensions: ['srt', 'vtt'] }]
     });
     return typeof selected === 'string' ? selected : null;
   },
 
-  async pickAudioFile() {
+  async pickAudioFile(): Promise<string | null> {
     if (!hasTauri()) return null;
     const selected = await openDialog({
       multiple: false,
@@ -345,7 +532,7 @@ export const studioApi: StudioEngineApi = {
     return typeof selected === 'string' ? selected : null;
   },
 
-  async pickOutputFolder() {
+  async pickOutputFolder(): Promise<string | null> {
     if (!hasTauri()) return null;
     const selected = await openDialog({
       directory: true,
@@ -355,7 +542,7 @@ export const studioApi: StudioEngineApi = {
     return typeof selected === 'string' ? selected : null;
   },
 
-  async pickZipSavePath(defaultName) {
+  async pickZipSavePath(defaultName: string): Promise<string | null> {
     if (!hasTauri()) return null;
     const selected = await saveDialog({
       title: 'Save Clips ZIP Archive',
@@ -365,155 +552,397 @@ export const studioApi: StudioEngineApi = {
     return typeof selected === 'string' ? selected : null;
   },
 
-  async openFolder(path) {
+  async openFolder(path: string): Promise<void> {
     if (!hasTauri() || !path.trim()) return;
-    await invoke('open_folder_in_explorer', { path });
+    await invoke('open_path_in_explorer', { path });
   },
 
-  async readTextFile(path) {
+  async readTextFile(path: string): Promise<string> {
     if (!hasTauri()) throw requireDesktopError();
     return invoke<string>('read_text_file', { path });
   },
 
-  async probeEngines() {
-    if (!hasTauri()) return [];
-    return invoke<BinaryStatusDto[]>('probe_engines');
-  },
-
-  async getBinariesDir() {
-    if (!hasTauri()) return '';
-    return invoke<string>('get_binaries_dir');
-  },
-
-  async setBinariesDir(path) {
-    if (!hasTauri()) throw requireDesktopError();
-    return invoke<string>('set_binaries_dir', { path });
-  },
-
-  async resetBinariesDir() {
-    if (!hasTauri()) throw requireDesktopError();
-    return invoke<string>('reset_binaries_dir');
-  },
-
-  async downloadOrUpdateDependency(name) {
-    if (!hasTauri()) throw requireDesktopError();
-    return invoke<BinaryStatusDto[]>('download_or_update_dependency', { name });
-  },
-
-  async downloadAllDependencies() {
-    if (!hasTauri()) throw requireDesktopError();
-    return invoke<BinaryStatusDto[]>('download_all_dependencies');
-  },
-
-  async detectGpuEncoders() {
-    if (!hasTauri()) return [];
-    return invoke<GpuEncoderDto[]>('detect_gpu_encoders');
-  },
-
-  async detectGpuReport() {
+  async getConfig(): Promise<AppConfigDto | null> {
     if (!hasTauri()) return null;
-    return invoke<GpuDetectionReportDto>('detect_gpu_report');
+    return invoke<AppConfigDto>('get_app_config');
   },
 
-  async getCookiesStatus() {
+  async saveConfig(config: AppConfigDto): Promise<AppConfigDto> {
+    if (!hasTauri()) return config;
+    return invoke<AppConfigDto>('save_app_config', { config });
+  },
+
+  async patchConfig(patch: Partial<AppConfigDto>): Promise<AppConfigDto | null> {
+    if (!hasTauri()) return null;
+    const current = await invoke<AppConfigDto>('get_app_config');
+    const merged: AppConfigDto = { ...current, ...patch };
+    return invoke<AppConfigDto>('save_app_config', { config: merged });
+  },
+
+  async getRuntimeInfo(): Promise<RuntimeInfoDto | null> {
+    if (!hasTauri()) return null;
+    return invoke<RuntimeInfoDto>('get_runtime_info');
+  },
+
+  async getSecretStatus(): Promise<SecretStatusDto> {
     if (!hasTauri()) {
-      return {
-        valid: false,
-        path: '',
-        foundKeys: [],
-        message: 'cookies.txt is not configured yet.'
-      };
+      return { has_ai_api_key: false, has_repliz_access_key: false, has_repliz_secret_key: false };
     }
-    return invoke<CookiesStatusDto>('get_cookies_status');
+    return invoke<SecretStatusDto>('get_secret_status');
   },
 
-  async saveCookiesFromFile(filePath) {
+  async saveSecretKey(key: string, value: string): Promise<void> {
+    if (!hasTauri()) return;
+    await invoke('set_secret', { key, value });
+  },
+
+  async hasSecretKey(key: string): Promise<boolean> {
+    const st = await this.getSecretStatus();
+    if (key === 'ai_api_key') return st.has_ai_api_key;
+    if (key === 'repliz_access_key') return st.has_repliz_access_key;
+    if (key === 'repliz_secret_key') return st.has_repliz_secret_key;
+    return false;
+  },
+
+  async pingSidecar(): Promise<Record<string, any> | null> {
+    if (!hasTauri()) return null;
+    return sidecarCall('ping');
+  },
+
+  async probeEngines(): Promise<BinaryStatusDto[]> {
+    if (!hasTauri()) return [];
+    const raw = await sidecarCall<Record<string, any>>('probe_dependencies');
+    return mapDependenciesPayload(raw);
+  },
+
+  async getBinariesDir(): Promise<string> {
+    if (!hasTauri()) return '';
+    const info = await invoke<RuntimeInfoDto>('get_runtime_info');
+    return info.binaries_dir;
+  },
+
+  async setBinariesDir(path: string): Promise<string> {
     if (!hasTauri()) throw requireDesktopError();
-    return invoke<CookiesStatusDto>('save_cookies_from_file', { filePath });
+    await this.patchConfig({ binaries_dir: path });
+    return path;
   },
 
-  async deleteCookies() {
+  async resetBinariesDir(): Promise<string> {
+    if (!hasTauri()) throw requireDesktopError();
+    await invoke<AppConfigDto>('reset_binaries_dir');
+    const info = await invoke<RuntimeInfoDto>('get_runtime_info');
+    return info.binaries_dir;
+  },
+
+  async downloadOrUpdateDependency(name: string): Promise<BinaryStatusDto[]> {
+    const raw = await sidecarCall<Record<string, any>>('download_dependency', { id: name });
+    return mapDependenciesPayload(raw.dependencies ?? raw);
+  },
+
+  async downloadAllDependencies(): Promise<BinaryStatusDto[]> {
+    const raw = await sidecarCall<Record<string, any>>('download_dependency', { id: 'all' });
+    return mapDependenciesPayload(raw.dependencies ?? raw);
+  },
+
+  async detectGpuReport(): Promise<GpuDetectionReportDto | null> {
+    if (!hasTauri()) return null;
+    const raw = await sidecarCall<Record<string, any>>('detect_gpu');
+    return mapGpuPayload(raw);
+  },
+
+  async detectGpuEncoders(): Promise<GpuEncoderDto[]> {
+    const report = await this.detectGpuReport();
+    return report?.encoders ?? [];
+  },
+
+  async getCookiesStatus(): Promise<CookiesStatusDto> {
     if (!hasTauri()) {
       return { valid: false, path: '', foundKeys: [], message: 'cookies.txt is not configured yet.' };
     }
-    return invoke<CookiesStatusDto>('delete_cookies');
+    const raw = await sidecarCall<Record<string, any>>('load_cookies_status');
+    const valid = Boolean(raw.configured && raw.valid);
+    return {
+      valid,
+      path: String(raw.path || ''),
+      foundKeys: [
+        ...(raw.has_youtube ? ['youtube.com'] : []),
+        ...(raw.has_google ? ['google.com'] : [])
+      ],
+      message: valid
+        ? `cookies.txt active (${raw.cookie_count || 0} entries, 1080p unlocked).`
+        : String(raw.error || 'cookies.txt is not configured yet.')
+    };
   },
 
-  async getStorageStats() {
+  async saveCookiesFromFile(filePath: string): Promise<CookiesStatusDto> {
+    const content = await this.readTextFile(filePath);
+    const raw = await sidecarCall<Record<string, any>>('save_cookies', { content });
+    const valid = Boolean(raw.saved && raw.valid);
+    return {
+      valid,
+      path: String(raw.path || ''),
+      foundKeys: [
+        ...(raw.has_youtube ? ['youtube.com'] : []),
+        ...(raw.has_google ? ['google.com'] : [])
+      ],
+      message: valid
+        ? `Saved ${raw.cookie_count || 0} Netscape cookies (1080p unlocked).`
+        : String(raw.error || 'Invalid Netscape cookies.txt format.')
+    };
+  },
+
+  async deleteCookies(): Promise<CookiesStatusDto> {
     if (!hasTauri()) {
-      return {
-        dataDir: '',
-        tempDir: '',
-        outputDir: '',
-        tempSizeBytes: 0,
-        tempSizeMb: 0
-      };
+      return { valid: false, path: '', foundKeys: [], message: 'cookies.txt is not configured yet.' };
     }
-    return invoke<StorageStatsDto>('get_storage_stats');
+    await sidecarCall('clear_cookies');
+    return { valid: false, path: '', foundKeys: [], message: 'Cookies removed.' };
   },
 
-  async clearTempCache() {
-    if (!hasTauri()) return 0;
-    return invoke<number>('clear_temp_cache');
+  async getStorageStats(): Promise<StorageStatsDto> {
+    if (!hasTauri()) {
+      return { dataDir: '', tempDir: '', outputDir: '', tempSizeBytes: 0, tempSizeMb: 0 };
+    }
+    const info = await invoke<RuntimeInfoDto>('get_runtime_info');
+    return {
+      dataDir: info.app_data_dir,
+      tempDir: info.sessions_dir,
+      outputDir: info.sessions_dir,
+      tempSizeBytes: 0,
+      tempSizeMb: 0
+    };
   },
 
-  async saveSecretKey(key, value) {
-    if (!hasTauri()) return;
-    await invoke('save_secret_key', { key, value });
+  async clearTempCache(): Promise<number> {
+    return 0;
   },
 
-  async hasSecretKey(key) {
-    if (!hasTauri()) return false;
-    return invoke<boolean>('has_secret_key', { key });
-  },
-
-  async testAiConnection(_provider, model, opts) {
-    if (!hasTauri()) throw requireDesktopError();
-    return invoke<{ ok: boolean; latencyMs: number; message: string }>('test_ai_connection', {
-      args: {
-        apiKey: opts?.apiKey ?? null,
-        baseUrl: opts?.baseUrl ?? '',
-        model
-      }
+  async fetchAiModels(opts: { apiKey?: string; baseUrl: string }): Promise<string[]> {
+    const raw = await sidecarCall<{ models?: { id: string }[] }>('list_ai_models', {
+      api_key: opts.apiKey ?? '',
+      base_url: opts.baseUrl
     });
+    return (raw.models ?? []).map((m) => m.id).filter(Boolean);
   },
 
-  async fetchAiModels(opts) {
-    if (!hasTauri()) throw requireDesktopError();
-    return invoke<string[]>('fetch_ai_models', {
-      args: {
-        apiKey: opts.apiKey ?? null,
-        baseUrl: opts.baseUrl
-      }
+  async testAiConnection(
+    _provider: string,
+    model: string,
+    opts?: { apiKey?: string; baseUrl?: string }
+  ): Promise<{ ok: boolean; latencyMs: number; message?: string }> {
+    const started = performance.now();
+    const raw = await sidecarCall<Record<string, any>>('test_ai_connection', {
+      api_key: opts?.apiKey ?? '',
+      base_url: opts?.baseUrl ?? '',
+      model
     });
+    return {
+      ok: Boolean(raw.ok),
+      latencyMs: Math.max(1, Math.round(performance.now() - started)),
+      message: String(raw.reply || '')
+    };
   },
 
-  async fetchVideoMetadata(url) {
+  async fetchVideoMetadata(url: string): Promise<VideoMetadataDto | null> {
     if (!hasTauri()) return null;
-    return invoke<VideoMetadataDto>('fetch_video_metadata', { url });
+    const raw = await sidecarCall<Record<string, any>>('get_subtitles', { url });
+    return mapVideoMetadata(raw);
   },
 
-  async analyzeHighlights(req) {
-    if (!hasTauri()) throw requireDesktopError();
-    return invoke<AnalyzeResponseDto>('analyze_highlights', { req });
-  },
-
-  async generateSocialCopy(title, lang, opts) {
-    if (!hasTauri()) throw requireDesktopError();
-    const description = await invoke<string>('generate_social_copy', {
-      args: {
-        apiKey: opts?.apiKey ?? null,
-        baseUrl: opts?.baseUrl ?? '',
-        model: opts?.model ?? '',
-        title,
-        description: opts?.description ?? '',
-        lang
-      }
+  async analyzeHighlights(req: {
+    url: string;
+    apiKey?: string | null;
+    baseUrl: string;
+    model: string;
+    fallbackModels: string[];
+    numClips: number;
+    outputLanguage: string;
+    subtitleLang?: string;
+    durationPreset: DurationPreset;
+    userDirection?: string | null;
+    customTemplate?: string | null;
+    localSrtPath?: string | null;
+    videoMeta?: Record<string, unknown> | null;
+  }): Promise<AnalyzeResponseDto> {
+    const raw = await sidecarCall<Record<string, any>>('analyze_video', {
+      url: req.url,
+      api_key: req.apiKey ?? '',
+      base_url: req.baseUrl,
+      model: req.model,
+      fallback_models: req.fallbackModels,
+      num_clips: req.numClips,
+      output_language: req.outputLanguage,
+      subtitle_lang: req.subtitleLang ?? 'id',
+      duration_preset: mapDurationPresetToPython(req.durationPreset),
+      user_direction: req.userDirection ?? '',
+      custom_prompt: req.customTemplate ?? '',
+      local_srt_path: req.localSrtPath ?? '',
+      video_meta: req.videoMeta ?? undefined
     });
-    return { description };
+
+    const metadata = mapVideoMetadata(raw.video ?? {});
+    const highlights = Array.isArray(raw.highlights)
+      ? raw.highlights.map((h: any, i: number) => mapHighlight(h, i))
+      : [];
+    const segments = mapSegments(raw.segments ?? []);
+
+    return {
+      sessionId: String(raw.session_id || ''),
+      sessionDir: String(raw.session_dir || ''),
+      metadata,
+      segments,
+      highlights,
+      modelUsed: String(raw.model || req.model)
+    };
   },
 
-  previewCompiledPrompt(input) {
+  async downloadProxy(sessionDir: string, url: string, duration = 0): Promise<ProxyDownloadDto> {
+    const raw = await sidecarCall<Record<string, any>>('download_proxy', {
+      session_dir: sessionDir,
+      url,
+      duration
+    });
+    return {
+      proxyPath: String(raw.proxy_path || ''),
+      thumbs: Array.isArray(raw.thumbs) ? raw.thumbs.map(String) : [],
+      cached: Boolean(raw.cached)
+    };
+  },
+
+  async startBatchRender(
+    highlights: Highlight[],
+    encoder: EncoderId,
+    opts?: {
+      sessionDir?: string;
+      sourceUrlOrPath?: string;
+      videoTitle?: string;
+      channelName?: string;
+      videoDuration?: number;
+      mode?: RenderMode;
+      quality?: string;
+      filePrefix?: string;
+      fileSuffix?: string;
+      outputFolder?: string;
+      paddingBefore?: number;
+      paddingAfter?: number;
+      styleGlobal?: StyleConfig;
+      styleOverrides?: Record<string, StyleConfig>;
+    }
+  ): Promise<{ accepted: number; rendered: ClipItem[]; failed: { id: string; title: string; error: string }[] }> {
+    if (!opts?.styleGlobal || !opts?.sourceUrlOrPath) {
+      throw new Error('Video source and style configuration are required to start rendering.');
+    }
+    if (!opts.sessionDir) {
+      throw new Error('Analyze a video first so a session directory exists.');
+    }
+
+    const useGpu = encoder !== 'cpu';
+    const pyOpts = mapStyleToPythonOptions(opts.styleGlobal, {
+      useGpu,
+      quality: opts.quality ?? '1080p',
+      paddingBefore: opts.paddingBefore ?? 1.0,
+      paddingAfter: opts.paddingAfter ?? 1.0
+    });
+
+    const raw = await sidecarCall<Record<string, any>>('process_selected_highlights', {
+      session_dir: opts.sessionDir,
+      source_url: opts.sourceUrlOrPath,
+      video_title: opts.videoTitle || 'Untitled Video',
+      channel_name: opts.channelName || '',
+      video_duration: opts.videoDuration || 0,
+      highlights: highlights.map((h) => ({
+        id: h.id,
+        title: `${opts.filePrefix ?? ''}${h.title}${opts.fileSuffix ?? ''}`,
+        description: h.description,
+        hook_text: `${opts.styleGlobal?.hookPrefix ?? ''}${h.hook_text || h.title}${opts.styleGlobal?.hookSuffix ?? ''}`,
+        virality_score: h.virality_score,
+        start_seconds: h.startSec,
+        end_seconds: h.endSec
+      })),
+      options: pyOpts
+    });
+
+    const renderedRaw = Array.isArray(raw.rendered) ? raw.rendered : [];
+    const rendered: ClipItem[] = renderedRaw.map((c: any) => ({
+      id: String(c.id || `clip_${Date.now()}`),
+      clipDir: String(c.clip_dir || ''),
+      projectId: String(c.session_id || 'local'),
+      project: String(c.source_title || opts.videoTitle || 'Session'),
+      title: String(c.title || 'Clip'),
+      duration: fmtSec(Math.round(Number(c.duration_seconds || 0))),
+      score: Number(c.virality_score || 8),
+      status: 'rendered',
+      date: c.created_at ? new Date(Number(c.created_at) * 1000).toISOString().slice(0, 10) : '',
+      accounts: [],
+      thumb: c.thumbnail_path ? this.toAssetUrl(String(c.thumbnail_path)) : '',
+      cropPos: '50% 42%',
+      sampleCap: String(c.hook_text || '').split(/\s+/).slice(0, 3).join(' '),
+      socialDesc: String(c.description || ''),
+      outputPath: String(c.video_path || ''),
+      transcriptExcerpt: String(c.transcript_excerpt || '')
+    }));
+
+    const failed = Array.isArray(raw.failed)
+      ? raw.failed.map((f: any) => ({
+          id: String(f.id || ''),
+          title: String(f.title || ''),
+          error: String(f.error || 'Failed')
+        }))
+      : [];
+
+    return { accepted: highlights.length, rendered, failed };
+  },
+
+  async cancelRenderJob(_jobId: string): Promise<boolean> {
+    return true;
+  },
+
+  async exportBatchZip(clipPaths: string[], zipPath: string): Promise<string> {
+    if (!hasTauri()) throw requireDesktopError();
+    await invoke<number>('export_clips_zip', { clipPaths, destZipPath: zipPath });
+    return zipPath;
+  },
+
+  async generateSocialCopy(
+    title: string,
+    lang: 'id' | 'en',
+    opts?: {
+      description?: string;
+      hookText?: string;
+      transcriptExcerpt?: string;
+      baseUrl?: string;
+      model?: string;
+      apiKey?: string;
+    }
+  ): Promise<{ title: string; description: string; hashtags: string[] }> {
+    const raw = await sidecarCall<Record<string, any>>('generate_social_title', {
+      title,
+      hook_text: opts?.hookText ?? title,
+      transcript_excerpt: opts?.transcriptExcerpt ?? opts?.description ?? title,
+      output_language: lang === 'id' ? 'Indonesian' : 'English',
+      base_url: opts?.baseUrl ?? '',
+      model: opts?.model ?? '',
+      api_key: opts?.apiKey ?? ''
+    });
+    const tags = Array.isArray(raw.hashtags) ? raw.hashtags.map(String) : [];
+    const cap = String(raw.social_caption || '');
+    const fullDesc = tags.length > 0 ? `${cap}\n\n${tags.join(' ')}`.trim() : cap;
+    return {
+      title: String(raw.social_title || title),
+      description: fullDesc,
+      hashtags: tags
+    };
+  },
+
+  previewCompiledPrompt(input: {
+    numClips: number;
+    outputLanguage: string;
+    durationPreset: DurationPreset;
+    userDirection: string;
+    videoContext?: string;
+    transcript?: string;
+    customTemplate?: string;
+  }): string {
     return buildHighlightPrompt({
       numClips: input.numClips,
       outputLanguage: input.outputLanguage,
@@ -525,114 +954,242 @@ export const studioApi: StudioEngineApi = {
     });
   },
 
-  async startBatchRender(highlights, encoder, opts) {
-    if (!hasTauri()) throw requireDesktopError();
-    if (!opts?.styleGlobal || !opts?.sourceUrlOrPath) {
-      throw new Error('Video source and style configuration are required to start rendering.');
+  async listSessions(): Promise<ProjectItem[]> {
+    if (!hasTauri()) return [];
+    const raw = await sidecarCall<{ sessions?: any[] }>('list_sessions');
+    return (raw.sessions ?? []).map((s: any) => ({
+      id: String(s.session_id || ''),
+      sessionDir: String(s.session_dir || ''),
+      sourceUrl: String(s.source_url || ''),
+      title: String(s.title || s.session_id || 'Untitled'),
+      channel: String(s.channel || ''),
+      source: String(s.source_url || '').startsWith('http') ? 'youtube' : 'local',
+      duration: fmtSec(Math.round(Number(s.duration || 0))),
+      date: s.created_at ? new Date(Number(s.created_at) * 1000).toISOString().slice(0, 10) : '',
+      clipsCount: Number(s.highlight_count || 0),
+      renderedCount: Number(s.clip_count || 0),
+      stepReached: Number(s.clip_count || 0) > 0 ? 'render' : 'highlights',
+      thumb: String(s.thumbnail || '')
+    }));
+  },
+
+  async loadSession(sessionDir: string): Promise<{
+    sessionId: string;
+    sessionDir: string;
+    metadata: VideoMetadataDto;
+    highlights: Highlight[];
+    segments: TranscriptLine[];
+    proxyPath: string;
+    thumbs: string[];
+  }> {
+    const raw = await sidecarCall<Record<string, any>>('load_session', { session_dir: sessionDir });
+    const s = raw.session ?? {};
+    return {
+      sessionId: String(s.session_id || ''),
+      sessionDir: String(s.session_dir || sessionDir),
+      metadata: mapVideoMetadata(s),
+      highlights: Array.isArray(s.highlights) ? s.highlights.map((h: any, i: number) => mapHighlight(h, i)) : [],
+      segments: mapSegments(raw.segments ?? []),
+      proxyPath: String(s.proxy_path || ''),
+      thumbs: Array.isArray(s.thumbs) ? s.thumbs.map(String) : []
+    };
+  },
+
+  async listClips(): Promise<ClipItem[]> {
+    if (!hasTauri()) return [];
+    const raw = await sidecarCall<{ clips?: any[] }>('list_clips');
+    return (raw.clips ?? []).map((c: any) => ({
+      id: String(c.id || ''),
+      clipDir: String(c.clip_dir || ''),
+      projectId: String(c.session_id || ''),
+      project: String(c.source_title || 'Session'),
+      title: String(c.title || 'Clip'),
+      duration: fmtSec(Math.round(Number(c.duration_seconds || 0))),
+      score: Number(c.virality_score || 8),
+      status: 'rendered',
+      date: c.created_at ? new Date(Number(c.created_at) * 1000).toISOString().slice(0, 10) : '',
+      accounts: [],
+      thumb: c.thumbnail_path ? this.toAssetUrl(String(c.thumbnail_path)) : '',
+      cropPos: '50% 42%',
+      sampleCap: String(c.hook_text || '').split(/\s+/).slice(0, 3).join(' '),
+      socialDesc: String(c.description || ''),
+      outputPath: String(c.video_path || ''),
+      transcriptExcerpt: String(c.transcript_excerpt || '')
+    }));
+  },
+
+  async deleteClip(clipDir: string): Promise<boolean> {
+    if (!hasTauri()) return false;
+    const raw = await sidecarCall<{ deleted?: boolean }>('delete_clip', { clip_dir: clipDir });
+    return Boolean(raw.deleted);
+  },
+
+  async listReplizAccounts(opts?: { accessKey?: string; secretKey?: string }): Promise<ReplizAccountDto[]> {
+    if (!hasTauri()) return [];
+    const raw = await sidecarCall<{ accounts?: any[] }>('repliz_list_accounts', {
+      access_key: opts?.accessKey ?? '',
+      secret_key: opts?.secretKey ?? ''
+    });
+    return (raw.accounts ?? []).map((a: any) => ({
+      id: String(a.id || ''),
+      name: String(a.name || ''),
+      handle: String(a.username ? `@${String(a.username).replace(/^@/, '')}` : a.name || ''),
+      platform: String(a.type || 'tiktok').toLowerCase(),
+      connected: Boolean(a.is_connected !== false)
+    }));
+  },
+
+  async scheduleReplizPost(args: {
+    accessKey?: string;
+    secretKey?: string;
+    accountIds: string[];
+    title: string;
+    description: string;
+    videoUrl: string;
+    scheduleIso: string;
+  }): Promise<ReplizScheduleResultDto[]> {
+    const raw = await sidecarCall<Record<string, any>>('repliz_schedule_post', {
+      access_key: args.accessKey ?? '',
+      secret_key: args.secretKey ?? '',
+      account_ids: args.accountIds,
+      title: args.title,
+      description: args.description,
+      media_url: args.videoUrl,
+      schedule_at: args.scheduleIso
+    });
+    const okCount = Number(raw.scheduled || 0);
+    return args.accountIds.map((id, idx) => ({
+      accountId: id,
+      success: idx < okCount,
+      message: idx < okCount ? 'Scheduled' : 'Failed'
+    }));
+  },
+
+  // Persisted setting helpers mapped onto config.json + localStorage
+  async dbSetSetting(key: string, value: string): Promise<void> {
+    safeLocalSet(`lc_cfg_${key}`, value);
+    if (!hasTauri()) return;
+    const patchMap: Record<string, Partial<AppConfigDto>> = {
+      setup_completed: { onboarding_completed: value === 'true' },
+      ai_provider: { ai_provider: value },
+      ai_base_url: { ai_base_url: value },
+      ai_model: { ai_model: value },
+      prompt_override: { custom_highlight_prompt: value },
+      output_folder: { sessions_dir: value },
+      gpu_acceleration_enabled: { use_gpu: value !== 'false' },
+      language: { language: value },
+      theme: { theme: value },
+      color_mode: { color_mode: value }
+    };
+    const patch = patchMap[key];
+    if (patch) {
+      await this.patchConfig(patch);
     }
-    const accepted = await invoke<number>('start_batch_render', {
-      req: {
-        sourceUrlOrPath: opts.sourceUrlOrPath,
-        mode: opts.mode ?? 'separate',
-        encoder,
-        quality: opts.quality ?? '1080p',
-        filePrefix: opts.filePrefix ?? '',
-        fileSuffix: opts.fileSuffix ?? '',
-        outputFolder: opts.outputFolder ?? '',
-        clips: highlights.map((h) => {
-          const st = opts.styleOverrides?.[h.id] ?? opts.styleGlobal!;
-          const dur = Math.max(1, h.endSec - h.startSec);
-          const wordStep = h.words.length ? dur / h.words.length : 0.4;
-          return {
-            jobId: `j_${h.id}`,
-            title: h.title,
-            startSec: h.startSec,
-            endSec: h.endSec,
-            hookText: h.hook_text,
-            speakerPreset: h.speakerPreset,
-            style: toStylePayload(st),
-            words: h.words.map((w, idx) => ({
-              word: w,
-              start: idx * wordStep,
-              end: (idx + 1) * wordStep
-            }))
-          };
-        })
-      }
-    });
-    return { accepted };
   },
 
-  async cancelRenderJob(jobId) {
-    if (!hasTauri()) return true;
-    return invoke<boolean>('cancel_render_job', { jobId });
+  async dbGetSetting(key: string): Promise<string | null> {
+    return safeLocalGet(`lc_cfg_${key}`);
   },
 
-  async exportBatchZip(clipPaths, zipPath) {
-    if (!hasTauri()) throw requireDesktopError();
-    return invoke<string>('export_batch_zip', { clipPaths, zipPath });
+  async dbListBrandKits(): Promise<BrandKitRecordDto[]> {
+    try {
+      const raw = safeLocalGet('lc_brand_kits');
+      return raw ? (JSON.parse(raw) as BrandKitRecordDto[]) : [];
+    } catch {
+      return [];
+    }
   },
 
-  async listReplizAccounts(opts) {
-    if (!hasTauri()) return [];
-    return invoke<ReplizAccountDto[]>('list_repliz_accounts', {
-      accessKey: opts?.accessKey ?? null,
-      secretKey: opts?.secretKey ?? null
+  async dbSaveBrandKit(kit: BrandKitRecordDto): Promise<void> {
+    const list = await this.dbListBrandKits();
+    const exists = list.some((k) => k.id === kit.id);
+    const next = exists ? list.map((k) => (k.id === kit.id ? kit : k)) : [...list, kit];
+    safeLocalSet('lc_brand_kits', JSON.stringify(next));
+  },
+
+  async dbDeleteBrandKit(id: string): Promise<void> {
+    const list = await this.dbListBrandKits();
+    safeLocalSet('lc_brand_kits', JSON.stringify(list.filter((k) => k.id !== id)));
+  },
+
+  async onSidecarLog(cb: (msg: string) => void): Promise<UnlistenFn> {
+    if (!hasTauri()) return () => {};
+    return listen<{ message?: string }>('sidecar:log', (ev) => {
+      if (ev.payload?.message) cb(ev.payload.message);
     });
   },
 
-  async scheduleReplizPost(args) {
-    if (!hasTauri()) throw requireDesktopError();
-    return invoke<ReplizScheduleResultDto[]>('schedule_repliz_post', { args });
-  },
-
-  async dbListProjects() {
-    if (!hasTauri()) return [];
-    return invoke<ProjectRecordDto[]>('db_list_projects');
-  },
-
-  async dbSaveProject(project) {
-    if (!hasTauri()) return;
-    await invoke('db_save_project', { project });
-  },
-
-  async dbListBrandKits() {
-    if (!hasTauri()) return [];
-    return invoke<BrandKitRecordDto[]>('db_list_brand_kits');
-  },
-
-  async dbSaveBrandKit(kit) {
-    if (!hasTauri()) return;
-    await invoke('db_save_brand_kit', { kit });
-  },
-
-  async dbDeleteBrandKit(id) {
-    if (!hasTauri()) return;
-    await invoke('db_delete_brand_kit', { id });
-  },
-
-  async dbGetSetting(key) {
-    if (!hasTauri()) return null;
-    return invoke<string | null>('db_get_setting', { key });
-  },
-
-  async dbSetSetting(key, value) {
-    if (!hasTauri()) return;
-    await invoke('db_set_setting', { key, value });
-  },
-
-  async onRenderProgress(cb) {
+  async onPipelineProgress(cb: (ev: PipelineProgressEventDto) => void): Promise<UnlistenFn> {
     if (!hasTauri()) return () => {};
-    return listen<RenderJobEventDto>('render:progress', (ev) => cb(ev.payload));
+    return listen<{ percent?: number; message?: string; stage?: string }>('sidecar:progress', (ev) => {
+      const stage = ev.payload?.stage || '';
+      const stepMap: Record<string, number> = {
+        metadata: 0,
+        subtitles: 2,
+        ai: 3,
+        saving: 4,
+        done: 4,
+        proxy: 4
+      };
+      cb({
+        stepIndex: stepMap[stage] ?? 1,
+        progress: Math.round(Number(ev.payload?.percent ?? 0)),
+        message: String(ev.payload?.message || ''),
+        stage
+      });
+    });
   },
 
-  async onPipelineProgress(cb) {
+  async onDependencyProgress(cb: (ev: DependencyProgressEventDto) => void): Promise<UnlistenFn> {
     if (!hasTauri()) return () => {};
-    return listen<PipelineProgressEventDto>('pipeline:progress', (ev) => cb(ev.payload));
+    return listen<{ id?: string; percent?: number; message?: string }>('dependency:progress', (ev) => {
+      const pct = Math.round(Number(ev.payload?.percent ?? 0));
+      const msg = String(ev.payload?.message || '');
+      const status =
+        pct >= 100
+          ? 'done'
+          : msg.toLowerCase().includes('extract')
+          ? 'extracting'
+          : 'downloading';
+      cb({
+        name: String(ev.payload?.id || ''),
+        stage: msg,
+        progress: pct,
+        status,
+        message: msg
+      });
+    });
   },
 
-  async onDependencyProgress(cb) {
+  async onRenderProgress(cb: (ev: RenderJobEventDto) => void): Promise<UnlistenFn> {
     if (!hasTauri()) return () => {};
-    return listen<DependencyProgressEventDto>('dependency:progress', (ev) => cb(ev.payload));
+    return listen<{
+      clip_id?: string;
+      index?: number;
+      total?: number;
+      percent?: number;
+      status?: string;
+      message?: string;
+    }>('render:progress', (ev) => {
+      const rawStatus = String(ev.payload?.status || 'rendering');
+      const status: RenderJobEventDto['status'] =
+        rawStatus === 'completed'
+          ? 'done'
+          : rawStatus === 'failed'
+          ? 'failed'
+          : rawStatus === 'compositing'
+          ? 'captions'
+          : 'rendering';
+      const cid = String(ev.payload?.clip_id || '');
+      cb({
+        jobId: cid.startsWith('j_') ? cid : `j_${cid}`,
+        title: String(ev.payload?.message || cid),
+        stage: String(ev.payload?.message || rawStatus),
+        progress: Math.round(Number(ev.payload?.percent ?? 0)),
+        status,
+        encoder: 'python-core',
+        outputPath: null
+      });
+    });
   }
 };

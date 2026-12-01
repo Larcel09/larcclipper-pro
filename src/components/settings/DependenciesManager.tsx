@@ -8,7 +8,7 @@ const MANAGED_DEPS = [
   { id: 'yt-dlp', label: 'yt-dlp', descKey: 'settings.deps.ytdlp' },
   { id: 'ffmpeg', label: 'ffmpeg + ffprobe', descKey: 'settings.deps.ffmpeg' },
   { id: 'deno', label: 'deno', descKey: 'settings.deps.deno' },
-  { id: 'whisper-cli', label: 'whisper-cli', descKey: 'settings.deps.whisper' }
+  { id: 'face_landmarker', label: 'MediaPipe Face Landmarker', descKey: 'settings.deps.faceLandmarker' }
 ] as const;
 
 export function DependenciesManager({ compact = false }: { compact?: boolean }) {

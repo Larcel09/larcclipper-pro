@@ -35,6 +35,8 @@ export function SettingsScreen() {
   const lang = useStudioStore((s) => s.lang);
   const onboarding = useStudioStore((s) => s.onboarding);
   const outputFolder = useStudioStore((s) => s.renderConfig.outputFolder);
+  const padBefore = useStudioStore((s) => s.clipPaddingBefore);
+  const padAfter = useStudioStore((s) => s.clipPaddingAfter);
   const cookiesValid = useStudioStore((s) => s.create.cookiesValid);
   const replizAccounts = useStudioStore((s) => s.replizAccounts);
   const runtime = useStudioStore((s) => s.runtime);
@@ -45,6 +47,7 @@ export function SettingsScreen() {
   const setTheme = useStudioStore((s) => s.setTheme);
   const setMode = useStudioStore((s) => s.setMode);
   const setLang = useStudioStore((s) => s.setLang);
+  const setClipPadding = useStudioStore((s) => s.setClipPadding);
   const patchOnboarding = useStudioStore((s) => s.patchOnboarding);
   const patchCreate = useStudioStore((s) => s.patchCreate);
   const patchRenderConfig = useStudioStore((s) => s.patchRenderConfig);
@@ -183,6 +186,53 @@ export function SettingsScreen() {
                         Indonesia (ID)
                       </button>
                     </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="card flex flex-col gap-3">
+                <h2 className="h3">{t('settings.paddingTitle')}</h2>
+                <p className="muted m-0" style={{ fontSize: 12.5 }}>
+                  {t('settings.paddingDesc')}
+                </p>
+                <div className="options-grid-2">
+                  <div className="field">
+                    <label className="field-label" htmlFor="set-pad-before">
+                      {t('settings.paddingBefore')}
+                    </label>
+                    <input
+                      id="set-pad-before"
+                      type="number"
+                      min={0}
+                      max={10}
+                      step={0.5}
+                      className="input mono"
+                      value={padBefore}
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.min(10, Number(e.target.value) || 0));
+                        setClipPadding(v, padAfter);
+                        void studioApi.patchConfig({ clip_padding_before: v });
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="set-pad-after">
+                      {t('settings.paddingAfter')}
+                    </label>
+                    <input
+                      id="set-pad-after"
+                      type="number"
+                      min={0}
+                      max={10}
+                      step={0.5}
+                      className="input mono"
+                      value={padAfter}
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.min(10, Number(e.target.value) || 0));
+                        setClipPadding(padBefore, v);
+                        void studioApi.patchConfig({ clip_padding_after: v });
+                      }}
+                    />
                   </div>
                 </div>
               </div>

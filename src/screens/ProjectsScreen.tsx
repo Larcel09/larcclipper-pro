@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Film, LayoutGrid, List } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { studioApi } from '@/services/api';
 import { useStudioStore, type StudioState } from '@/store/useStudioStore';
 
 export function ProjectsScreen() {
@@ -8,7 +9,31 @@ export function ProjectsScreen() {
   const projects = useStudioStore((s) => s.projects);
   const pf = useStudioStore((s) => s.projectFilter);
   const patchProjectFilter = useStudioStore((s) => s.patchProjectFilter);
+  const patchCreate = useStudioStore((s) => s.patchCreate);
+  const setHighlightsResult = useStudioStore((s) => s.setHighlightsResult);
   const navigate = useStudioStore((s) => s.navigate);
+  const pushToast = useStudioStore((s) => s.pushToast);
+
+  const openSession = async (sessionDir?: string) => {
+    if (!sessionDir || !studioApi.isTauriRuntime()) {
+      navigate('highlights');
+      return;
+    }
+    try {
+      const loaded = await studioApi.loadSession(sessionDir);
+      patchCreate({ url: loaded.metadata.url, metadata: loaded.metadata });
+      setHighlightsResult(loaded.highlights, loaded.metadata, {
+        id: loaded.sessionId,
+        dir: loaded.sessionDir,
+        segments: loaded.segments,
+        proxyPath: loaded.proxyPath,
+        thumbs: loaded.thumbs
+      });
+      navigate('highlights');
+    } catch (err) {
+      pushToast(String(err), 'danger');
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = pf.query.trim().toLowerCase();
@@ -117,7 +142,7 @@ export function ProjectsScreen() {
                 <article
                   key={p.id}
                   className="project-card"
-                  onClick={() => navigate('highlights')}
+                  onClick={() => void openSession(p.sessionDir)}
                 >
                   <div className="project-thumb-16-9">
                     {p.thumb ? (
@@ -164,7 +189,7 @@ export function ProjectsScreen() {
               </thead>
               <tbody>
                 {filtered.map((p) => (
-                  <tr key={p.id} className="cursor-pointer" onClick={() => navigate('highlights')}>
+                  <tr key={p.id} className="cursor-pointer" onClick={() => void openSession(p.sessionDir)}>
                     <td>
                       <strong>{p.title}</strong>
                       <div className="muted text-xs">{p.channel}</div>

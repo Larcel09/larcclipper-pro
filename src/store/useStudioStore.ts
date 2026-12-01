@@ -24,6 +24,7 @@ import type {
   StyleConfig,
   ThemeId,
   ToastItem,
+  TranscriptLine,
   TranscriptSource
 } from '@/types/domain';
 import {
@@ -48,6 +49,8 @@ export interface StudioState {
   lang: LangCode;
   setupCompleted: boolean;
   gpuAccelerationEnabled: boolean;
+  clipPaddingBefore: number;
+  clipPaddingAfter: number;
   route: AppRoute;
   settingsSection: SettingsSection;
   queueDrawerOpen: boolean;
@@ -71,6 +74,7 @@ export interface StudioState {
     sourceTab: SourceTab;
     url: string;
     metadata: VideoMetadataDto | null;
+    selectedSubtitleLang: string;
     cookiesValid: boolean;
     clipCountMode: 'auto' | 'custom';
     clipCount: number;
@@ -84,7 +88,19 @@ export interface StudioState {
     aiModel: string;
     localFileName: string;
     suppliedSrtName: string;
+    suppliedSrtPath: string;
     suppliedSrtContent: string;
+  };
+
+  session: {
+    id: string;
+    dir: string;
+    proxyPath: string;
+    proxyLoading: boolean;
+    proxyProgress: number;
+    proxyMessage: string;
+    thumbs: string[];
+    segments: TranscriptLine[];
   };
 
   analyzing: {
@@ -132,6 +148,7 @@ export interface StudioState {
   runtime: {
     isNative: boolean;
     binariesDir: string;
+    sidecarMode: string;
     engines: BinaryStatusDto[];
     gpuEncoders: GpuEncoderDto[];
     gpuReport: GpuDetectionReportDto | null;
@@ -149,6 +166,7 @@ export interface StudioState {
   completeSetup: () => void;
   setSetupCompleted: (done: boolean) => void;
   setGpuAccelerationEnabled: (enabled: boolean) => void;
+  setClipPadding: (before: number, after: number) => void;
   navigate: (route: AppRoute, settingsSub?: SettingsSection) => void;
   setSettingsSection: (sec: SettingsSection) => void;
   setQueueDrawerOpen: (open: boolean) => void;
@@ -160,8 +178,14 @@ export interface StudioState {
 
   patchOnboarding: (patch: Partial<StudioState['onboarding']>) => void;
   patchCreate: (patch: Partial<StudioState['create']>) => void;
+  patchSession: (patch: Partial<StudioState['session']>) => void;
+  appendAnalyzingLog: (line: string) => void;
   startAnalyzing: () => void;
-  setHighlightsResult: (highlights: Highlight[], metadata?: VideoMetadataDto | null) => void;
+  setHighlightsResult: (
+    highlights: Highlight[],
+    metadata?: VideoMetadataDto | null,
+    sessionInfo?: { id: string; dir: string; segments?: TranscriptLine[]; proxyPath?: string; thumbs?: string[] }
+  ) => void;
   toggleAnalyzingLog: () => void;
 
   patchHlFilter: (patch: Partial<StudioState['hlFilter']>) => void;
@@ -186,12 +210,18 @@ export interface StudioState {
   patchRenderConfig: (patch: Partial<RenderConfig>) => void;
   moveSelectedHighlightUp: (id: string) => void;
   launchBatchRender: (clips?: Highlight[]) => void;
+  finalizeBatchRender: (
+    rendered: ClipItem[],
+    failed: { id: string; title: string; error: string }[]
+  ) => void;
   retryQueueJob: (id: string) => void;
   cancelQueueJob: (id: string) => void;
   clearCompletedJobs: () => void;
 
   setProjects: (projects: ProjectItem[]) => void;
   addProject: (project: ProjectItem) => void;
+  setClips: (clips: ClipItem[]) => void;
+  removeClip: (id: string) => void;
   patchProjectFilter: (patch: Partial<StudioState['projectFilter']>) => void;
   patchClipFilter: (patch: Partial<StudioState['clipFilter']>) => void;
   toggleClipSelected: (id: string) => void;
@@ -287,6 +317,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   lang: initialLang,
   setupCompleted: initialSetupDone,
   gpuAccelerationEnabled: initialGpuEnabled,
+  clipPaddingBefore: 1.0,
+  clipPaddingAfter: 1.0,
   route: boot.route ?? (initialSetupDone ? 'create' : 'onboarding'),
   settingsSection: boot.settingsSection ?? 'general',
   queueDrawerOpen: false,
@@ -310,6 +342,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     sourceTab: 'youtube',
     url: '',
     metadata: null,
+    selectedSubtitleLang: '',
     cookiesValid: false,
     clipCountMode: 'auto',
     clipCount: 6,
@@ -323,7 +356,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     aiModel: '',
     localFileName: '',
     suppliedSrtName: '',
+    suppliedSrtPath: '',
     suppliedSrtContent: ''
+  },
+
+  session: {
+    id: '',
+    dir: '',
+    proxyPath: '',
+    proxyLoading: false,
+    proxyProgress: 0,
+    proxyMessage: '',
+    thumbs: [],
+    segments: []
   },
 
   analyzing: {
@@ -380,6 +425,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   runtime: {
     isNative: false,
     binariesDir: '',
+    sidecarMode: '',
     engines: [],
     gpuEncoders: [],
     gpuReport: null,
@@ -430,6 +476,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       }
     }));
   },
+  setClipPadding: (before, after) =>
+    set({
+      clipPaddingBefore: Math.max(0, Math.min(10, Number(before) || 0)),
+      clipPaddingAfter: Math.max(0, Math.min(10, Number(after) || 0))
+    }),
   navigate: (route, settingsSub) => {
     if (typeof window !== 'undefined') {
       const targetHash = settingsSub ? `#/${route}/${settingsSub}` : `#/${route}`;
@@ -463,6 +514,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   patchOnboarding: (patch) => set((s) => ({ onboarding: { ...s.onboarding, ...patch } })),
   patchCreate: (patch) => set((s) => ({ create: { ...s.create, ...patch } })),
+  patchSession: (patch) => set((s) => ({ session: { ...s.session, ...patch } })),
+
+  appendAnalyzingLog: (line) =>
+    set((s) => ({
+      analyzing: {
+        ...s.analyzing,
+        logs: [...s.analyzing.logs.slice(-60), line]
+      }
+    })),
 
   startAnalyzing: () => {
     set({
@@ -474,12 +534,22 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
-  setHighlightsResult: (highlights, metadata) =>
+  setHighlightsResult: (highlights, metadata, sessionInfo) =>
     set((s) => ({
       highlights,
       activeHighlightId: highlights[0]?.id ?? '',
       activeStyleClipId: highlights.find((h) => h.selected)?.id ?? highlights[0]?.id ?? '',
-      create: metadata ? { ...s.create, metadata } : s.create
+      create: metadata ? { ...s.create, metadata } : s.create,
+      session: sessionInfo
+        ? {
+            ...s.session,
+            id: sessionInfo.id,
+            dir: sessionInfo.dir,
+            segments: sessionInfo.segments ?? s.session.segments,
+            proxyPath: sessionInfo.proxyPath ?? '',
+            thumbs: sessionInfo.thumbs ?? []
+          }
+        : s.session
     })),
 
   toggleAnalyzingLog: () =>
@@ -631,6 +701,34 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
   },
 
+  finalizeBatchRender: (rendered, failed) =>
+    set((s) => {
+      const failedById = new Map(failed.map((f) => [`j_${f.id}`, f.error]));
+      const nextQueue = s.queue.map((job) => {
+        const failErr = failedById.get(job.id);
+        if (failErr) {
+          return { ...job, status: 'failed' as const, progress: 100, stage: failErr.slice(0, 140) };
+        }
+        const matchedClip = rendered.find((c) => c.title.includes(job.title) || job.title.includes(c.title));
+        if (matchedClip) {
+          return {
+            ...job,
+            status: 'done' as const,
+            progress: 100,
+            stage: 'Completed · MP4 ready',
+            outputPath: matchedClip.outputPath ?? null
+          };
+        }
+        return job;
+      });
+      const existingIds = new Set(rendered.map((c) => c.id));
+      const mergedClips = [...rendered, ...s.clips.filter((c) => !existingIds.has(c.id))];
+      return {
+        queue: nextQueue,
+        clips: mergedClips
+      };
+    }),
+
   retryQueueJob: (id) =>
     set((s) => ({
       queue: s.queue.map((j) =>
@@ -649,7 +747,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set((s) => ({ queue: s.queue.filter((j) => j.status !== 'done') })),
 
   setProjects: (projects) => set({ projects }),
-  addProject: (project) => set((s) => ({ projects: [project, ...s.projects] })),
+  addProject: (project) => set((s) => ({ projects: [project, ...s.projects.filter((p) => p.id !== project.id)] })),
+  setClips: (clips) => set({ clips }),
+  removeClip: (id) => set((s) => ({ clips: s.clips.filter((c) => c.id !== id) })),
   patchProjectFilter: (patch) => set((s) => ({ projectFilter: { ...s.projectFilter, ...patch } })),
   patchClipFilter: (patch) => set((s) => ({ clipFilter: { ...s.clipFilter, ...patch } })),
   toggleClipSelected: (id) =>
@@ -759,11 +859,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const updatedJob: RenderJob = {
         id: ev.jobId,
         highlightId: prev?.highlightId ?? (ev.jobId.startsWith('j_') ? ev.jobId.slice(2) : undefined),
-        title: ev.title,
+        title: prev?.title || ev.title,
         stage: ev.stage,
         progress: ev.progress,
         status: ev.status,
-        encoder: ev.encoder,
+        encoder: prev?.encoder || ev.encoder,
         outputPath: ev.outputPath ?? prev?.outputPath ?? null
       };
 
@@ -776,7 +876,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           id: clipId,
           projectId: activeProj?.id ?? 'local',
           project: activeProj?.title ?? s.create.metadata?.title ?? 'LarcClipper Project',
-          title: ev.title,
+          title: updatedJob.title,
           duration: hl ? fmtSec(Math.round(hl.endSec - hl.startSec)) : '0:00',
           score: hl?.virality_score ?? 8,
           status: 'rendered',
@@ -803,14 +903,25 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }),
 
   applyPipelineProgressEvent: (ev) =>
-    set((s) => ({
-      analyzing: {
-        ...s.analyzing,
-        activeStep: ev.stepIndex,
-        progress: ev.progress,
-        logs: [...s.analyzing.logs, `[rust-core] ${ev.message}`]
+    set((s) => {
+      if (ev.stage === 'proxy') {
+        return {
+          session: {
+            ...s.session,
+            proxyProgress: ev.progress,
+            proxyMessage: ev.message
+          }
+        };
       }
-    })),
+      return {
+        analyzing: {
+          ...s.analyzing,
+          progress: ev.progress,
+          activeStep: ev.stepIndex,
+          logs: ev.message ? [...s.analyzing.logs.slice(-60), `[python-core] ${ev.message}`] : s.analyzing.logs
+        }
+      };
+    }),
 
   applyDependencyProgressEvent: (ev) =>
     set((s) => ({

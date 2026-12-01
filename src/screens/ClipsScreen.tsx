@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Calendar, Download, Film, Folder, Send, Sparkles, X } from 'lucide-react';
+import { Calendar, Download, Film, Folder, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { shortWords } from '@/lib/format';
 import { studioApi } from '@/services/api';
@@ -28,11 +28,13 @@ export function ClipsScreen() {
   const toggleClipSelected = useStudioStore((s) => s.toggleClipSelected);
   const setClipDrawerId = useStudioStore((s) => s.setClipDrawerId);
   const updateClip = useStudioStore((s) => s.updateClip);
+  const removeClip = useStudioStore((s) => s.removeClip);
   const toggleClipAccount = useStudioStore((s) => s.toggleClipAccount);
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const [scheduleDt, setScheduleDt] = useState(defaultScheduleDateTime);
+  const [mediaUrlInput, setMediaUrlInput] = useState('');
 
   const list = clips.filter((c) => {
     if (cf.project !== 'all' && c.projectId !== cf.project) return false;
@@ -48,6 +50,8 @@ export function ClipsScreen() {
     { id: 'scheduled', label: t('clips.statusScheduled') },
     { id: 'posted', label: t('clips.statusPosted') }
   ];
+
+  const activeVideoUrl = activeClip?.outputPath ? studioApi.toAssetUrl(activeClip.outputPath) : '';
 
   return (
     <div className="page-scroll">
@@ -202,7 +206,7 @@ export function ClipsScreen() {
                       </span>
                     </div>
                     <div className="subtle truncate" style={{ fontSize: 11 }}>
-                      <span className="mono">#{c.id.toUpperCase()}</span> · {c.project}
+                      <span className="mono">#{c.id.slice(-8).toUpperCase()}</span> · {c.project}
                     </div>
                   </div>
                 </article>
@@ -212,7 +216,7 @@ export function ClipsScreen() {
         )}
       </div>
 
-      {/* Wide Publishing Drawer (Radix Dialog) */}
+      {/* Wide Publishing & Real MP4 Playback Drawer */}
       <Dialog.Root open={Boolean(activeClip)} onOpenChange={(o) => !o && setClipDrawerId(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="scrim" />
@@ -231,7 +235,7 @@ export function ClipsScreen() {
                 <div className="flex gap-4 items-center card-sub">
                   <div
                     style={{
-                      width: 94,
+                      width: 150,
                       aspectRatio: '9 / 16',
                       borderRadius: 12,
                       overflow: 'hidden',
@@ -240,7 +244,15 @@ export function ClipsScreen() {
                       position: 'relative'
                     }}
                   >
-                    {activeClip.thumb ? (
+                    {activeVideoUrl ? (
+                      <video
+                        key={activeVideoUrl}
+                        src={activeVideoUrl}
+                        controls
+                        playsInline
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    ) : activeClip.thumb ? (
                       <img
                         src={activeClip.thumb}
                         style={{
@@ -256,9 +268,6 @@ export function ClipsScreen() {
                         <Film size={20} />
                       </div>
                     )}
-                    <div className="poster-mini-hook" style={{ top: '14%' }}>
-                      <span>{shortWords(activeClip.title, 18)}</span>
-                    </div>
                   </div>
                   <div className="flex flex-col gap-2 min-w-0 flex-1">
                     <strong style={{ fontSize: 15, lineHeight: 1.3 }}>{activeClip.title}</strong>
@@ -275,8 +284,26 @@ export function ClipsScreen() {
                         onClick={() => void studioApi.openFolder(activeClip.outputPath || outputFolder)}
                       >
                         <Folder size={13} />
-                        Folder
+                        {t('common.openFolder')}
                       </button>
+                      {activeClip.clipDir && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm btn-pill"
+                          style={{ height: 23, padding: '0 8px', color: 'var(--danger)' }}
+                          onClick={async () => {
+                            if (activeClip.clipDir) {
+                              await studioApi.deleteClip(activeClip.clipDir);
+                            }
+                            removeClip(activeClip.id);
+                            setClipDrawerId(null);
+                            pushToast(t('clips.deletedToast'), 'info');
+                          }}
+                        >
+                          <Trash2 size={13} />
+                          {t('clips.deleteClip')}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -290,11 +317,16 @@ export function ClipsScreen() {
                       onClick={async () => {
                         try {
                           const res = await studioApi.generateSocialCopy(activeClip.title, lang, {
+                            description: activeClip.socialDesc,
+                            transcriptExcerpt: activeClip.transcriptExcerpt,
                             baseUrl: onboarding.baseUrl,
                             model: onboarding.model,
                             apiKey: onboarding.apiKey || undefined
                           });
-                          updateClip(activeClip.id, { socialDesc: res.description });
+                          updateClip(activeClip.id, {
+                            title: res.title || activeClip.title,
+                            socialDesc: res.description
+                          });
                           pushToast(t('clips.aiGeneratedToast'), 'success');
                         } catch (err) {
                           pushToast(String(err), 'danger');
@@ -379,6 +411,18 @@ export function ClipsScreen() {
                     </div>
                   )}
                   <div className="field">
+                    <label className="field-label" htmlFor="cd-media-url">
+                      {t('clips.mediaUrlLabel')}
+                    </label>
+                    <input
+                      id="cd-media-url"
+                      className="input mono"
+                      placeholder={t('clips.mediaUrlPh')}
+                      value={mediaUrlInput}
+                      onChange={(e) => setMediaUrlInput(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
                     <label className="field-label" htmlFor="cd-dt">
                       {t('clips.scheduleDateTime')}
                     </label>
@@ -398,13 +442,13 @@ export function ClipsScreen() {
                   type="button"
                   className="btn btn-secondary btn-pill"
                   onClick={async () => {
-                    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0 && activeClip.outputPath) {
+                    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0 && mediaUrlInput.trim()) {
                       try {
                         const res = await studioApi.scheduleReplizPost({
                           accountIds: activeClip.accounts,
                           title: activeClip.title,
                           description: activeClip.socialDesc,
-                          videoUrl: activeClip.outputPath,
+                          videoUrl: mediaUrlInput.trim(),
                           scheduleIso: new Date().toISOString()
                         });
                         const ok = res.filter((r) => r.success).length;
@@ -427,14 +471,14 @@ export function ClipsScreen() {
                   type="button"
                   className="btn btn-primary btn-pill"
                   onClick={async () => {
-                    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0 && activeClip.outputPath) {
+                    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0 && mediaUrlInput.trim()) {
                       try {
                         const iso = scheduleDt ? new Date(scheduleDt).toISOString() : new Date().toISOString();
                         const res = await studioApi.scheduleReplizPost({
                           accountIds: activeClip.accounts,
                           title: activeClip.title,
                           description: activeClip.socialDesc,
-                          videoUrl: activeClip.outputPath,
+                          videoUrl: mediaUrlInput.trim(),
                           scheduleIso: iso
                         });
                         const ok = res.filter((r) => r.success).length;

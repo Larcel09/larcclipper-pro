@@ -18,7 +18,7 @@ import { SettingsScreen } from '@/screens/SettingsScreen';
 import { StyleScreen } from '@/screens/StyleScreen';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
-import type { AppRoute, BrandKit, ProjectItem, SettingsSection, SourceTab } from '@/types/domain';
+import type { AppRoute, BrandKit, SettingsSection } from '@/types/domain';
 
 const VALID_ROUTES: AppRoute[] = [
   'onboarding',
@@ -52,6 +52,7 @@ export function App() {
   const navigate = useStudioStore((s) => s.navigate);
   const setSetupCompleted = useStudioStore((s) => s.setSetupCompleted);
   const setGpuAccelerationEnabled = useStudioStore((s) => s.setGpuAccelerationEnabled);
+  const setClipPadding = useStudioStore((s) => s.setClipPadding);
   const setRuntimeSnapshot = useStudioStore((s) => s.setRuntimeSnapshot);
   const setTempSizeMb = useStudioStore((s) => s.setTempSizeMb);
   const patchOnboarding = useStudioStore((s) => s.patchOnboarding);
@@ -59,7 +60,9 @@ export function App() {
   const patchRenderConfig = useStudioStore((s) => s.patchRenderConfig);
   const setSettingsPromptOverride = useStudioStore((s) => s.setSettingsPromptOverride);
   const setProjects = useStudioStore((s) => s.setProjects);
+  const setClips = useStudioStore((s) => s.setClips);
   const setBrandKits = useStudioStore((s) => s.setBrandKits);
+  const appendAnalyzingLog = useStudioStore((s) => s.appendAnalyzingLog);
   const applyRenderProgressEvent = useStudioStore((s) => s.applyRenderProgressEvent);
   const applyPipelineProgressEvent = useStudioStore((s) => s.applyPipelineProgressEvent);
   const applyDependencyProgressEvent = useStudioStore((s) => s.applyDependencyProgressEvent);
@@ -70,118 +73,93 @@ export function App() {
     setRuntimeSnapshot({ isNative: true });
 
     Promise.all([
+      studioApi.getConfig(),
+      studioApi.getRuntimeInfo(),
+      studioApi.getSecretStatus(),
       studioApi.probeEngines(),
-      studioApi.getBinariesDir(),
       studioApi.detectGpuReport(),
       studioApi.getCookiesStatus(),
-      studioApi.getStorageStats(),
-      studioApi.dbListProjects(),
+      studioApi.listSessions(),
+      studioApi.listClips(),
       studioApi.dbListBrandKits(),
-      studioApi.hasSecretKey('ai_api_key'),
-      studioApi.hasSecretKey('repliz_access_key'),
-      studioApi.dbGetSetting('setup_completed'),
-      studioApi.dbGetSetting('ai_provider'),
-      studioApi.dbGetSetting('ai_base_url'),
-      studioApi.dbGetSetting('ai_model'),
-      studioApi.dbGetSetting('ai_models_list'),
-      studioApi.dbGetSetting('prompt_override'),
-      studioApi.dbGetSetting('output_folder'),
-      studioApi.dbGetSetting('gpu_acceleration_enabled')
+      studioApi.dbGetSetting('ai_models_list')
     ])
       .then(
         ([
+          cfg,
+          runtimeInfo,
+          secrets,
           engines,
-          binariesDir,
           gpuReport,
           cookies,
-          stats,
-          dbProjects,
+          sessions,
+          clips,
           dbKits,
-          hasAiKey,
-          hasReplizKeys,
-          setupDoneDb,
-          savedProvider,
-          savedBaseUrl,
-          savedModel,
-          savedModelsJson,
-          savedPrompt,
-          savedOutputFolder,
-          savedGpuEnabled
+          savedModelsJson
         ]) => {
           if (!active) return;
 
           setRuntimeSnapshot({
             isNative: true,
-            binariesDir,
+            binariesDir: runtimeInfo?.binaries_dir ?? '',
+            sidecarMode: runtimeInfo?.sidecar_mode ?? '',
             engines,
             gpuReport,
             gpuEncoders: gpuReport?.encoders ?? [],
             cookiesMessage: cookies.message,
-            hasAiKey,
-            hasReplizKeys
+            hasAiKey: secrets.has_ai_api_key,
+            hasReplizKeys: Boolean(secrets.has_repliz_access_key && secrets.has_repliz_secret_key)
           });
           patchCreate({ cookiesValid: cookies.valid });
           patchOnboarding({ cookiesLoaded: cookies.valid });
-          setTempSizeMb(stats.tempSizeMb);
+          setTempSizeMb(0);
 
-          // Hydrate first-run setup completion state cleanly from SQLite
-          if (setupDoneDb === 'true') {
-            setSetupCompleted(true);
-            if (!window.location.hash && useStudioStore.getState().route === 'onboarding') {
-              navigate('create');
+          if (cfg) {
+            if (cfg.onboarding_completed) {
+              setSetupCompleted(true);
+              if (!window.location.hash && useStudioStore.getState().route === 'onboarding') {
+                navigate('create');
+              }
+            } else {
+              setSetupCompleted(false);
+              if (!window.location.hash) {
+                navigate('onboarding');
+              }
+            }
+
+            const provider = cfg.ai_provider || 'gemini';
+            const baseUrl =
+              cfg.ai_base_url || AI_PROVIDER_BASE_URLS[provider]?.baseUrl || AI_PROVIDER_BASE_URLS.gemini.baseUrl;
+            let availableModels: string[] = [];
+            if (savedModelsJson) {
+              try {
+                const parsed = JSON.parse(savedModelsJson);
+                if (Array.isArray(parsed)) availableModels = parsed.filter((x) => typeof x === 'string');
+              } catch {
+                // ignore malformed list
+              }
+            }
+            const model = cfg.ai_model || '';
+            if (model && !availableModels.includes(model)) {
+              availableModels = [model, ...availableModels];
+            }
+            patchOnboarding({ provider, baseUrl, model, availableModels });
+            if (model) patchCreate({ aiModel: model });
+
+            if (cfg.custom_highlight_prompt) {
+              setSettingsPromptOverride(cfg.custom_highlight_prompt);
+            }
+            setGpuAccelerationEnabled(cfg.use_gpu !== false);
+            setClipPadding(cfg.clip_padding_before ?? 1.0, cfg.clip_padding_after ?? 1.0);
+
+            const outFolder = cfg.sessions_dir?.trim() || runtimeInfo?.sessions_dir || '';
+            if (outFolder) {
+              patchRenderConfig({ outputFolder: outFolder });
             }
           }
 
-          // Hydrate saved AI configuration
-          const provider = savedProvider || 'gemini';
-          const baseUrl =
-            savedBaseUrl || AI_PROVIDER_BASE_URLS[provider]?.baseUrl || AI_PROVIDER_BASE_URLS.gemini.baseUrl;
-          let availableModels: string[] = [];
-          if (savedModelsJson) {
-            try {
-              const parsed = JSON.parse(savedModelsJson);
-              if (Array.isArray(parsed)) availableModels = parsed.filter((x) => typeof x === 'string');
-            } catch {
-              // ignore malformed list
-            }
-          }
-          const model = savedModel || '';
-          if (model && !availableModels.includes(model)) {
-            availableModels = [model, ...availableModels];
-          }
-          patchOnboarding({ provider, baseUrl, model, availableModels });
-          if (model) {
-            patchCreate({ aiModel: model });
-          }
-
-          if (savedPrompt !== null) {
-            setSettingsPromptOverride(savedPrompt);
-          }
-
-          const finalOutput = savedOutputFolder?.trim() || stats.outputDir;
-          if (finalOutput) {
-            patchRenderConfig({ outputFolder: finalOutput });
-          }
-
-          if (savedGpuEnabled !== null) {
-            setGpuAccelerationEnabled(savedGpuEnabled !== 'false');
-          }
-
-          if (dbProjects.length > 0) {
-            const mapped: ProjectItem[] = dbProjects.map((p) => ({
-              id: p.id,
-              title: p.title,
-              channel: p.channel,
-              source: (p.source as SourceTab) || 'youtube',
-              duration: p.duration,
-              date: p.createdAt,
-              clipsCount: p.clipsCount,
-              renderedCount: p.renderedCount,
-              stepReached: p.renderedCount > 0 ? 'render' : 'highlights',
-              thumb: ''
-            }));
-            setProjects(mapped);
-          }
+          if (sessions.length > 0) setProjects(sessions);
+          if (clips.length > 0) setClips(clips);
 
           if (dbKits.length > 0) {
             const parsed: BrandKit[] = dbKits
@@ -202,6 +180,7 @@ export function App() {
       });
 
     const unlistenPromises = [
+      studioApi.onSidecarLog((msg) => appendAnalyzingLog(`[python-core] ${msg}`)),
       studioApi.onRenderProgress((ev) => applyRenderProgressEvent(ev)),
       studioApi.onPipelineProgress((ev) => applyPipelineProgressEvent(ev)),
       studioApi.onDependencyProgress((ev) => applyDependencyProgressEvent(ev))
@@ -215,6 +194,7 @@ export function App() {
     navigate,
     setSetupCompleted,
     setGpuAccelerationEnabled,
+    setClipPadding,
     setRuntimeSnapshot,
     setTempSizeMb,
     patchOnboarding,
@@ -222,7 +202,9 @@ export function App() {
     patchRenderConfig,
     setSettingsPromptOverride,
     setProjects,
+    setClips,
     setBrandKits,
+    appendAnalyzingLog,
     applyRenderProgressEvent,
     applyPipelineProgressEvent,
     applyDependencyProgressEvent

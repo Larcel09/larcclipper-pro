@@ -30,7 +30,7 @@ export type TranscriptSource = 'youtube' | 'whisper' | 'upload';
 export type RangeMode = 'full' | 'custom';
 export type OutputLang = 'auto' | 'id' | 'en';
 
-export type AspectRatio = '9:16' | '1:1' | '4:3' | '16:9-lb' | '16:9';
+export type AspectRatio = '9:16' | '1:1' | '4:5' | '4:3' | '16:9-lb' | '16:9';
 export type ReframeMode = 'speaker' | 'center_blur' | 'center_black' | 'split' | 'pip';
 export type SpeakerPreset = 'a' | 'b' | 'dual';
 export type CaptionPresetId =
@@ -84,6 +84,13 @@ export interface TranscriptLine {
   zone: 'intro' | 'ai' | 'outro';
 }
 
+export interface SubtitleTrack {
+  code: string;
+  name: string;
+  auto: boolean;
+  hasJson3: boolean;
+}
+
 export interface SpeakerKeyframe {
   t: string;
   speaker: SpeakerPreset;
@@ -111,6 +118,7 @@ export interface StyleConfig {
   hookDuration: HookDuration;
   watermarkType: 'text' | 'image';
   watermarkText: string;
+  watermarkLogoPath?: string;
   watermarkOpacity: number;
   watermarkPos: string;
   creditText: string;
@@ -148,6 +156,8 @@ export interface RenderJob {
 
 export interface ProjectItem {
   id: string;
+  sessionDir?: string;
+  sourceUrl?: string;
   title: string;
   channel: string;
   source: SourceTab;
@@ -172,6 +182,7 @@ export type ClipStatus = 'rendered' | 'scheduled' | 'posted';
 
 export interface ClipItem {
   id: string;
+  clipDir?: string;
   projectId: string;
   project: string;
   title: string;
@@ -185,6 +196,7 @@ export interface ClipItem {
   sampleCap: string;
   socialDesc: string;
   outputPath?: string;
+  transcriptExcerpt?: string;
 }
 
 export interface BrandKit {

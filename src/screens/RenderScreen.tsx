@@ -10,6 +10,9 @@ export function RenderScreen() {
   const { t } = useTranslation();
   const rc = useStudioStore((s) => s.renderConfig);
   const createState = useStudioStore((s) => s.create);
+  const session = useStudioStore((s) => s.session);
+  const padBefore = useStudioStore((s) => s.clipPaddingBefore);
+  const padAfter = useStudioStore((s) => s.clipPaddingAfter);
   const styleGlobal = useStudioStore((s) => s.styleGlobal);
   const styleOverrides = useStudioStore((s) => s.styleOverrides);
   const runtimeGpus = useStudioStore((s) => s.runtime.gpuEncoders);
@@ -21,6 +24,7 @@ export function RenderScreen() {
   const patchRenderConfig = useStudioStore((s) => s.patchRenderConfig);
   const moveSelectedHighlightUp = useStudioStore((s) => s.moveSelectedHighlightUp);
   const launchBatchRender = useStudioStore((s) => s.launchBatchRender);
+  const finalizeBatchRender = useStudioStore((s) => s.finalizeBatchRender);
   const retryQueueJob = useStudioStore((s) => s.retryQueueJob);
   const cancelQueueJob = useStudioStore((s) => s.cancelQueueJob);
   const navigate = useStudioStore((s) => s.navigate);
@@ -70,21 +74,36 @@ export function RenderScreen() {
 
   const startClipsRender = async (targets: typeof selClips) => {
     launchBatchRender(targets);
+    pushToast(t('render.renderStarted'), 'info');
     try {
-      await studioApi.startBatchRender(targets, rc.encoder, {
+      const res = await studioApi.startBatchRender(targets, rc.encoder, {
+        sessionDir: session.dir,
         sourceUrlOrPath:
           createState.sourceTab === 'local' && createState.localFileName
             ? createState.localFileName
-            : createState.url,
+            : createState.metadata?.url || createState.url,
+        videoTitle: createState.metadata?.title || 'LarcClipper Session',
+        channelName: createState.metadata?.channel || '',
+        videoDuration: createState.metadata?.durationSec || 0,
         mode: targets.length > 1 ? rc.mode : 'separate',
         quality: rc.quality,
         filePrefix: rc.filePrefix,
         fileSuffix: rc.fileSuffix,
         outputFolder: rc.outputFolder,
+        paddingBefore: padBefore,
+        paddingAfter: padAfter,
         styleGlobal,
         styleOverrides
       });
-      pushToast(t('render.renderStarted'), 'success');
+      finalizeBatchRender(res.rendered, res.failed);
+      if (res.rendered.length > 0) {
+        pushToast(
+          t('render.batchDoneToast', { ok: res.rendered.length, total: targets.length }),
+          res.failed.length === 0 ? 'success' : 'info'
+        );
+      } else if (res.failed.length > 0) {
+        pushToast(res.failed[0].error, 'danger');
+      }
     } catch (err) {
       pushToast(String(err), 'danger');
     }
