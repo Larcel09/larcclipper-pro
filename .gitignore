@@ -1,12 +1,18 @@
 # Dependencies
 node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
 
 # Build & Rust artifacts
+build/
 dist/
 release/
 target/
 src-tauri/target/
 src-tauri/gen/
+src-tauri/binaries/
+launcher/target/
 
 # Environment & local secrets
 .env
