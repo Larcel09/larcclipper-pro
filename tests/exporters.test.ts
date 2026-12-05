@@ -54,7 +54,7 @@ describe('Highlight Exporters', () => {
     );
   });
 
-  it('exports strict 6-field JSON matching Cuplik schema', () => {
+  it('exports strict 6-field highlight JSON schema', () => {
     const parsed = JSON.parse(exportHighlightsJson([SAMPLE[1]]));
     expect(Object.keys(parsed[0])).toEqual([
       'start_time',

@@ -149,7 +149,7 @@ export function App() {
         setTempSizeMb(storageStats?.tempSizeMb ?? 0);
 
         if (cfg) {
-          const validThemes = ['graphite', 'cuplik', 'neon', 'lightpro'] as const;
+          const validThemes = ['graphite', 'crimson', 'neon', 'lightpro'] as const;
           if (validThemes.includes(cfg.theme as any)) {
             setTheme(cfg.theme as (typeof validThemes)[number]);
           }

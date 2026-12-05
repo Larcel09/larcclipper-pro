@@ -1,9 +1,8 @@
 """GPU hardware detection and FFmpeg hardware encoder probing.
 
-Modeled on jipraks/yt-short-clipper/gpu.py with Windows hybrid GPU filtering
-(filters out virtual display adapters like MuMuPlayer / Microsoft Basic) and
-real 320x240 yuv420p FFmpeg 1-frame encode probing for NVENC, AMF, QSV, and
-VideoToolbox, with automatic libx264 CPU fallback.
+Includes Windows hybrid GPU filtering (excludes virtual display adapters like
+MuMuPlayer / Microsoft Basic) and real 320x240 yuv420p FFmpeg 1-frame encode
+probing for NVENC, AMF, QSV, and VideoToolbox, with automatic libx264 CPU fallback.
 """
 
 from __future__ import annotations

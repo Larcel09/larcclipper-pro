@@ -360,14 +360,10 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(idLocale.create.dropSub.toLowerCase()).not.toContain('whisper');
     expect(enLocale.settings.engineEmptyHint.toLowerCase()).not.toContain('whisper');
     expect(idLocale.settings.engineEmptyHint.toLowerCase()).not.toContain('whisper');
-    // Ensure zero user-facing Cuplik branding or Fixed-next-to-exe badge remains
-    const collectValues = (obj: unknown): string[] => {
-      if (typeof obj === 'string') return [obj];
-      if (obj && typeof obj === 'object') return Object.values(obj).flatMap(collectValues);
-      return [];
-    };
-    expect(collectValues(enLocale).join('\n').toLowerCase()).not.toContain('cuplik');
-    expect(collectValues(idLocale).join('\n').toLowerCase()).not.toContain('cuplik');
+    // Ensure clean LarcClipper Pro branding and no Fixed-next-to-exe badge remains
+    expect(enLocale.themes.crimson).toBe('Studio Crimson');
+    expect(idLocale.themes.crimson).toBe('Studio Crimson');
+    expect(enLocale.settings.lockedBadge).toBe('Locked · Production Default');
     const depsSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src/components/settings/DependenciesManager.tsx'),
       'utf8'

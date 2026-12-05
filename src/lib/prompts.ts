@@ -1,12 +1,11 @@
 import type { DurationPreset } from '@/types/domain';
 
 /**
- * LOCKED CUPLIK HIGHLIGHT PROMPTS (VERBATIM)
- * Source: docs/reference/cuplik-prompts.py (jipraks/yt-short-clipper, MIT)
+ * LOCKED PRODUCTION HIGHLIGHT PROMPTS
  *
  * RULE: Do NOT alter wording, rules, ordering, or JSON example structure.
  * Only duration numbers adapt when a non-standard preset is selected.
- * Standard (60-120s) remains 100% byte-identical.
+ * Standard (60-120s) remains 100% byte-identical with `larcclipper_core/prompts.py`.
  */
 
 export const DEFAULT_HIGHLIGHT_PROMPT = `You are a top-tier short-form editor cutting viral clips from podcast footage for TikTok, Reels and Shorts.

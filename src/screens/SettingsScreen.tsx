@@ -80,7 +80,7 @@ export function SettingsScreen() {
 
   const themeCards: { id: ThemeId; name: string; desc: string; bg: string; surf: string; acc: string; txt: string }[] = [
     { id: 'graphite', name: t('themes.graphite'), desc: t('themes.graphiteDesc'), bg: '#0E0F12', surf: '#16181D', acc: '#6246EA', txt: '#F2F4F8' },
-    { id: 'cuplik', name: t('themes.cuplik'), desc: t('themes.cuplikDesc'), bg: '#161616', surf: '#1F2125', acc: '#C9382C', txt: '#FFFFFF' },
+    { id: 'crimson', name: t('themes.crimson'), desc: t('themes.crimsonDesc'), bg: '#161616', surf: '#1F2125', acc: '#C9382C', txt: '#FFFFFF' },
     { id: 'neon', name: t('themes.neon'), desc: t('themes.neonDesc'), bg: '#0A0A0F', surf: '#13131B', acc: 'linear-gradient(135deg,#CF4A0A,#C61763)', txt: '#F7F7FC' },
     { id: 'lightpro', name: t('themes.lightpro'), desc: t('themes.lightproDesc'), bg: '#F7F8FA', surf: '#FFFFFF', acc: '#1D4ED8', txt: '#0F172A' }
   ];

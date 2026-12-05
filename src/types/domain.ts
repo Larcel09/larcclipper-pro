@@ -1,4 +1,4 @@
-export type ThemeId = 'graphite' | 'cuplik' | 'neon' | 'lightpro';
+export type ThemeId = 'graphite' | 'crimson' | 'neon' | 'lightpro';
 export type ColorMode = 'dark' | 'light';
 export type LangCode = 'id' | 'en';
 

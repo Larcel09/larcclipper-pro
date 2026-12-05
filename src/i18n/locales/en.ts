@@ -47,8 +47,8 @@ export const enLocale = {
   themes: {
     graphite: 'Studio Graphite',
     graphiteDesc: 'Layered neutral graphite with electric violet accents',
-    cuplik: 'Studio Crimson',
-    cuplikDesc: 'Warm studio charcoal with crimson red accents',
+    crimson: 'Studio Crimson',
+    crimsonDesc: 'Warm studio charcoal with crimson red accents',
     neon: 'Creator Neon',
     neonDesc: 'Deep obsidian with energetic sunset orange-magenta glow',
     lightpro: 'Light Pro',

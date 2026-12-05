@@ -819,7 +819,7 @@ export function StyleScreen() {
             )}
 
             {activeClip && (
-              <div className="preview-hook-cuplik">
+              <div className="preview-hook-banner">
                 <span>
                   {`${st.hookPrefix}${shortWords(activeClip.hook_text || activeClip.title, 34)}${st.hookSuffix}`}
                 </span>

@@ -1,8 +1,7 @@
-"""Unit tests for Task 2: locked Cuplik prompt parity, SRT/JSON3 parsing & AI JSON salvage."""
+"""Unit tests for Task 2: locked highlight prompt parity, SRT/JSON3 parsing & AI JSON salvage."""
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 from unittest import mock
 
@@ -11,21 +10,33 @@ import pytest
 from larcclipper_core import highlight_finder, json3_parser, prompts, srt_parser
 
 
-def _load_reference_prompts_module():
-    ref_path = Path(__file__).resolve().parents[1] / "docs" / "reference" / "cuplik-prompts.py"
-    spec = importlib.util.spec_from_file_location("cuplik_reference_prompts", str(ref_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+def _extract_ts_template_literal(ts_source: str, const_name: str) -> str:
+    marker = f"export const {const_name} = `"
+    start = ts_source.index(marker) + len(marker)
+    end = ts_source.index("`;", start)
+    return (
+        ts_source[start:end]
+        .replace("\\`", "`")
+        .replace("\\${", "${")
+        .replace("\r\n", "\n")
+    )
 
 
-def test_cuplik_prompts_byte_for_byte_identical_to_reference() -> None:
-    """Locked Cuplik prompt constants MUST stay byte-for-byte identical to docs/reference/cuplik-prompts.py."""
-    ref = _load_reference_prompts_module()
-    assert prompts.DEFAULT_HIGHLIGHT_PROMPT == ref.DEFAULT_HIGHLIGHT_PROMPT
-    assert prompts.USER_DIRECTION_BLOCK == ref.USER_DIRECTION_BLOCK
-    assert prompts.USER_DIRECTION_REMINDER == ref.USER_DIRECTION_REMINDER
+def test_prompts_parity_between_python_core_and_frontend() -> None:
+    """Locked highlight prompt constants MUST stay byte-for-byte identical between Python and TypeScript."""
+    ts_path = Path(__file__).resolve().parents[1] / "src" / "lib" / "prompts.ts"
+    ts_source = ts_path.read_text(encoding="utf-8")
+    assert prompts.DEFAULT_HIGHLIGHT_PROMPT == _extract_ts_template_literal(
+        ts_source, "DEFAULT_HIGHLIGHT_PROMPT"
+    )
+    assert prompts.USER_DIRECTION_BLOCK == _extract_ts_template_literal(
+        ts_source, "USER_DIRECTION_BLOCK"
+    )
+    assert prompts.USER_DIRECTION_REMINDER == _extract_ts_template_literal(
+        ts_source, "USER_DIRECTION_REMINDER"
+    )
+    for token in ("{num_clips}", "{output_language}", "{user_direction}", "{video_context}", "{transcript}"):
+        assert token in prompts.DEFAULT_HIGHLIGHT_PROMPT
 
 
 def test_build_highlight_prompt_uses_str_replace_and_reanchors_direction() -> None:

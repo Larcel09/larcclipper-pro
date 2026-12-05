@@ -18,21 +18,21 @@ function extractPythonTripleQuoted(pySource: string, constName: string): string 
   return pySource.slice(bodyStart, end).replace(/\r\n/g, '\n');
 }
 
-describe('Locked Cuplik Highlight Prompts', () => {
-  const refPath = path.resolve(process.cwd(), 'docs/reference/cuplik-prompts.py');
-  const pySource = fs.readFileSync(refPath, 'utf8');
+describe('Locked Production Highlight Prompts', () => {
+  const pyCorePath = path.resolve(process.cwd(), 'larcclipper_core/prompts.py');
+  const pySource = fs.readFileSync(pyCorePath, 'utf8');
 
-  it('matches DEFAULT_HIGHLIGHT_PROMPT byte-for-byte with docs/reference/cuplik-prompts.py', () => {
+  it('matches DEFAULT_HIGHLIGHT_PROMPT byte-for-byte with larcclipper_core/prompts.py', () => {
     const expected = extractPythonTripleQuoted(pySource, 'DEFAULT_HIGHLIGHT_PROMPT');
     expect(DEFAULT_HIGHLIGHT_PROMPT).toBe(expected);
   });
 
-  it('matches USER_DIRECTION_BLOCK byte-for-byte with docs/reference/cuplik-prompts.py', () => {
+  it('matches USER_DIRECTION_BLOCK byte-for-byte with larcclipper_core/prompts.py', () => {
     const expected = extractPythonTripleQuoted(pySource, 'USER_DIRECTION_BLOCK');
     expect(USER_DIRECTION_BLOCK).toBe(expected);
   });
 
-  it('matches USER_DIRECTION_REMINDER byte-for-byte with docs/reference/cuplik-prompts.py', () => {
+  it('matches USER_DIRECTION_REMINDER byte-for-byte with larcclipper_core/prompts.py', () => {
     const expected = extractPythonTripleQuoted(pySource, 'USER_DIRECTION_REMINDER');
     expect(USER_DIRECTION_REMINDER).toBe(expected);
   });

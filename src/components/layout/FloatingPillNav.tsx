@@ -8,7 +8,7 @@ import type { AppRoute, ThemeId } from '@/types/domain';
 
 const THEME_OPTIONS: { id: ThemeId; dot: string; desc: string }[] = [
   { id: 'graphite', dot: '#6346EB', desc: 'Graphite · Electric Violet' },
-  { id: 'cuplik', dot: '#D34033', desc: 'Charcoal · Crimson Accent' },
+  { id: 'crimson', dot: '#D34033', desc: 'Charcoal · Crimson Accent' },
   { id: 'neon', dot: 'linear-gradient(135deg,#CF4A0A,#C61763)', desc: 'Obsidian · Sunset Gradient' },
   { id: 'lightpro', dot: '#2563EB', desc: 'Editorial Slate · Royal Blue' }
 ];

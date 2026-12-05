@@ -25,3 +25,6 @@ cookies.txt
 Thumbs.db
 *.log
 graphify-out/
+SPEC.md
+tasks/
+docs/

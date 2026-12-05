@@ -70,7 +70,6 @@ launcher/          Zero-DLL self-extracting SFX Rust launcher for single-file Wi
 src/               React 19 + TypeScript + Tailwind v4 + Radix UI + Zustand studio frontend (EN default + ID)
 packaging/         PyInstaller spec & MediaPipe hook for frozen sidecar builds
 scripts/           Automated PowerShell build scripts (build-sidecar.ps1, build-single-exe.ps1)
-docs/reference/    Locked production highlight prompt reference
 tests_py/          Pytest suite for larcclipper_core
 tests/             Vitest suite for frontend store, i18n, prompts, captions & exporters
 ```

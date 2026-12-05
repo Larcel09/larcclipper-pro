@@ -266,7 +266,7 @@ function readUrlBootParams(): {
   if (hashParts[1]) {
     new URLSearchParams(hashParts[1]).forEach((v, k) => params.set(k, v));
   }
-  const validThemes: ThemeId[] = ['graphite', 'cuplik', 'neon', 'lightpro'];
+  const validThemes: ThemeId[] = ['graphite', 'crimson', 'neon', 'lightpro'];
   const validModes: ColorMode[] = ['dark', 'light'];
   const validLangs: LangCode[] = ['id', 'en'];
   const validRoutes: AppRoute[] = [
@@ -310,7 +310,10 @@ function safeLocalSet(key: string, val: string): void {
 }
 
 const boot = readUrlBootParams();
-const initialTheme = (boot.theme ?? (safeLocalGet('lc_theme') as ThemeId | null) ?? 'graphite') as ThemeId;
+const storedTheme = safeLocalGet('lc_theme') as ThemeId | null;
+const allowedThemes: ThemeId[] = ['graphite', 'crimson', 'neon', 'lightpro'];
+const initialTheme: ThemeId =
+  boot.theme ?? (storedTheme && allowedThemes.includes(storedTheme) ? storedTheme : 'graphite');
 const initialMode = (boot.mode ?? (safeLocalGet('lc_mode') as ColorMode | null) ?? 'dark') as ColorMode;
 const initialLang = (boot.lang ?? (safeLocalGet('lc_lang') as LangCode | null) ?? 'en') as LangCode;
 const initialSetupDone = safeLocalGet('lc_setup_done') === 'true';

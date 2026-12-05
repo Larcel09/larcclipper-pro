@@ -47,8 +47,8 @@ export const idLocale = {
   themes: {
     graphite: 'Studio Graphite',
     graphiteDesc: 'Grafit netral berlapis dengan aksen ungu elektrik',
-    cuplik: 'Studio Crimson',
-    cuplikDesc: 'Charcoal hangat dengan aksen merah kirmizi',
+    crimson: 'Studio Crimson',
+    crimsonDesc: 'Charcoal hangat dengan aksen merah kirmizi',
     neon: 'Creator Neon',
     neonDesc: 'Obsidian pekat dengan gradien oranye-magenta energik',
     lightpro: 'Light Pro',

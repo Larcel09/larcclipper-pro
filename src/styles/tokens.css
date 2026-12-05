@@ -115,7 +115,7 @@ html[data-theme="graphite"][data-mode="light"] {
 /* --------------------------------------------------------------------------
    2. STUDIO CRIMSON (Warm Charcoal + Crimson Red Accent)
    -------------------------------------------------------------------------- */
-html[data-theme="cuplik"][data-mode="dark"] {
+html[data-theme="crimson"][data-mode="dark"] {
   --bg: #171717;
   --bg-ambient: radial-gradient(880px 420px at 14% -12%, rgba(234, 112, 96, 0.13), transparent 68%);
   --surface: #1F2125;
@@ -149,7 +149,7 @@ html[data-theme="cuplik"][data-mode="dark"] {
   --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.65);
 }
 
-html[data-theme="cuplik"][data-mode="light"] {
+html[data-theme="crimson"][data-mode="light"] {
   --bg: #F9F7F6;
   --bg-ambient: radial-gradient(880px 420px at 14% -12%, rgba(199, 58, 46, 0.08), transparent 68%);
   --surface: #FFFFFF;

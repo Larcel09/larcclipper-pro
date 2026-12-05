@@ -386,8 +386,8 @@ export function CreateScreen() {
 
         {/* Dynamic Video Metadata Card + Live Subtitle Track Picker */}
         {meta && (
-          <div className="cuplik-video-card">
-            <div className="cuplik-video-thumb">
+          <div className="video-preview-card">
+            <div className="video-preview-thumb">
               {meta.thumbnail ? (
                 <img src={meta.thumbnail} alt={meta.title} />
               ) : (

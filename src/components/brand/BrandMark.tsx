@@ -12,7 +12,7 @@ const PALETTES: Record<
   { a1: string; a2: string; darkTop: string; darkBot: string; lightTop: string; lightBot: string }
 > = {
   graphite: { a1: '#6D4AFF', a2: '#A291FF', darkTop: '#242732', darkBot: '#14161C', lightTop: '#FFFFFF', lightBot: '#EFF1F7' },
-  cuplik:   { a1: '#D34033', a2: '#F27A6B', darkTop: '#27292E', darkBot: '#17181B', lightTop: '#FFFFFF', lightBot: '#F4EFED' },
+  crimson:  { a1: '#D34033', a2: '#F27A6B', darkTop: '#27292E', darkBot: '#17181B', lightTop: '#FFFFFF', lightBot: '#F4EFED' },
   neon:     { a1: '#D91E63', a2: '#FF7A18', darkTop: '#201C2C', darkBot: '#12101A', lightTop: '#FFFFFF', lightBot: '#FCEFE9' },
   lightpro: { a1: '#1D4ED8', a2: '#60A5FA', darkTop: '#1E283D', darkBot: '#111827', lightTop: '#FFFFFF', lightBot: '#EDF2F8' }
 };
@@ -25,7 +25,7 @@ export function BrandMark({ size = 26, tile = true }: BrandMarkProps) {
   const uid = useId().replace(/:/g, '');
   const theme = useStudioStore((s) => s.theme);
   const mode = useStudioStore((s) => s.mode);
-  const p = PALETTES[theme];
+  const p = PALETTES[theme] ?? PALETTES.graphite;
   const isLight = mode === 'light';
 
   const fg = isLight ? '#14171F' : '#FFFFFF';
