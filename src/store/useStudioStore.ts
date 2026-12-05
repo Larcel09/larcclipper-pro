@@ -147,6 +147,11 @@ export interface StudioState {
   };
   runtime: {
     isNative: boolean;
+    version: string;
+    exeDir: string;
+    appDataDir: string;
+    sessionsDir: string;
+    configPath: string;
     binariesDir: string;
     sidecarMode: string;
     engines: BinaryStatusDto[];
@@ -424,6 +429,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   runtime: {
     isNative: false,
+    version: '0.3.8',
+    exeDir: '',
+    appDataDir: '',
+    sessionsDir: '',
+    configPath: '',
     binariesDir: '',
     sidecarMode: '',
     engines: [],
@@ -565,28 +575,36 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set((s) => ({ highlights: s.highlights.map((h) => ({ ...h, selected })) })),
 
   nudgeHighlightTime: (id, field, deltaSec) =>
-    set((s) => ({
-      highlights: s.highlights.map((h) => {
-        if (h.id !== id) return h;
-        if (field === 'startSec') {
-          const nextStart = Math.max(0, Math.min(h.endSec - 10, h.startSec + deltaSec));
-          return { ...h, startSec: nextStart };
-        }
-        const nextEnd = Math.max(h.startSec + 10, h.endSec + deltaSec);
-        return { ...h, endSec: nextEnd };
-      })
-    })),
+    set((s) => {
+      const maxDur = s.create.metadata?.durationSec && s.create.metadata.durationSec > 0 ? s.create.metadata.durationSec : Infinity;
+      return {
+        highlights: s.highlights.map((h) => {
+          if (h.id !== id) return h;
+          if (field === 'startSec') {
+            const nextStart = Math.max(0, Math.min(h.endSec - 10, h.startSec + deltaSec));
+            return { ...h, startSec: nextStart, startTime: fmtSec(Math.round(nextStart)) };
+          }
+          const nextEnd = Math.min(maxDur, Math.max(h.startSec + 10, h.endSec + deltaSec));
+          return { ...h, endSec: nextEnd, endTime: fmtSec(Math.round(nextEnd)) };
+        })
+      };
+    }),
 
   setHighlightTime: (id, field, valueSec) =>
-    set((s) => ({
-      highlights: s.highlights.map((h) => {
-        if (h.id !== id) return h;
-        if (field === 'startSec') {
-          return { ...h, startSec: Math.max(0, Math.min(h.endSec - 10, valueSec)) };
-        }
-        return { ...h, endSec: Math.max(h.startSec + 10, valueSec) };
-      })
-    })),
+    set((s) => {
+      const maxDur = s.create.metadata?.durationSec && s.create.metadata.durationSec > 0 ? s.create.metadata.durationSec : Infinity;
+      return {
+        highlights: s.highlights.map((h) => {
+          if (h.id !== id) return h;
+          if (field === 'startSec') {
+            const nextStart = Math.max(0, Math.min(h.endSec - 10, valueSec));
+            return { ...h, startSec: nextStart, startTime: fmtSec(Math.round(nextStart)) };
+          }
+          const nextEnd = Math.min(maxDur, Math.max(h.startSec + 10, valueSec));
+          return { ...h, endSec: nextEnd, endTime: fmtSec(Math.round(nextEnd)) };
+        })
+      };
+    }),
 
   applyTrimmerPreset: (id, preset) => {
     const deltaMap: Record<StudioState['hlFilter']['trimmerPreset'], number> = {
@@ -597,14 +615,24 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       '120s': 120
     };
     const delta = deltaMap[preset];
-    set((s) => ({
-      hlFilter: { ...s.hlFilter, trimmerPreset: preset },
-      highlights: s.highlights.map((h) =>
-        h.id === id
-          ? { ...h, startSec: Math.max(0, h.aiStartSec - delta), endSec: h.aiEndSec + delta }
-          : h
-      )
-    }));
+    set((s) => {
+      const maxDur = s.create.metadata?.durationSec && s.create.metadata.durationSec > 0 ? s.create.metadata.durationSec : Infinity;
+      return {
+        hlFilter: { ...s.hlFilter, trimmerPreset: preset },
+        highlights: s.highlights.map((h) => {
+          if (h.id !== id) return h;
+          const nextStart = Math.max(0, h.aiStartSec - delta);
+          const nextEnd = Math.min(maxDur, Math.max(nextStart + 10, h.aiEndSec + delta));
+          return {
+            ...h,
+            startSec: nextStart,
+            endSec: nextEnd,
+            startTime: fmtSec(Math.round(nextStart)),
+            endTime: fmtSec(Math.round(nextEnd))
+          };
+        })
+      };
+    });
   },
 
   updateHighlightField: (id, field, val) =>
@@ -647,7 +675,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       reframeMode: kit.reframeMode,
       watermarkText: kit.watermark,
       creditText: kit.credit,
-      captionFont: kit.font
+      captionFont: kit.font,
+      captionSize: kit.captionSize
     });
   },
 
@@ -703,13 +732,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   finalizeBatchRender: (rendered, failed) =>
     set((s) => {
-      const failedById = new Map(failed.map((f) => [`j_${f.id}`, f.error]));
+      const failedById = new Map(failed.map((f) => [f.id.startsWith('j_') ? f.id : `j_${f.id}`, f.error]));
+      const renderedByHighlightId = new Map<string, ClipItem>();
+      for (const c of rendered) {
+        if (c.highlightId) {
+          renderedByHighlightId.set(c.highlightId, c);
+        }
+      }
       const nextQueue = s.queue.map((job) => {
         const failErr = failedById.get(job.id);
         if (failErr) {
           return { ...job, status: 'failed' as const, progress: 100, stage: failErr.slice(0, 140) };
         }
-        const matchedClip = rendered.find((c) => c.title.includes(job.title) || job.title.includes(c.title));
+        const hlKey = job.highlightId ?? (job.id.startsWith('j_') ? job.id.slice(2) : job.id);
+        const matchedClip =
+          renderedByHighlightId.get(hlKey) ?? rendered.find((c) => c.title === job.title);
         if (matchedClip) {
           return {
             ...job,
@@ -723,9 +760,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
       const existingIds = new Set(rendered.map((c) => c.id));
       const mergedClips = [...rendered, ...s.clips.filter((c) => !existingIds.has(c.id))];
+      const countsByProject = new Map<string, number>();
+      for (const c of mergedClips) {
+        countsByProject.set(c.projectId, (countsByProject.get(c.projectId) ?? 0) + 1);
+      }
+      const nextProjects = s.projects.map((p) => {
+        const cnt = countsByProject.get(p.id);
+        return cnt !== undefined ? { ...p, renderedCount: cnt, stepReached: cnt > 0 ? ('render' as const) : p.stepReached } : p;
+      });
       return {
         queue: nextQueue,
-        clips: mergedClips
+        clips: mergedClips,
+        projects: nextProjects
       };
     }),
 

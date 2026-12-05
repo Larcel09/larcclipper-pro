@@ -305,7 +305,14 @@ def generate_social_title(
     raw = _strip_code_fences((resp.choices[0].message.content or "").strip() if resp.choices else "")
     start = raw.find("{")
     end = raw.rfind("}")
-    parsed = json.loads(raw[start : end + 1]) if (start != -1 and end > start) else {}
+    parsed: Dict[str, Any] = {}
+    if start != -1 and end > start:
+        try:
+            candidate = json.loads(raw[start : end + 1])
+            if isinstance(candidate, dict):
+                parsed = candidate
+        except (ValueError, TypeError):
+            parsed = {}
 
     hashtags = parsed.get("hashtags") or []
     if isinstance(hashtags, str):

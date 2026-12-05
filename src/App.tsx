@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import i18n from '@/i18n';
 import { FloatingPillNav } from '@/components/layout/FloatingPillNav';
 import { GlobalModal } from '@/components/layout/GlobalModal';
@@ -50,11 +50,16 @@ export function App() {
   const lang = useStudioStore((s) => s.lang);
   const route = useStudioStore((s) => s.route);
   const navigate = useStudioStore((s) => s.navigate);
+  const setTheme = useStudioStore((s) => s.setTheme);
+  const setMode = useStudioStore((s) => s.setMode);
+  const setLang = useStudioStore((s) => s.setLang);
   const setSetupCompleted = useStudioStore((s) => s.setSetupCompleted);
   const setGpuAccelerationEnabled = useStudioStore((s) => s.setGpuAccelerationEnabled);
   const setClipPadding = useStudioStore((s) => s.setClipPadding);
   const setRuntimeSnapshot = useStudioStore((s) => s.setRuntimeSnapshot);
   const setTempSizeMb = useStudioStore((s) => s.setTempSizeMb);
+  const appearanceMountedRef = useRef(false);
+  const transitionTimerRef = useRef<number | null>(null);
   const patchOnboarding = useStudioStore((s) => s.patchOnboarding);
   const patchCreate = useStudioStore((s) => s.patchCreate);
   const patchRenderConfig = useStudioStore((s) => s.patchRenderConfig);
@@ -72,7 +77,7 @@ export function App() {
     let active = true;
     setRuntimeSnapshot({ isNative: true });
 
-    Promise.all([
+    Promise.allSettled([
       studioApi.getConfig(),
       studioApi.getRuntimeInfo(),
       studioApi.getSecretStatus(),
@@ -82,101 +87,137 @@ export function App() {
       studioApi.listSessions(),
       studioApi.listClips(),
       studioApi.dbListBrandKits(),
-      studioApi.dbGetSetting('ai_models_list')
+      studioApi.dbGetSetting('ai_models_list'),
+      studioApi.getStorageStats()
     ])
       .then(
         ([
-          cfg,
-          runtimeInfo,
-          secrets,
-          engines,
-          gpuReport,
-          cookies,
-          sessions,
-          clips,
-          dbKits,
-          savedModelsJson
+          rCfg,
+          rRuntimeInfo,
+          rSecrets,
+          rEngines,
+          rGpuReport,
+          rCookies,
+          rSessions,
+          rClips,
+          rDbKits,
+          rSavedModels,
+          rStorageStats
         ]) => {
           if (!active) return;
 
-          setRuntimeSnapshot({
-            isNative: true,
-            binariesDir: runtimeInfo?.binaries_dir ?? '',
-            sidecarMode: runtimeInfo?.sidecar_mode ?? '',
-            engines,
-            gpuReport,
-            gpuEncoders: gpuReport?.encoders ?? [],
-            cookiesMessage: cookies.message,
-            hasAiKey: secrets.has_ai_api_key,
-            hasReplizKeys: Boolean(secrets.has_repliz_access_key && secrets.has_repliz_secret_key)
-          });
-          patchCreate({ cookiesValid: cookies.valid });
-          patchOnboarding({ cookiesLoaded: cookies.valid });
-          setTempSizeMb(0);
+          const cfg = rCfg.status === 'fulfilled' ? rCfg.value : null;
+          const runtimeInfo = rRuntimeInfo.status === 'fulfilled' ? rRuntimeInfo.value : null;
+          const secrets =
+            rSecrets.status === 'fulfilled'
+              ? rSecrets.value
+              : {
+                  has_ai_api_key: false,
+                  has_repliz_access_key: false,
+                  has_repliz_secret_key: false
+                };
+          const engines = rEngines.status === 'fulfilled' ? rEngines.value : [];
+          const gpuReport = rGpuReport.status === 'fulfilled' ? rGpuReport.value : null;
+          const cookies =
+            rCookies.status === 'fulfilled'
+              ? rCookies.value
+              : { valid: false, path: '', foundKeys: [], message: '' };
+          const sessions = rSessions.status === 'fulfilled' ? rSessions.value : [];
+          const clips = rClips.status === 'fulfilled' ? rClips.value : [];
+          const dbKits = rDbKits.status === 'fulfilled' ? rDbKits.value : [];
+          const savedModelsJson = rSavedModels.status === 'fulfilled' ? rSavedModels.value : null;
+          const storageStats = rStorageStats.status === 'fulfilled' ? rStorageStats.value : null;
 
-          if (cfg) {
-            if (cfg.onboarding_completed) {
-              setSetupCompleted(true);
-              if (!window.location.hash && useStudioStore.getState().route === 'onboarding') {
-                navigate('create');
-              }
-            } else {
-              setSetupCompleted(false);
-              if (!window.location.hash) {
-                navigate('onboarding');
-              }
-            }
+        setRuntimeSnapshot({
+          isNative: true,
+          version: runtimeInfo?.version ?? '0.3.8',
+          exeDir: runtimeInfo?.exe_dir ?? '',
+          appDataDir: runtimeInfo?.app_data_dir ?? '',
+          sessionsDir: runtimeInfo?.sessions_dir ?? '',
+          configPath: runtimeInfo?.config_path ?? '',
+          binariesDir: runtimeInfo?.binaries_dir ?? '',
+          sidecarMode: runtimeInfo?.sidecar_mode ?? '',
+          engines,
+          gpuReport,
+          gpuEncoders: gpuReport?.encoders ?? [],
+          cookiesMessage: cookies.message,
+          hasAiKey: secrets.has_ai_api_key,
+          hasReplizKeys: Boolean(secrets.has_repliz_access_key && secrets.has_repliz_secret_key)
+        });
+        patchCreate({ cookiesValid: cookies.valid });
+        patchOnboarding({ cookiesLoaded: cookies.valid });
+        setTempSizeMb(storageStats?.tempSizeMb ?? 0);
 
-            const provider = cfg.ai_provider || 'gemini';
-            const baseUrl =
-              cfg.ai_base_url || AI_PROVIDER_BASE_URLS[provider]?.baseUrl || AI_PROVIDER_BASE_URLS.gemini.baseUrl;
-            let availableModels: string[] = [];
-            if (savedModelsJson) {
-              try {
-                const parsed = JSON.parse(savedModelsJson);
-                if (Array.isArray(parsed)) availableModels = parsed.filter((x) => typeof x === 'string');
-              } catch {
-                // ignore malformed list
-              }
-            }
-            const model = cfg.ai_model || '';
-            if (model && !availableModels.includes(model)) {
-              availableModels = [model, ...availableModels];
-            }
-            patchOnboarding({ provider, baseUrl, model, availableModels });
-            if (model) patchCreate({ aiModel: model });
+        if (cfg) {
+          const validThemes = ['graphite', 'cuplik', 'neon', 'lightpro'] as const;
+          if (validThemes.includes(cfg.theme as any)) {
+            setTheme(cfg.theme as (typeof validThemes)[number]);
+          }
+          if (cfg.color_mode === 'dark' || cfg.color_mode === 'light') {
+            setMode(cfg.color_mode);
+          }
+          if (cfg.language === 'en' || cfg.language === 'id') {
+            setLang(cfg.language);
+          }
 
-            if (cfg.custom_highlight_prompt) {
-              setSettingsPromptOverride(cfg.custom_highlight_prompt);
+          if (cfg.onboarding_completed) {
+            setSetupCompleted(true);
+            if (!window.location.hash && useStudioStore.getState().route === 'onboarding') {
+              navigate('create');
             }
-            setGpuAccelerationEnabled(cfg.use_gpu !== false);
-            setClipPadding(cfg.clip_padding_before ?? 1.0, cfg.clip_padding_after ?? 1.0);
-
-            const outFolder = cfg.sessions_dir?.trim() || runtimeInfo?.sessions_dir || '';
-            if (outFolder) {
-              patchRenderConfig({ outputFolder: outFolder });
+          } else {
+            setSetupCompleted(false);
+            if (!window.location.hash) {
+              navigate('onboarding');
             }
           }
 
-          if (sessions.length > 0) setProjects(sessions);
-          if (clips.length > 0) setClips(clips);
+          const provider = cfg.ai_provider || 'gemini';
+          const baseUrl =
+            cfg.ai_base_url || AI_PROVIDER_BASE_URLS[provider]?.baseUrl || AI_PROVIDER_BASE_URLS.gemini.baseUrl;
+          let availableModels: string[] = [];
+          if (savedModelsJson) {
+            try {
+              const parsed = JSON.parse(savedModelsJson);
+              if (Array.isArray(parsed)) availableModels = parsed.filter((x) => typeof x === 'string');
+            } catch {
+              // ignore malformed list
+            }
+          }
+          const model = cfg.ai_model || '';
+          if (model && !availableModels.includes(model)) {
+            availableModels = [model, ...availableModels];
+          }
+          patchOnboarding({ provider, baseUrl, model, availableModels });
+          if (model) patchCreate({ aiModel: model });
 
-          if (dbKits.length > 0) {
-            const parsed: BrandKit[] = dbKits
-              .map((k) => {
-                try {
-                  return { ...JSON.parse(k.payloadJson), id: k.id, name: k.name, isDefault: k.isDefault } as BrandKit;
-                } catch {
-                  return null;
-                }
-              })
-              .filter((k): k is BrandKit => k !== null);
-            if (parsed.length > 0) setBrandKits(parsed);
+          if (cfg.custom_highlight_prompt) {
+            setSettingsPromptOverride(cfg.custom_highlight_prompt);
+          }
+          setGpuAccelerationEnabled(cfg.use_gpu !== false);
+          setClipPadding(cfg.clip_padding_before ?? 1.0, cfg.clip_padding_after ?? 1.0);
+
+          const outFolder = cfg.sessions_dir?.trim() || runtimeInfo?.sessions_dir || '';
+          if (outFolder) {
+            patchRenderConfig({ outputFolder: outFolder });
           }
         }
-      )
-      .catch(() => {
-        // Non-fatal startup probe fallback
+
+        if (sessions.length > 0) setProjects(sessions);
+        if (clips.length > 0) setClips(clips);
+
+        if (dbKits.length > 0) {
+          const parsed: BrandKit[] = dbKits
+            .map((k) => {
+              try {
+                return { ...JSON.parse(k.payloadJson), id: k.id, name: k.name, isDefault: k.isDefault } as BrandKit;
+              } catch {
+                return null;
+              }
+            })
+            .filter((k): k is BrandKit => k !== null);
+          if (parsed.length > 0) setBrandKits(parsed);
+        }
       });
 
     const unlistenPromises = [
@@ -192,6 +233,9 @@ export function App() {
     };
   }, [
     navigate,
+    setTheme,
+    setMode,
+    setLang,
     setSetupCompleted,
     setGpuAccelerationEnabled,
     setClipPadding,
@@ -212,13 +256,68 @@ export function App() {
 
   useEffect(() => {
     const html = document.documentElement;
-    html.setAttribute('data-theme', theme);
-    html.setAttribute('data-mode', mode);
+    const applyAppearance = () => {
+      html.setAttribute('data-theme', theme);
+      html.setAttribute('data-mode', mode);
+    };
+
+    if (!appearanceMountedRef.current) {
+      appearanceMountedRef.current = true;
+      applyAppearance();
+      return;
+    }
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const docWithVt = document as Document & {
+      startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+    };
+
+    if (!reducedMotion && typeof docWithVt.startViewTransition === 'function') {
+      try {
+        docWithVt.startViewTransition(() => {
+          applyAppearance();
+        });
+        return;
+      } catch {
+        // Fall through to CSS transition fallback
+      }
+    }
+
+    if (!reducedMotion) {
+      html.classList.add('theme-transitioning');
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+      }
+      applyAppearance();
+      transitionTimerRef.current = window.setTimeout(() => {
+        html.classList.remove('theme-transitioning');
+        transitionTimerRef.current = null;
+      }, 320);
+      return;
+    }
+
+    applyAppearance();
+  }, [theme, mode]);
+
+  useEffect(() => {
+    const html = document.documentElement;
     html.setAttribute('lang', lang);
     if (i18n.language !== lang) {
       i18n.changeLanguage(lang);
     }
-  }, [theme, mode, lang]);
+  }, [lang]);
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const syncHash = () => {

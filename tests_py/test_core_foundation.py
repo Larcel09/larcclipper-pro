@@ -13,6 +13,8 @@ from larcclipper_core import constants, cookies, gpu, helpers
 
 def test_app_data_dir_honors_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = tmp_path / "custom_appdata"
+    monkeypatch.delenv("LARCCLIPPER_BIN_DIR", raising=False)
+    monkeypatch.delenv("LARCCLIPPER_LAUNCHER_DIR", raising=False)
     monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(target))
     assert constants.get_app_data_dir() == target
     assert constants.get_default_binaries_dir() == target / "bin"

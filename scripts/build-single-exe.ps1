@@ -1,6 +1,6 @@
 param(
     [switch]$SkipSidecar,
-    [string]$Version = "0.2.0"
+    [string]$Version = "0.3.8"
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,18 +20,39 @@ try {
     npm run build
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
 
+    $CargoToolchainArgs = @()
+    $WindresCmd = Get-Command windres -ErrorAction SilentlyContinue
+    if (-not $WindresCmd) {
+        $MingwBin = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\MartinStorsjo.LLVM-MinGW.UCRT*" -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ChildItem $_.FullName -Filter "llvm-mingw*" -Directory -ErrorAction SilentlyContinue } |
+            ForEach-Object { Join-Path $_.FullName "bin" } |
+            Where-Object { Test-Path (Join-Path $_ "windres.exe") } |
+            Select-Object -First 1
+        if ($MingwBin) {
+            $env:PATH = "$MingwBin;$env:PATH"
+            $WindresCmd = Get-Command windres -ErrorAction SilentlyContinue
+        }
+    }
+    if ($WindresCmd -and $WindresCmd.Source -match "ucrt") {
+        $InstalledToolchains = (& rustup toolchain list 2>$null) -join "`n"
+        if ($InstalledToolchains -match "stable-x86_64-pc-windows-gnullvm") {
+            $CargoToolchainArgs = @("+stable-x86_64-pc-windows-gnullvm")
+            Write-Host "==> Using Rust toolchain stable-x86_64-pc-windows-gnullvm (matching LLVM-MinGW UCRT)" -ForegroundColor Gray
+        }
+    }
+
     Write-Host "==> Building Tauri 2 release app (--features custom-protocol)..." -ForegroundColor Cyan
-    cargo build --release --features custom-protocol --manifest-path (Join-Path $Root "src-tauri\Cargo.toml")
+    & cargo @CargoToolchainArgs build --release --features custom-protocol --manifest-path (Join-Path $Root "src-tauri\Cargo.toml")
     if ($LASTEXITCODE -ne 0) { throw "Tauri release build failed." }
 
     $TauriReleaseDir = Join-Path $Root "src-tauri\target\release"
     $AppExe = Join-Path $TauriReleaseDir "larcclipper-pro.exe"
     $WebViewDll = Join-Path $TauriReleaseDir "WebView2Loader.dll"
     if (-not (Test-Path $AppExe)) { throw "Missing Tauri release app: $AppExe" }
-    if (-not (Test-Path $WebViewDll)) { throw "Missing WebView2Loader.dll: $WebViewDll" }
+    $HasWebViewDll = Test-Path $WebViewDll
 
     Write-Host "==> Building zero-DLL single-EXE launcher..." -ForegroundColor Cyan
-    cargo build --release --manifest-path (Join-Path $Root "launcher\Cargo.toml")
+    & cargo @CargoToolchainArgs build --release --manifest-path (Join-Path $Root "launcher\Cargo.toml")
     if ($LASTEXITCODE -ne 0) { throw "Launcher build failed." }
 
     $LauncherExe = Join-Path $Root "launcher\target\release\larcclipper-launcher.exe"
@@ -43,7 +64,9 @@ try {
     New-Item -ItemType Directory -Path $StageDir | Out-Null
 
     Copy-Item $AppExe (Join-Path $StageDir "larcclipper-app.exe")
-    Copy-Item $WebViewDll (Join-Path $StageDir "WebView2Loader.dll")
+    if ($HasWebViewDll) {
+        Copy-Item $WebViewDll (Join-Path $StageDir "WebView2Loader.dll")
+    }
     Copy-Item -Recurse $SidecarDir (Join-Path $StageDir "sidecar")
 
     $PayloadZip = Join-Path $Root "build\single_exe_payload.zip"
@@ -54,7 +77,7 @@ try {
     $OutSums = Join-Path $ReleaseDir "SHA256SUMS.txt"
 
     $PackScript = @"
-import hashlib, os, sys, zipfile
+import hashlib, os, shutil, sys, zipfile
 from pathlib import Path
 
 stage_dir = Path(sys.argv[1])
@@ -94,10 +117,9 @@ with zipfile.ZipFile(out_main, "r") as zcheck:
     assert zcheck.comment == comment, f"Comment mismatch: {zcheck.comment!r}"
     names = zcheck.namelist()
     assert "larcclipper-app.exe" in names
-    assert "WebView2Loader.dll" in names
     assert "sidecar/larcclipper-sidecar.exe" in names
 
-out_ver.write_bytes(out_main.read_bytes())
+shutil.copy2(out_main, out_ver)
 size_mb = out_main.stat().st_size / (1024 * 1024)
 print(f"PACK_OK tag=v{version}-{tag_hash} files={len(names)} size_mb={size_mb:.2f}")
 "@

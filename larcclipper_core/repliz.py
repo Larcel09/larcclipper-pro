@@ -41,7 +41,10 @@ def list_accounts(
     if resp.status_code >= 400:
         raise RuntimeError(f"Repliz account fetch failed ({resp.status_code}): {resp.text[:240]}")
 
-    payload = resp.json()
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise RuntimeError(f"Repliz returned non-JSON response ({resp.status_code}): {resp.text[:240]}") from exc
     docs = payload.get("docs") or payload.get("data") or (payload if isinstance(payload, list) else [])
     accounts: List[Dict[str, Any]] = []
     for item in docs:
@@ -83,6 +86,10 @@ def schedule_post(
 
     url = f"{_norm_base(base_url)}/schedule"
     results: List[Dict[str, Any]] = []
+    scheduled_count = 0
+    failed_count = 0
+    auth_pair = _auth(access_key, secret_key)
+
     for account_id in account_ids:
         body = {
             "accountId": account_id,
@@ -92,17 +99,47 @@ def schedule_post(
             "medias": [{"type": "video", "url": clean_media}],
             "scheduleAt": schedule_at,
         }
-        resp = requests.post(
-            url,
-            auth=_auth(access_key, secret_key),
-            json=body,
-            headers={"Accept": "application/json", "Content-Type": "application/json"},
-            timeout=30.0,
-        )
-        if resp.status_code >= 400:
-            raise RuntimeError(
-                f"Repliz schedule failed for account {account_id} ({resp.status_code}): {resp.text[:240]}"
+        try:
+            resp = requests.post(
+                url,
+                auth=auth_pair,
+                json=body,
+                headers={"Accept": "application/json", "Content-Type": "application/json"},
+                timeout=30.0,
             )
-        results.append(resp.json())
+            if resp.status_code >= 400:
+                failed_count += 1
+                results.append(
+                    {
+                        "account_id": account_id,
+                        "success": False,
+                        "message": f"HTTP {resp.status_code}: {resp.text[:240]}",
+                        "data": None,
+                    }
+                )
+                continue
+            try:
+                data = resp.json() if resp.text.strip() else {}
+            except ValueError:
+                data = {"raw": resp.text[:240]}
+            scheduled_count += 1
+            results.append(
+                {
+                    "account_id": account_id,
+                    "success": True,
+                    "message": "Scheduled",
+                    "data": data,
+                }
+            )
+        except Exception as exc:
+            failed_count += 1
+            results.append(
+                {
+                    "account_id": account_id,
+                    "success": False,
+                    "message": str(exc)[:240],
+                    "data": None,
+                }
+            )
 
-    return {"scheduled": len(results), "results": results}
+    return {"scheduled": scheduled_count, "failed": failed_count, "results": results}

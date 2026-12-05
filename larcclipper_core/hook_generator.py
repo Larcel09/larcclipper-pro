@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import textwrap
 from pathlib import Path
 from typing import Optional, Tuple
@@ -36,7 +37,7 @@ def _parse_hex_rgba(hex_color: str, alpha: int = 255) -> Tuple[int, int, int, in
     raw = (hex_color or "#FFFFFF").strip().lstrip("#")
     if len(raw) == 3:
         raw = "".join(c * 2 for c in raw)
-    if len(raw) != 6:
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", raw):
         return (255, 255, 255, alpha)
     return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16), alpha)
 

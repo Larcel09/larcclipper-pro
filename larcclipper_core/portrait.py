@@ -11,6 +11,7 @@ Falls back gracefully to OpenCV Haar face detection or centered crop if
 from __future__ import annotations
 
 import subprocess
+import threading
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -160,7 +161,7 @@ def _analyze_speaker_track(
             from mediapipe.tasks.python import vision
 
             options = vision.FaceLandmarkerOptions(
-                base_options=mp_python.BaseOptions(model_asset_path=str(model_path)),
+                base_options=mp_python.BaseOptions(model_asset_buffer=model_path.read_bytes()),
                 running_mode=vision.RunningMode.VIDEO,
                 num_faces=5,
                 min_face_detection_confidence=0.45,
@@ -310,13 +311,37 @@ def _pipe_cropped_frames(
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         creationflags=SUBPROCESS_FLAGS,
     )
 
+    stderr_chunks: List[bytes] = []
+
+    def _drain_stderr() -> None:
+        if proc.stderr is None:
+            return
+        try:
+            while True:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    break
+                if sum(len(c) for c in stderr_chunks) < 65536:
+                    stderr_chunks.append(chunk)
+        except Exception:
+            pass
+        finally:
+            try:
+                proc.stderr.close()
+            except OSError:
+                pass
+
+    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    stderr_thread.start()
+
     cap = cv2.VideoCapture(str(input_path))
     idx = 0
+    write_failed = False
     try:
         assert proc.stdin is not None
         while True:
@@ -333,6 +358,13 @@ def _pipe_cropped_frames(
             except BrokenPipeError:
                 break
             idx += 1
+    except Exception:
+        write_failed = True
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        raise
     finally:
         cap.release()
         if proc.stdin:
@@ -340,9 +372,26 @@ def _pipe_cropped_frames(
                 proc.stdin.close()
             except OSError:
                 pass
+        if write_failed:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+            stderr_thread.join(timeout=2)
 
-    _, stderr_bytes = proc.communicate(timeout=600)
-    stderr_txt = (stderr_bytes or b"").decode("utf-8", errors="replace").strip()
+    try:
+        proc.wait(timeout=600)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        proc.wait(timeout=10)
+        stderr_thread.join(timeout=2)
+        return False, "FFmpeg timed out while encoding reframed video."
+
+    stderr_thread.join(timeout=5)
+    stderr_txt = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
     ok = proc.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 1000
     return ok, stderr_txt
 

@@ -173,13 +173,31 @@ def dispatch_command(
         )
 
         progress(55.0, "Analyzing transcript with AI...", "ai")
-        transcript_text = srt_parser.format_transcript_for_ai(sub_res["segments"])
+        analysis_segments = sub_res["segments"]
+        range_start_raw = p.get("range_start")
+        range_end_raw = p.get("range_end")
+        if range_start_raw or range_end_raw:
+            r_start = helpers.parse_timestamp_to_seconds(range_start_raw) if range_start_raw else 0.0
+            r_end = (
+                helpers.parse_timestamp_to_seconds(range_end_raw)
+                if range_end_raw
+                else float(video_meta.get("duration") or 0.0) or 1e9
+            )
+            if r_end > r_start:
+                filtered = srt_parser.slice_segments(analysis_segments, r_start, r_end, shift_to_zero=False)
+                if filtered:
+                    analysis_segments = filtered
+        transcript_text = srt_parser.format_transcript_for_ai(analysis_segments)
         video_context = (
             f"Title: {video_meta.get('title', '')}\n"
             f"Channel: {video_meta.get('channel', '')}\n"
             f"Duration: {video_meta.get('duration', 0)}s"
         )
-        output_lang = str(p.get("output_language") or sub_lang or "Indonesian")
+        raw_out_lang = str(p.get("output_language") or "").strip()
+        if not raw_out_lang or raw_out_lang.lower() == "auto":
+            output_lang = str(video_meta.get("language") or sub_lang or "English")
+        else:
+            output_lang = raw_out_lang
         ai_res = highlight_finder.find_highlights(
             transcript=transcript_text,
             base_url=p.get("base_url"),
@@ -200,6 +218,7 @@ def dispatch_command(
         session_payload = {
             "video_id": video_meta.get("video_id", ""),
             "source_type": video_meta.get("source_type", "url"),
+            "url": video_meta.get("url") or url,
             "source_url": video_meta.get("url") or url,
             "title": video_meta.get("title", "Untitled"),
             "channel": video_meta.get("channel", ""),
@@ -231,9 +250,10 @@ def dispatch_command(
         }
 
     if cmd == "download_proxy":
-        sdir = Path(str(p.get("session_dir") or ""))
-        if not str(sdir).strip():
+        raw_sdir = str(p.get("session_dir") or "").strip()
+        if not raw_sdir:
             raise ValueError("session_dir is required for download_proxy.")
+        sdir = Path(raw_sdir)
         sdata = session.load_session_data(sdir) or {}
         url = str(p.get("url") or sdata.get("source_url") or "")
         duration = float(p.get("duration") or sdata.get("duration") or 0.0)
@@ -254,9 +274,10 @@ def dispatch_command(
         return res
 
     if cmd == "process_selected_highlights":
-        sdir = Path(str(p.get("session_dir") or ""))
-        if not str(sdir).strip():
+        raw_sdir = str(p.get("session_dir") or "").strip()
+        if not raw_sdir:
             raise ValueError("session_dir is required.")
+        sdir = Path(raw_sdir)
         sdata = session.load_session_data(sdir) or {}
 
         # Load parsed words/segments directly from session files on disk
@@ -337,13 +358,29 @@ def dispatch_command(
         return {"session": data, "segments": segs}
 
     if cmd == "delete_session":
-        return {"deleted": session.delete_session(str(p.get("session_dir") or ""))}
+        return {
+            "deleted": session.delete_session(
+                str(p.get("session_dir") or ""),
+                sessions_root=p.get("sessions_dir") or None,
+            )
+        }
 
     if cmd == "list_clips":
         return {"clips": session.list_all_clips(p.get("sessions_dir") or None)}
 
     if cmd == "delete_clip":
-        return {"deleted": session.delete_clip(str(p.get("clip_dir") or ""))}
+        return {
+            "deleted": session.delete_clip(
+                str(p.get("clip_dir") or ""),
+                sessions_root=p.get("sessions_dir") or None,
+            )
+        }
+
+    if cmd == "get_storage_stats":
+        return session.get_storage_stats(p.get("sessions_dir") or None)
+
+    if cmd == "clear_temp_cache":
+        return session.clear_temp_cache(p.get("sessions_dir") or None)
 
     if cmd == "repliz_list_accounts":
         return repliz.list_accounts(
@@ -363,6 +400,31 @@ def dispatch_command(
             schedule_at=str(p.get("schedule_at") or ""),
             base_url=p.get("base_url"),
         )
+
+    if cmd == "self_check":
+        import importlib
+
+        checks = {
+            "mediapipe_vision": "mediapipe.tasks.python.vision",
+            "cv2": "cv2",
+            "numpy": "numpy",
+            "pil": "PIL.Image",
+            "openai": "openai",
+        }
+        modules: Dict[str, bool] = {}
+        errors: Dict[str, str] = {}
+        for key, mod_name in checks.items():
+            try:
+                importlib.import_module(mod_name)
+                modules[key] = True
+            except Exception as exc:
+                modules[key] = False
+                errors[key] = f"{type(exc).__name__}: {exc}"
+        return {
+            "ok": all(modules.values()),
+            "modules": modules,
+            "errors": errors,
+        }
 
     if cmd == "shutdown":
         return {"status": "bye"}

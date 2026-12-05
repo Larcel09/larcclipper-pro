@@ -1,15 +1,28 @@
 const SERVICE_NAME: &str = "com.larcclipper.pro";
+const ALLOWED_SECRET_KEYS: &[&str] = &["ai_api_key", "repliz_access_key", "repliz_secret_key"];
+
+pub fn is_allowed_secret_key(key: &str) -> bool {
+    ALLOWED_SECRET_KEYS.contains(&key)
+}
 
 pub fn set_secret(key: &str, value: &str) -> Result<(), String> {
+    if !is_allowed_secret_key(key) {
+        return Err(format!("Unknown secret key '{key}'."));
+    }
     let entry = keyring::Entry::new(SERVICE_NAME, key).map_err(|e| e.to_string())?;
     if value.trim().is_empty() {
-        let _ = entry.delete_credential();
-        return Ok(());
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        }
     }
     entry.set_password(value).map_err(|e| e.to_string())
 }
 
 pub fn get_secret(key: &str) -> Result<Option<String>, String> {
+    if !is_allowed_secret_key(key) {
+        return Err(format!("Unknown secret key '{key}'."));
+    }
     let entry = keyring::Entry::new(SERVICE_NAME, key).map_err(|e| e.to_string())?;
     match entry.get_password() {
         Ok(secret) => Ok(Some(secret)),
@@ -20,4 +33,19 @@ pub fn get_secret(key: &str) -> Result<Option<String>, String> {
 
 pub fn has_secret(key: &str) -> bool {
     matches!(get_secret(key), Ok(Some(v)) if !v.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_key_allowlist_blocks_arbitrary_keys() {
+        assert!(is_allowed_secret_key("ai_api_key"));
+        assert!(is_allowed_secret_key("repliz_access_key"));
+        assert!(is_allowed_secret_key("repliz_secret_key"));
+        assert!(!is_allowed_secret_key("arbitrary_key"));
+        assert!(set_secret("arbitrary_key", "val").is_err());
+        assert!(get_secret("arbitrary_key").is_err());
+    }
 }

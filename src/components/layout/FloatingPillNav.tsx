@@ -7,10 +7,10 @@ import { useStudioStore } from '@/store/useStudioStore';
 import type { AppRoute, ThemeId } from '@/types/domain';
 
 const THEME_OPTIONS: { id: ThemeId; dot: string; desc: string }[] = [
-  { id: 'graphite', dot: '#6346EB', desc: 'Geist · Graphite Violet' },
-  { id: 'cuplik', dot: '#D34033', desc: 'Plus Jakarta · Charcoal Red' },
-  { id: 'neon', dot: 'linear-gradient(135deg,#CF4A0A,#C61763)', desc: 'Sora · Creator Gradient' },
-  { id: 'lightpro', dot: '#2563EB', desc: 'Inter · Editorial Slate' }
+  { id: 'graphite', dot: '#6346EB', desc: 'Graphite · Electric Violet' },
+  { id: 'cuplik', dot: '#D34033', desc: 'Charcoal · Crimson Accent' },
+  { id: 'neon', dot: 'linear-gradient(135deg,#CF4A0A,#C61763)', desc: 'Obsidian · Sunset Gradient' },
+  { id: 'lightpro', dot: '#2563EB', desc: 'Editorial Slate · Royal Blue' }
 ];
 
 export function FloatingPillNav() {
@@ -129,14 +129,20 @@ export function FloatingPillNav() {
                     <button
                       type="button"
                       className={`segmented-btn${mode === 'dark' ? ' is-active' : ''}`}
-                      onClick={() => setMode('dark')}
+                      onClick={() => {
+                        setMode('dark');
+                        void studioApi.patchConfig({ color_mode: 'dark' });
+                      }}
                     >
                       {t('themes.dark')}
                     </button>
                     <button
                       type="button"
                       className={`segmented-btn${mode === 'light' ? ' is-active' : ''}`}
-                      onClick={() => setMode('light')}
+                      onClick={() => {
+                        setMode('light');
+                        void studioApi.patchConfig({ color_mode: 'light' });
+                      }}
                     >
                       {t('themes.light')}
                     </button>
@@ -148,7 +154,10 @@ export function FloatingPillNav() {
                       key={th.id}
                       type="button"
                       className={`swatch-btn${theme === th.id ? ' is-active' : ''}`}
-                      onClick={() => setTheme(th.id)}
+                      onClick={() => {
+                        setTheme(th.id);
+                        void studioApi.patchConfig({ theme: th.id });
+                      }}
                     >
                       <span className="swatch-dot" style={{ background: th.dot }} />
                       <span className="flex flex-col min-w-0">
@@ -167,18 +176,26 @@ export function FloatingPillNav() {
           <button
             type="button"
             className="pill-icon-btn"
-            title={t('nav.modeToggle')}
-            aria-label={t('nav.modeToggle')}
-            onClick={toggleMode}
+            title={mode === 'dark' ? t('nav.modeDarkActive') : t('nav.modeLightActive')}
+            aria-label={mode === 'dark' ? t('nav.modeDarkActive') : t('nav.modeLightActive')}
+            onClick={() => {
+              const nextMode = mode === 'dark' ? 'light' : 'dark';
+              toggleMode();
+              void studioApi.patchConfig({ color_mode: nextMode });
+            }}
           >
-            {mode === 'dark' ? <Sun className="lc-icon" /> : <Moon className="lc-icon" />}
+            {mode === 'dark' ? <Moon className="lc-icon" /> : <Sun className="lc-icon" />}
           </button>
 
           <button
             type="button"
             className="pill-lang-btn"
             title={t('nav.langToggle')}
-            onClick={toggleLang}
+            onClick={() => {
+              const nextLang = lang === 'id' ? 'en' : 'id';
+              toggleLang();
+              void studioApi.patchConfig({ language: nextLang });
+            }}
           >
             {lang.toUpperCase()}
           </button>

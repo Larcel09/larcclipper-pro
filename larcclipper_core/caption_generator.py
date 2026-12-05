@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -82,7 +83,7 @@ def hex_to_ass_color(hex_color: str, alpha: int = 0) -> str:
     raw = (hex_color or "#FFFFFF").strip().lstrip("#")
     if len(raw) == 3:
         raw = "".join(c * 2 for c in raw)
-    if len(raw) != 6:
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", raw):
         return "&H00FFFFFF"
     r, g, b = raw[0:2].upper(), raw[2:4].upper(), raw[4:6].upper()
     return f"&H{alpha:02X}{b}{g}{r}"
@@ -101,8 +102,9 @@ def escape_ass_text(text: str) -> str:
 def escape_ffmpeg_filter_path(path: str | Path) -> str:
     """Escape a filesystem path for FFmpeg libass ``ass='...'`` filter on Windows & POSIX."""
     posix = Path(path).resolve().as_posix()
-    # Escape drive colon (C:/ -> C\:/) and single quotes
-    escaped = posix.replace(":", r"\:").replace("'", r"\'")
+    # Inside FFmpeg single-quoted ass='...', escape backslashes & colons for libass option parsing,
+    # and break out of single quotes using '\\'' so apostrophes survive both graphparser and av_opt.
+    escaped = posix.replace("\\", r"\\").replace(":", r"\:").replace("'", r"'\\\''")
     return escaped
 
 

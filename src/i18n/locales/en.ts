@@ -30,6 +30,8 @@ export const enLocale = {
     queueActive: 'Queue',
     themeLabel: 'Theme',
     modeToggle: 'Toggle light/dark mode',
+    modeDarkActive: 'Dark Mode active — click for Light Mode',
+    modeLightActive: 'Light Mode active — click for Dark Mode',
     langToggle: 'Switch language'
   },
   stepper: {
@@ -44,13 +46,13 @@ export const enLocale = {
   },
   themes: {
     graphite: 'Studio Graphite',
-    graphiteDesc: 'Geist · Layered dark neutral inspired by Linear/Arc',
-    cuplik: 'Cuplik Evolved',
-    cuplikDesc: 'Plus Jakarta Sans · Warm charcoal & crimson accents',
+    graphiteDesc: 'Layered neutral graphite with electric violet accents',
+    cuplik: 'Studio Crimson',
+    cuplikDesc: 'Warm studio charcoal with crimson red accents',
     neon: 'Creator Neon',
-    neonDesc: 'Sora + Inter · Energetic orange-magenta gradient',
+    neonDesc: 'Deep obsidian with energetic sunset orange-magenta glow',
     lightpro: 'Light Pro',
-    lightproDesc: 'Inter · Crisp modern editorial workspace',
+    lightproDesc: 'Crisp editorial slate with clean royal blue accents',
     dark: 'Dark',
     light: 'Light'
   },
@@ -69,7 +71,7 @@ export const enLocale = {
     gdrivePlaceholder: 'Paste Google Drive share URL...',
     pasteBtn: 'Paste',
     dropTitle: 'Drop a video file here or click to browse',
-    dropSub: 'Supports MP4, MOV, MKV, WebM, AVI — transcribed locally via Whisper',
+    dropSub: 'Supports MP4, MOV, MKV, WebM, AVI — auto-loads matching .srt/.vtt or upload subtitles below',
     cookiesReady: 'YouTube cookies active (1080p enabled)',
     cookiesMissing: 'No cookies configured (480p cap)',
     previewHeatmap: 'Most Replayed heatmap detected',
@@ -87,7 +89,7 @@ export const enLocale = {
     langEn: 'English',
     transcriptSource: 'Transcript Source',
     trYoutube: 'YouTube Subtitles',
-    trWhisper: 'Local Whisper',
+    trWhisper: 'Auto .srt/.vtt',
     trUpload: 'SRT',
     uploadSrtBtn: 'Choose .srt File',
     srtLoaded: 'Subtitle loaded: {{name}}',
@@ -247,6 +249,7 @@ export const enLocale = {
     autoDetectSub: 'Fastest available encoder',
     cpuSub: 'Universal software encode',
     detected: 'Detected',
+    encodersEmptyHint: 'No hardware encoders detected yet. Click Re-detect after installing FFmpeg in Settings -> Dependencies.',
     outputFolder: 'Output Folder',
     outputFolderPh: 'Default Videos/LarcClipper Pro',
     outputFolderToast: 'Output folder updated: {{path}}',
@@ -390,9 +393,9 @@ export const enLocale = {
     testConnBtn: 'Test Connection',
     connVerified: 'Connected to {{model}} ({{ms}} ms)',
     lockedPromptTitle: 'Base Highlight Prompt (Locked)',
-    lockedBadge: 'Locked · Verbatim Cuplik',
+    lockedBadge: 'Locked · Production Default',
     lockedPromptDesc:
-      'Copied verbatim from Cuplik to preserve highlight selection quality and strict 6-field JSON output. Only duration numbers adapt to your target preset.',
+      'Locked production highlight prompt to preserve moment selection quality and strict 6-field JSON output. Only duration numbers adapt to your target preset.',
     customPromptTitle: 'Optional Custom Prompt Override',
     customPromptPh: 'Leave empty to always use the locked default prompt above...',
     cookiesStatusTitle: 'YouTube cookies.txt Status',
@@ -405,7 +408,7 @@ export const enLocale = {
     cookiesRemoved: 'Local cookies removed.',
     engineTitle: 'Dependencies',
     engineSubtitle:
-      'Download or update required media tools on demand. Tools are stored cleanly in your Dependencies Folder.',
+      'Download or update required media tools on demand. Tools are stored in the application bin folder.',
     binariesFolderLabel: 'Dependencies Folder',
     resetDefaultDir: 'Reset to default folder',
     binariesDirChanged: 'Dependencies folder updated to {{path}}.',
@@ -437,12 +440,13 @@ export const enLocale = {
       cpuFallback: 'CPU (libx264)',
       redetectBtn: 'Re-detect',
       unavailable: 'Unavailable',
+      emptyListHint: 'No encoders detected yet. Click Re-detect to scan GPU hardware on this computer.',
       enabledToast: 'GPU acceleration enabled.',
       disabledToast: 'GPU acceleration disabled — using CPU (libx264).',
       detectedToast: 'GPU ready: {{gpu}} ({{codec}})'
     },
     engineEmptyHint:
-      'Launch LarcClipper Pro as a desktop app to inspect, download, or update yt-dlp, FFmpeg, Deno, and Whisper.',
+      'Launch LarcClipper Pro as a desktop app to inspect, download, or update yt-dlp, FFmpeg, Deno, and MediaPipe Face Landmarker.',
     depUpdatedToast: '{{name}} downloaded & ready.',
     depAllDoneToast: 'Dependency installation/update finished.',
     diagDoneToast: 'Diagnostics complete: {{ready}}/{{total}} binaries ready.',
@@ -467,9 +471,18 @@ export const enLocale = {
     clearTempModalBody: 'Temporary proxy and segment files ({{mb}} MB) will be removed. Your cookies and exported MP4 files stay safe.',
     clearTempConfirm: 'Yes, Clear Cache',
     clearTempSuccess: 'Temporary cache cleared.',
-    aboutTagline: 'v0.2.0 · AI Desktop Video Clipper for Vertical Shorts, Active-Speaker Tracking & Captions',
+    aboutTagline: 'Local-First AI Desktop Video Clipper for Vertical Shorts',
     aboutDesc:
-      'Standalone single-file desktop video clipper powered by Python MediaPipe/OpenCV core with zero third-party telemetry and zero hidden credit walls. Inspired by MIT-licensed open-source foundations: Cuplik (yt-short-clipper) by Aji Prakoso and cheat-clip-pro by galihjuansaputra.'
+      'Turn long-form videos into vertical clips with active-speaker reframing, styled ASS captions, audio mixing, and GPU encoding directly on your computer — using your own API keys with zero telemetry and zero hidden credit walls.',
+    about: {
+      versionLabel: 'Version',
+      licenseLabel: 'License',
+      licenseValue: 'MIT Open Source',
+      engineLabel: 'Core Stack',
+      copyDiagBtn: 'Copy System Info',
+      copiedToast: 'System info copied to clipboard.',
+      copyright: '© 2026 LarcClipper Pro · MIT License'
+    }
   },
   onboarding: {
     stepCounter: 'Step {{n}} / 5',

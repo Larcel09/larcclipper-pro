@@ -21,22 +21,38 @@ try {
         throw "Expected sidecar executable not found: $SidecarExe"
     }
 
-    Write-Host "==> Smoke-testing frozen sidecar (ping + detect_gpu + probe_dependencies)..." -ForegroundColor Cyan
+    Write-Host "==> Smoke-testing frozen sidecar (ping + detect_gpu + probe_dependencies + self_check)..." -ForegroundColor Cyan
     $SmokeInput = @(
         '{"id":"1","command":"ping","params":{}}'
         '{"id":"2","command":"detect_gpu","params":{}}'
         '{"id":"3","command":"probe_dependencies","params":{}}'
-        '{"id":"4","command":"shutdown","params":{}}'
+        '{"id":"4","command":"self_check","params":{}}'
+        '{"id":"5","command":"shutdown","params":{}}'
     ) -join "`n"
 
-    $SmokeOutput = $SmokeInput | & $SidecarExe
+    $SmokeLines = $SmokeInput | & $SidecarExe 2>$null
     if ($LASTEXITCODE -ne 0) {
         throw "Frozen sidecar smoke test failed with exit code $LASTEXITCODE"
     }
 
-    $SmokeText = ($SmokeOutput -join "`n")
-    if ($SmokeText -notmatch '"status":"ok"' -or $SmokeText -notmatch '"version":"0.2.0"') {
-        throw "Unexpected ping output from frozen sidecar: $SmokeText"
+    $Responses = @{}
+    foreach ($ln in $SmokeLines) {
+        if ([string]::IsNullOrWhiteSpace($ln)) { continue }
+        try {
+            $obj = $ln | ConvertFrom-Json
+            if ($obj.type -eq "response") { $Responses[$obj.id] = $obj }
+        } catch { }
+    }
+    foreach ($reqId in @("1", "2", "3", "4", "5")) {
+        if (-not $Responses.ContainsKey($reqId) -or -not $Responses[$reqId].ok) {
+            throw "Frozen sidecar command id=$reqId failed: $($SmokeLines -join "`n")"
+        }
+    }
+    if ($Responses["1"].data.status -ne "ok") {
+        throw "Unexpected ping output from frozen sidecar."
+    }
+    if (-not $Responses["4"].data.ok -or -not $Responses["4"].data.modules.mediapipe_vision) {
+        throw "Frozen sidecar self_check failed (mediapipe/core modules): $($Responses["4"].data | ConvertTo-Json -Compress)"
     }
 
     Write-Host "==> Frozen sidecar smoke test PASSED!" -ForegroundColor Green

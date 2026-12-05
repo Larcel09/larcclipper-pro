@@ -44,7 +44,7 @@ export type CaptionPresetId =
   | 'none';
 export type CaptionCase = 'caps' | 'title' | 'lower';
 export type HookDuration = 'entire' | '5s' | '10s';
-export type EncoderId = 'auto' | 'nvenc' | 'amf' | 'qsv' | 'cpu';
+export type EncoderId = 'auto' | 'nvenc' | 'amf' | 'qsv' | 'videotoolbox' | 'cpu';
 export type RenderMode = 'separate' | 'merge';
 
 export interface CaptionPreset {
@@ -182,6 +182,7 @@ export type ClipStatus = 'rendered' | 'scheduled' | 'posted';
 
 export interface ClipItem {
   id: string;
+  highlightId?: string;
   clipDir?: string;
   projectId: string;
   project: string;

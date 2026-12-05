@@ -1,4 +1,5 @@
-import { Check, ChevronUp, Download, Film, Folder, Layers, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, ChevronUp, Download, Film, Folder, Layers, RefreshCw, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { WizardHeader } from '@/components/layout/WizardHeader';
 import { fmtSec, sanitizeFilename } from '@/lib/format';
@@ -27,46 +28,74 @@ export function RenderScreen() {
   const finalizeBatchRender = useStudioStore((s) => s.finalizeBatchRender);
   const retryQueueJob = useStudioStore((s) => s.retryQueueJob);
   const cancelQueueJob = useStudioStore((s) => s.cancelQueueJob);
+  const setRuntimeSnapshot = useStudioStore((s) => s.setRuntimeSnapshot);
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
+
+  const [detectingGpu, setDetectingGpu] = useState(false);
+
+  const runGpuRedetect = async (notify = false) => {
+    setDetectingGpu(true);
+    setRuntimeSnapshot({ gpuReport: null, gpuEncoders: [] });
+    try {
+      const report = await studioApi.detectGpuReport();
+      if (report) {
+        setRuntimeSnapshot({ gpuReport: report, gpuEncoders: report.encoders });
+        if (notify) {
+          pushToast(
+            report.hardwareReady
+              ? t('settings.gpu.detectedToast', {
+                  gpu: report.primaryGpu.name,
+                  codec: report.recommendedCodec
+                })
+              : report.reason,
+            report.hardwareReady ? 'success' : 'info'
+          );
+        }
+      } else if (notify) {
+        pushToast(t('common.desktopRequired'), 'info');
+      }
+    } catch (err) {
+      pushToast(String(err), 'danger');
+    } finally {
+      setDetectingGpu(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!runtimeGpuReport && studioApi.isTauriRuntime()) {
+      void runGpuRedetect(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const selClips = highlights.filter((h) => h.selected);
   const totalSec = selClips.reduce((sum, h) => sum + (h.endSec - h.startSec), 0);
 
-  const gpuById = (id: string) => runtimeGpus.find((g) => g.id === id);
+  const validEncoderIds = new Set<EncoderId>(['auto', 'nvenc', 'amf', 'qsv', 'videotoolbox', 'cpu']);
+  const detectedEncoders: { id: EncoderId; name: string; sub: string; badge?: string }[] = detectingGpu
+    ? []
+    : runtimeGpus
+        .filter((g) => validEncoderIds.has(g.id as EncoderId))
+        .map((g) => ({
+          id: g.id as EncoderId,
+          name: g.name,
+          sub: g.detail || g.ffmpegCodec,
+          badge: g.detected ? t('render.detected') : t('settings.gpu.unavailable')
+        }));
+
   const encoders: { id: EncoderId; name: string; sub: string; badge?: string }[] = [
     {
       id: 'auto',
       name: t('render.autoDetect'),
-      sub: runtimeGpuReport?.hardwareReady
+      sub: detectingGpu
+        ? t('settings.gpu.detectingShort')
+        : runtimeGpuReport?.hardwareReady
         ? `${runtimeGpuReport.primaryGpu.name} (${runtimeGpuReport.recommendedCodec})`
         : t('render.autoDetectSub'),
-      badge: runtimeGpuReport?.hardwareReady ? runtimeGpuReport.recommendedLabel : undefined
+      badge: !detectingGpu && runtimeGpuReport?.hardwareReady ? runtimeGpuReport.recommendedLabel : undefined
     },
-    {
-      id: 'nvenc',
-      name: 'NVIDIA NVENC',
-      sub: gpuById('nvenc')?.detail || 'h264_nvenc',
-      badge: gpuById('nvenc')?.detected ? t('render.detected') : undefined
-    },
-    {
-      id: 'amf',
-      name: 'AMD AMF',
-      sub: gpuById('amf')?.detail || 'h264_amf',
-      badge: gpuById('amf')?.detected ? t('render.detected') : undefined
-    },
-    {
-      id: 'qsv',
-      name: 'Intel QuickSync',
-      sub: gpuById('qsv')?.detail || 'h264_qsv',
-      badge: gpuById('qsv')?.detected ? t('render.detected') : undefined
-    },
-    {
-      id: 'cpu',
-      name: 'CPU (libx264)',
-      sub: gpuById('cpu')?.detail || t('render.cpuSub'),
-      badge: gpuById('cpu')?.detected ? t('render.detected') : undefined
-    }
+    ...detectedEncoders
   ];
 
   const baseTitle = selClips[0] ? sanitizeFilename(selClips[0].title, 26) : 'Clip_1';
@@ -105,7 +134,12 @@ export function RenderScreen() {
         pushToast(res.failed[0].error, 'danger');
       }
     } catch (err) {
-      pushToast(String(err), 'danger');
+      const msg = String(err);
+      finalizeBatchRender(
+        [],
+        targets.map((h) => ({ id: h.id, title: h.title, error: msg }))
+      );
+      pushToast(msg, 'danger');
     }
   };
 
@@ -260,10 +294,22 @@ export function RenderScreen() {
             </div>
 
             <div className="card flex flex-col gap-3">
-              <h2 className="h3">{t('render.encoderTitle')}</h2>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="h3">{t('render.encoderTitle')}</h2>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-pill"
+                  disabled={detectingGpu}
+                  onClick={() => void runGpuRedetect(true)}
+                >
+                  <RefreshCw size={12} className={detectingGpu ? 'animate-spin' : undefined} />
+                  {detectingGpu ? t('settings.gpu.detectingShort') : t('settings.gpu.redetectBtn')}
+                </button>
+              </div>
               <div className="encoder-grid">
                 {encoders.map((en) => {
                   const on = rc.encoder === en.id;
+                  const isUnavailable = en.badge === t('settings.gpu.unavailable');
                   return (
                     <button
                       key={en.id}
@@ -279,7 +325,10 @@ export function RenderScreen() {
                         <span className="flex items-center gap-2">
                           <strong style={{ fontSize: 12.5 }}>{en.name}</strong>
                           {en.badge && (
-                            <span className="badge badge-success" style={{ height: 18, fontSize: 10 }}>
+                            <span
+                              className={`badge ${isUnavailable ? '' : 'badge-success'}`}
+                              style={{ height: 18, fontSize: 10 }}
+                            >
                               {en.badge}
                             </span>
                           )}
@@ -292,6 +341,11 @@ export function RenderScreen() {
                   );
                 })}
               </div>
+              {!detectingGpu && detectedEncoders.length === 0 && (
+                <div className="subtle" style={{ fontSize: 11.5 }}>
+                  {t('render.encodersEmptyHint')}
+                </div>
+              )}
 
               <div className="field">
                 <span className="field-label">{t('render.outputFolder')}</span>

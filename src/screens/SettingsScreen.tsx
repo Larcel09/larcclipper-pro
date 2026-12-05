@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  Copy,
   Cpu,
   Folder,
   FolderOpen,
@@ -118,7 +119,10 @@ export function SettingsScreen() {
                       key={tc.id}
                       type="button"
                       className={`theme-preview-card${theme === tc.id ? ' is-active' : ''}`}
-                      onClick={() => setTheme(tc.id)}
+                      onClick={() => {
+                        setTheme(tc.id);
+                        void studioApi.patchConfig({ theme: tc.id });
+                      }}
                     >
                       <div className="theme-mini-mock" style={{ background: tc.bg, color: tc.txt }}>
                         <div className="flex justify-between items-center">
@@ -153,7 +157,10 @@ export function SettingsScreen() {
                       <button
                         type="button"
                         className={`segmented-btn${mode === 'dark' ? ' is-active' : ''}`}
-                        onClick={() => setMode('dark')}
+                        onClick={() => {
+                          setMode('dark');
+                          void studioApi.patchConfig({ color_mode: 'dark' });
+                        }}
                       >
                         <Moon size={14} />
                         {t('themes.dark')}
@@ -161,7 +168,10 @@ export function SettingsScreen() {
                       <button
                         type="button"
                         className={`segmented-btn${mode === 'light' ? ' is-active' : ''}`}
-                        onClick={() => setMode('light')}
+                        onClick={() => {
+                          setMode('light');
+                          void studioApi.patchConfig({ color_mode: 'light' });
+                        }}
                       >
                         <Sun size={14} />
                         {t('themes.light')}
@@ -174,14 +184,20 @@ export function SettingsScreen() {
                       <button
                         type="button"
                         className={`segmented-btn${lang === 'en' ? ' is-active' : ''}`}
-                        onClick={() => setLang('en')}
+                        onClick={() => {
+                          setLang('en');
+                          void studioApi.patchConfig({ language: 'en' });
+                        }}
                       >
                         English (EN)
                       </button>
                       <button
                         type="button"
                         className={`segmented-btn${lang === 'id' ? ' is-active' : ''}`}
-                        onClick={() => setLang('id')}
+                        onClick={() => {
+                          setLang('id');
+                          void studioApi.patchConfig({ language: 'id' });
+                        }}
                       >
                         Indonesia (ID)
                       </button>
@@ -236,8 +252,6 @@ export function SettingsScreen() {
                   </div>
                 </div>
               </div>
-
-              <GpuAccelerationCard />
             </div>
           )}
 
@@ -268,9 +282,11 @@ export function SettingsScreen() {
                           connTested: false
                         });
                         patchCreate({ aiModel: '' });
-                        void studioApi.dbSetSetting('ai_provider', prov);
-                        void studioApi.dbSetSetting('ai_base_url', nextBase);
-                        void studioApi.dbSetSetting('ai_model', '');
+                        void studioApi.patchConfig({
+                          ai_provider: prov,
+                          ai_base_url: nextBase,
+                          ai_model: ''
+                        });
                       }}
                     >
                       <option value="gemini">{t('onboarding.providers.gemini.name')}</option>
@@ -297,9 +313,14 @@ export function SettingsScreen() {
                         type="button"
                         className="btn btn-secondary btn-sm btn-pill"
                         onClick={async () => {
-                          await studioApi.saveSecretKey('ai_api_key', aiKeyInput);
-                          patchOnboarding({ apiKey: aiKeyInput });
-                          setRuntimeSnapshot({ hasAiKey: Boolean(aiKeyInput.trim()) });
+                          const trimmed = aiKeyInput.trim();
+                          if (!trimmed && runtime.hasAiKey) {
+                            pushToast(t('settings.keyStoredBadge'), 'info');
+                            return;
+                          }
+                          await studioApi.saveSecretKey('ai_api_key', trimmed);
+                          patchOnboarding({ apiKey: trimmed });
+                          setRuntimeSnapshot({ hasAiKey: Boolean(trimmed) });
                           pushToast(t('settings.apiKeySaved'), 'success');
                         }}
                       >
@@ -394,9 +415,11 @@ export function SettingsScreen() {
                         });
                         if (res.ok) {
                           patchOnboarding({ connTested: true });
-                          void studioApi.dbSetSetting('ai_provider', onboarding.provider);
-                          void studioApi.dbSetSetting('ai_base_url', onboarding.baseUrl);
-                          void studioApi.dbSetSetting('ai_model', onboarding.model);
+                          void studioApi.patchConfig({
+                            ai_provider: onboarding.provider,
+                            ai_base_url: onboarding.baseUrl,
+                            ai_model: onboarding.model
+                          });
                           pushToast(
                             t('settings.connVerified', { model: onboarding.model, ms: res.latencyMs }),
                             'success'
@@ -522,10 +545,17 @@ export function SettingsScreen() {
                     type="button"
                     className="btn btn-secondary btn-sm btn-pill"
                     onClick={async () => {
-                      await studioApi.saveSecretKey('repliz_access_key', replizAk);
-                      await studioApi.saveSecretKey('repliz_secret_key', replizSk);
+                      const ak = replizAk.trim();
+                      const sk = replizSk.trim();
+                      if (!ak && !sk && runtime.hasReplizKeys) {
+                        pushToast(t('settings.keyStoredBadge'), 'info');
+                        return;
+                      }
+                      if (ak) await studioApi.saveSecretKey('repliz_access_key', ak);
+                      if (sk) await studioApi.saveSecretKey('repliz_secret_key', sk);
+                      const status = await studioApi.getSecretStatus();
                       setRuntimeSnapshot({
-                        hasReplizKeys: Boolean(replizAk.trim() && replizSk.trim())
+                        hasReplizKeys: Boolean(status.has_repliz_access_key && status.has_repliz_secret_key)
                       });
                       pushToast(t('settings.replizSavedToast'), 'success');
                     }}
@@ -684,17 +714,104 @@ export function SettingsScreen() {
           )}
 
           {sec === 'about' && (
-            <div className="card flex flex-col gap-4">
-              <div className="flex items-center gap-3">
-                <BrandMark size={50} tile />
-                <div>
-                  <h2 className="h2">LarcClipper Pro</h2>
-                  <div className="muted">{t('settings.aboutTagline')}</div>
+            <div className="card flex flex-col gap-5">
+              <div className="flex items-center gap-3.5">
+                <BrandMark size={52} tile />
+                <div className="flex flex-col gap-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="h2 m-0">LarcClipper Pro</h2>
+                    <span className="badge badge-accent mono">v{runtime.version || '0.3.8'}</span>
+                  </div>
+                  <div className="muted" style={{ fontSize: 13 }}>
+                    {t('settings.aboutTagline')}
+                  </div>
                 </div>
               </div>
+
               <p className="muted m-0" style={{ fontSize: 13, lineHeight: 1.6 }}>
                 {t('settings.aboutDesc')}
               </p>
+
+              <div
+                className="flex flex-col"
+                style={{
+                  borderTop: '1px solid var(--border-subtle)',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  fontSize: 12.5
+                }}
+              >
+                <div className="flex items-center justify-between gap-4 py-2.5">
+                  <span className="muted">{t('settings.about.versionLabel')}</span>
+                  <span className="mono font-medium">v{runtime.version || '0.3.8'}</span>
+                </div>
+                <div
+                  className="flex items-center justify-between gap-4 py-2.5"
+                  style={{ borderTop: '1px solid var(--border-subtle)' }}
+                >
+                  <span className="muted">{t('settings.about.licenseLabel')}</span>
+                  <span className="font-medium">{t('settings.about.licenseValue')}</span>
+                </div>
+                <div
+                  className="flex items-center justify-between gap-4 py-2.5"
+                  style={{ borderTop: '1px solid var(--border-subtle)' }}
+                >
+                  <span className="muted">{t('settings.about.engineLabel')}</span>
+                  <span className="font-medium text-right">
+                    Tauri 2 · React · Python · MediaPipe · FFmpeg
+                  </span>
+                </div>
+                {runtime.binariesDir && (
+                  <div
+                    className="flex items-center justify-between gap-4 py-2.5"
+                    style={{ borderTop: '1px solid var(--border-subtle)' }}
+                  >
+                    <span className="muted shrink-0">{t('settings.binariesFolderLabel')}</span>
+                    <span className="mono truncate" title={runtime.binariesDir}>
+                      {runtime.binariesDir}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm btn-pill"
+                    onClick={async () => {
+                      const diag = [
+                        `LarcClipper Pro v${runtime.version || '0.3.8'}`,
+                        `Runtime: ${runtime.sidecarMode || (runtime.isNative ? 'Tauri Desktop' : 'Web Preview')}`,
+                        `Encoder: ${runtime.gpuReport?.recommendedCodec || 'Not detected'} (${runtime.gpuReport?.primaryGpu?.name || 'CPU'})`,
+                        `Bin Dir: ${runtime.binariesDir || 'N/A'}`,
+                        `App Data: ${runtime.appDataDir || 'N/A'}`
+                      ].join('\n');
+                      try {
+                        await navigator.clipboard.writeText(diag);
+                        pushToast(t('settings.about.copiedToast'), 'success');
+                      } catch {
+                        pushToast(diag, 'info');
+                      }
+                    }}
+                  >
+                    <Copy size={13} />
+                    {t('settings.about.copyDiagBtn')}
+                  </button>
+                  {runtime.binariesDir && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-pill"
+                      onClick={() => void studioApi.openFolder(runtime.binariesDir)}
+                    >
+                      <Folder size={13} />
+                      {t('common.openFolder')}
+                    </button>
+                  )}
+                </div>
+                <span className="subtle" style={{ fontSize: 11.5 }}>
+                  {t('settings.about.copyright')}
+                </span>
+              </div>
             </div>
           )}
         </div>

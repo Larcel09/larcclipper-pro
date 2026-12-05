@@ -34,6 +34,10 @@ def save_session_data(session_dir: str | Path, payload: Dict[str, Any]) -> Path:
     data = dict(payload)
     data["session_id"] = sdir.name
     data["session_dir"] = str(sdir)
+    if data.get("source_url") and not data.get("url"):
+        data["url"] = data["source_url"]
+    elif data.get("url") and not data.get("source_url"):
+        data["source_url"] = data["url"]
     data["updated_at"] = int(time.time())
     data.setdefault("created_at", data["updated_at"])
     target = sdir / "session_data.json"
@@ -47,7 +51,13 @@ def load_session_data(session_dir: str | Path) -> Optional[Dict[str, Any]]:
     if not target.is_file():
         return None
     try:
-        return json.loads(target.read_text(encoding="utf-8"))
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            if data.get("source_url") and not data.get("url"):
+                data["url"] = data["source_url"]
+            elif data.get("url") and not data.get("source_url"):
+                data["source_url"] = data["url"]
+        return data
     except Exception:
         return None
 
@@ -124,17 +134,111 @@ def list_all_clips(sessions_root: Optional[str | Path] = None) -> List[Dict[str,
     return clips
 
 
-def delete_clip(clip_dir: str | Path) -> bool:
+def _is_within_root(target: Path, root: Optional[str | Path]) -> bool:
+    if root is None:
+        return True
+    try:
+        return target.resolve().is_relative_to(Path(root).resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def delete_clip(clip_dir: str | Path, sessions_root: Optional[str | Path] = None) -> bool:
     target = Path(clip_dir)
+    if not _is_within_root(target, sessions_root):
+        return False
     if target.is_dir() and (target / "data.json").is_file():
         shutil.rmtree(target, ignore_errors=True)
         return not target.exists()
     return False
 
 
-def delete_session(session_dir: str | Path) -> bool:
+def delete_session(session_dir: str | Path, sessions_root: Optional[str | Path] = None) -> bool:
     target = Path(session_dir)
+    if not _is_within_root(target, sessions_root):
+        return False
     if target.is_dir() and (target / "session_data.json").is_file():
         shutil.rmtree(target, ignore_errors=True)
         return not target.exists()
     return False
+
+
+def _collect_temp_cache_targets(sessions_root: Optional[str | Path] = None) -> List[Path]:
+    root = Path(sessions_root) if sessions_root is not None else get_default_sessions_dir()
+    if not root.is_dir():
+        return []
+    targets: List[Path] = []
+    for sdir in root.iterdir():
+        if not sdir.is_dir():
+            continue
+        proxy = sdir / "proxy.mp4"
+        if proxy.is_file():
+            targets.append(proxy)
+        thumbs = sdir / "thumbs"
+        if thumbs.is_dir():
+            targets.extend(p for p in thumbs.rglob("*") if p.is_file())
+        clips_dir = sdir / "clips"
+        if clips_dir.is_dir():
+            for cdir in clips_dir.iterdir():
+                if not cdir.is_dir():
+                    continue
+                for tmp_name in ("source_segment.mp4", "reframed.mp4"):
+                    tf = cdir / tmp_name
+                    if tf.is_file():
+                        targets.append(tf)
+    return targets
+
+
+def get_storage_stats(sessions_root: Optional[str | Path] = None) -> Dict[str, Any]:
+    """Compute real disk footprint of temporary preview proxies and intermediate files."""
+    root = Path(sessions_root) if sessions_root is not None else get_default_sessions_dir()
+    targets = _collect_temp_cache_targets(root)
+    total_bytes = 0
+    for f in targets:
+        try:
+            total_bytes += f.stat().st_size
+        except OSError:
+            pass
+    return {
+        "sessions_dir": str(root),
+        "temp_files_count": len(targets),
+        "temp_size_bytes": total_bytes,
+        "temp_size_mb": round(total_bytes / (1024 * 1024), 2),
+    }
+
+
+def clear_temp_cache(sessions_root: Optional[str | Path] = None) -> Dict[str, Any]:
+    """Remove temporary proxy videos, filmstrip thumbs, and intermediate render files."""
+    root = Path(sessions_root) if sessions_root is not None else get_default_sessions_dir()
+    targets = _collect_temp_cache_targets(root)
+    freed = 0
+    removed = 0
+    for f in targets:
+        try:
+            size = f.stat().st_size
+            f.unlink(missing_ok=True)
+            freed += size
+            removed += 1
+        except OSError:
+            pass
+    # Also prune empty thumbs directories and clear proxy_path references in session_data.json
+    if root.is_dir():
+        for sdir in root.iterdir():
+            if not sdir.is_dir():
+                continue
+            thumbs = sdir / "thumbs"
+            if thumbs.is_dir():
+                try:
+                    shutil.rmtree(thumbs, ignore_errors=True)
+                except OSError:
+                    pass
+            sdata = load_session_data(sdir)
+            if isinstance(sdata, dict) and (sdata.get("proxy_path") or sdata.get("thumbs")):
+                sdata["proxy_path"] = None
+                sdata["thumbs"] = []
+                save_session_data(sdir, sdata)
+    return {
+        "freed_bytes": freed,
+        "freed_mb": round(freed / (1024 * 1024), 2),
+        "removed_files": removed,
+    }

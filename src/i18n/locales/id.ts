@@ -30,6 +30,8 @@ export const idLocale = {
     queueActive: 'Antrian',
     themeLabel: 'Tema',
     modeToggle: 'Ganti mode terang/gelap',
+    modeDarkActive: 'Mode Gelap aktif — klik untuk Mode Terang',
+    modeLightActive: 'Mode Terang aktif — klik untuk Mode Gelap',
     langToggle: 'Ganti bahasa'
   },
   stepper: {
@@ -44,13 +46,13 @@ export const idLocale = {
   },
   themes: {
     graphite: 'Studio Graphite',
-    graphiteDesc: 'Geist · Netral gelap berlapis ala Linear/Arc',
-    cuplik: 'Cuplik Evolved',
-    cuplikDesc: 'Plus Jakarta Sans · Charcoal hangat & aksen merah',
+    graphiteDesc: 'Grafit netral berlapis dengan aksen ungu elektrik',
+    cuplik: 'Studio Crimson',
+    cuplikDesc: 'Charcoal hangat dengan aksen merah kirmizi',
     neon: 'Creator Neon',
-    neonDesc: 'Sora + Inter · Gradien energik oranye-magenta',
+    neonDesc: 'Obsidian pekat dengan gradien oranye-magenta energik',
     lightpro: 'Light Pro',
-    lightproDesc: 'Inter · Bersih ala editor editorial modern',
+    lightproDesc: 'Slate editorial bersih dengan aksen biru royal',
     dark: 'Gelap',
     light: 'Terang'
   },
@@ -69,7 +71,7 @@ export const idLocale = {
     gdrivePlaceholder: 'Tempel link berbagi Google Drive...',
     pasteBtn: 'Tempel',
     dropTitle: 'Jatuhkan file video ke sini atau klik untuk memilih',
-    dropSub: 'Mendukung MP4, MOV, MKV, WebM, AVI — transkrip otomatis via Whisper lokal',
+    dropSub: 'Mendukung MP4, MOV, MKV, WebM, AVI — otomatis memuat .srt/.vtt serumpun atau unggah di bawah',
     cookiesReady: 'Cookies YouTube aktif (1080p siap)',
     cookiesMissing: 'Cookies belum diatur (maks 480p)',
     previewHeatmap: 'Heatmap Most Replayed terdeteksi',
@@ -87,7 +89,7 @@ export const idLocale = {
     langEn: 'English',
     transcriptSource: 'Sumber Transkrip',
     trYoutube: 'Subtitle YouTube',
-    trWhisper: 'Whisper Lokal',
+    trWhisper: 'Auto .srt/.vtt',
     trUpload: 'SRT',
     uploadSrtBtn: 'Pilih File .srt',
     srtLoaded: 'Subtitle dimuat: {{name}}',
@@ -247,6 +249,7 @@ export const idLocale = {
     autoDetectSub: 'Encoder tercepat otomatis',
     cpuSub: 'Encode software universal',
     detected: 'Terdeteksi',
+    encodersEmptyHint: 'Belum ada encoder terdeteksi. Klik Deteksi Ulang setelah memasang FFmpeg di Pengaturan -> Dependensi.',
     outputFolder: 'Folder Output',
     outputFolderPh: 'Default Videos/LarcClipper Pro',
     outputFolderToast: 'Folder output diperbarui: {{path}}',
@@ -390,9 +393,9 @@ export const idLocale = {
     testConnBtn: 'Tes Koneksi',
     connVerified: 'Terhubung ke {{model}} ({{ms}} ms)',
     lockedPromptTitle: 'Prompt Highlight Dasar (Terkunci)',
-    lockedBadge: 'Terkunci · Identik Cuplik',
+    lockedBadge: 'Terkunci · Default Produksi',
     lockedPromptDesc:
-      'Prompt di bawah disalin persis dari engine Cuplik agar kualitas seleksi momen dan format JSON 6-field tetap terjaga. Hanya angka durasi yang berubah sesuai pilihan preset.',
+      'Prompt highlight produksi ini dikunci agar kualitas seleksi momen dan format JSON 6-field tetap konsisten. Hanya angka durasi yang menyesuaikan pilihan preset.',
     customPromptTitle: 'Instruksi Tambahan / Custom Override (Opsional)',
     customPromptPh: 'Kosongkan untuk selalu memakai prompt default terkunci di atas...',
     cookiesStatusTitle: 'Status YouTube cookies.txt',
@@ -405,7 +408,7 @@ export const idLocale = {
     cookiesRemoved: 'Cookies lokal dihapus.',
     engineTitle: 'Dependensi',
     engineSubtitle:
-      'Unduh atau perbarui dependensi media yang diperlukan langsung dari sini. File disimpan rapi di Folder Dependensi Anda.',
+      'Unduh atau perbarui dependensi media yang diperlukan langsung dari sini. File disimpan di folder bin aplikasi.',
     binariesFolderLabel: 'Folder Dependensi',
     resetDefaultDir: 'Kembalikan ke folder default',
     binariesDirChanged: 'Folder dependensi diubah ke {{path}}.',
@@ -437,12 +440,13 @@ export const idLocale = {
       cpuFallback: 'CPU (libx264)',
       redetectBtn: 'Deteksi Ulang',
       unavailable: 'Tidak Tersedia',
+      emptyListHint: 'Belum ada encoder terdeteksi. Klik Deteksi Ulang untuk memindai GPU pada komputer ini.',
       enabledToast: 'Akselerasi GPU diaktifkan.',
       disabledToast: 'Akselerasi GPU dimatikan — menggunakan CPU (libx264).',
       detectedToast: 'GPU siap: {{gpu}} ({{codec}})'
     },
     engineEmptyHint:
-      'Jalankan LarcClipper Pro sebagai aplikasi desktop untuk memeriksa, mengunduh, atau memperbarui yt-dlp, FFmpeg, Deno, dan Whisper.',
+      'Jalankan LarcClipper Pro sebagai aplikasi desktop untuk memeriksa, mengunduh, atau memperbarui yt-dlp, FFmpeg, Deno, dan MediaPipe Face Landmarker.',
     depUpdatedToast: '{{name}} berhasil diunduh & siap digunakan.',
     depAllDoneToast: 'Pengunduhan/pembaruan dependensi selesai.',
     diagDoneToast: 'Diagnostik selesai: {{ready}}/{{total}} binary siap.',
@@ -467,9 +471,18 @@ export const idLocale = {
     clearTempModalBody: 'Cache video proxy dan potongan sementara ({{mb}} MB) akan dihapus. Cookies & hasil render MP4 tetap aman.',
     clearTempConfirm: 'Ya, Bersihkan',
     clearTempSuccess: 'Cache sementara dibersihkan.',
-    aboutTagline: 'v0.2.0 · Aplikasi Clipper Video AI Desktop untuk Video Vertikal, Pelacakan Pembicara & Subtitle',
+    aboutTagline: 'Aplikasi Clipper Video AI Desktop Lokal untuk Konten Vertikal',
     aboutDesc:
-      'Aplikasi clipper video desktop satu file mandiri berbasis mesin Python MediaPipe/OpenCV tanpa telemetri pihak ketiga dan tanpa sistem kredit tersembunyi. Terinspirasi fondasi open-source berlisensi MIT dari Cuplik (yt-short-clipper) oleh Aji Prakoso dan cheat-clip-pro oleh galihjuansaputra.'
+      'Ubah video panjang menjadi klip vertikal dengan pelacakan pembicara aktif, caption ASS, mixing audio, dan encoding GPU langsung di komputer Anda — memakai API key sendiri tanpa telemetri dan tanpa batas kredit tersembunyi.',
+    about: {
+      versionLabel: 'Versi',
+      licenseLabel: 'Lisensi',
+      licenseValue: 'Open Source MIT',
+      engineLabel: 'Teknologi Inti',
+      copyDiagBtn: 'Salin Info Sistem',
+      copiedToast: 'Info sistem disalin ke clipboard.',
+      copyright: '© 2026 LarcClipper Pro · Lisensi MIT'
+    }
   },
   onboarding: {
     stepCounter: 'Langkah {{n}} / 5',

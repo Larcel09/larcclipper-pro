@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+/bin/
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -23,3 +24,4 @@ cookies.txt
 .DS_Store
 Thumbs.db
 *.log
+graphify-out/

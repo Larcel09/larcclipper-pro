@@ -37,7 +37,7 @@ hiddenimports = [
     "certifi",
 ]
 
-for pkg in ("mediapipe", "cv2", "certifi"):
+for pkg in ("cv2", "certifi"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -53,7 +53,7 @@ hiddenimports += collect_submodules("pydantic")
 excludes = [
     "tkinter",
     "_tkinter",
-    "matplotlib",
+    "matplotlib.tests",
     "scipy",
     "IPython",
     "jupyter",

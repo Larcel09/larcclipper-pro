@@ -39,6 +39,8 @@ export function StyleScreen() {
   const setShowFaceBoxes = useStudioStore((s) => s.setShowFaceBoxes);
   const patchActiveStyle = useStudioStore((s) => s.patchActiveStyle);
   const applyBrandKit = useStudioStore((s) => s.applyBrandKit);
+  const createBrandKit = useStudioStore((s) => s.createBrandKit);
+  const updateBrandKit = useStudioStore((s) => s.updateBrandKit);
   const setHighlightSpeaker = useStudioStore((s) => s.setHighlightSpeaker);
   const updateHighlightField = useStudioStore((s) => s.updateHighlightField);
   const navigate = useStudioStore((s) => s.navigate);
@@ -192,7 +194,30 @@ export function StyleScreen() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm btn-pill"
-                  onClick={() => navigate('brand')}
+                  onClick={async () => {
+                    const kit = createBrandKit();
+                    const patch = {
+                      ratio: st.ratio,
+                      reframeMode: st.reframeMode,
+                      captionPreset: st.captionPreset,
+                      font: st.captionFont,
+                      captionSize: st.captionSize,
+                      watermark: st.watermarkText,
+                      credit: st.creditText,
+                      bgm: st.bgmName,
+                      sfx: st.sfxName
+                    };
+                    updateBrandKit(kit.id, patch);
+                    const saved = { ...kit, ...patch };
+                    await studioApi.dbSaveBrandKit({
+                      id: saved.id,
+                      name: saved.name,
+                      isDefault: saved.isDefault,
+                      payloadJson: JSON.stringify(saved)
+                    });
+                    pushToast(t('brand.savedToast', { name: saved.name }), 'success');
+                    navigate('brand');
+                  }}
                 >
                   {t('style.saveKitBtn')}
                 </button>
@@ -570,6 +595,40 @@ export function StyleScreen() {
                   </div>
                 </div>
                 <div className="field">
+                  <label className="field-label" htmlFor="st-wm-logo">
+                    <span>{t('style.watermarkTitle')} (PNG / WebP)</span>
+                  </label>
+                  <div className="input-group">
+                    <input
+                      id="st-wm-logo"
+                      className="input input-sm mono"
+                      placeholder="logo.png"
+                      value={st.watermarkLogoPath || ''}
+                      readOnly
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-pill"
+                      onClick={async () => {
+                        const picked = await studioApi.pickLogoImage();
+                        if (picked) patchActiveStyle({ watermarkLogoPath: picked, watermarkType: 'image' });
+                      }}
+                    >
+                      <FolderOpen size={13} />
+                      {t('render.browse')}
+                    </button>
+                    {st.watermarkLogoPath && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm btn-pill"
+                        onClick={() => patchActiveStyle({ watermarkLogoPath: '', watermarkType: 'text' })}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="field">
                   <div className="field-label">
                     <span>{t('style.watermarkOpacity')}</span>
                     <span className="mono">{st.watermarkOpacity}%</span>
@@ -762,7 +821,7 @@ export function StyleScreen() {
             {activeClip && (
               <div className="preview-hook-cuplik">
                 <span>
-                  {`${st.hookPrefix}${shortWords(activeClip.title, 34)}${st.hookSuffix}`}
+                  {`${st.hookPrefix}${shortWords(activeClip.hook_text || activeClip.title, 34)}${st.hookSuffix}`}
                 </span>
               </div>
             )}

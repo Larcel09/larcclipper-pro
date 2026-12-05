@@ -66,7 +66,8 @@ def prepare_logo_watermark(
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    img = Image.open(str(src)).convert("RGBA")
+    with Image.open(str(src)) as raw_img:
+        img = raw_img.convert("RGBA")
     target_w = max(48, int(round(canvas_width * (max(4.0, min(40.0, scale_percent)) / 100.0))))
     ratio = target_w / max(1, img.width)
     target_h = max(24, int(round(img.height * ratio)))

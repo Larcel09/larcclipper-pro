@@ -55,7 +55,7 @@ def _download_file(
     if on_progress:
         on_progress(dep_id, 2.0, f"Connecting to download {dep_id}...", 0, 0)
 
-    headers = {"User-Agent": "LarcClipperPro/0.2.0"}
+    headers = {"User-Agent": "LarcClipperPro/0.3.8"}
     with requests.get(url, stream=True, headers=headers, timeout=timeout, allow_redirects=True) as resp:
         resp.raise_for_status()
         total = int(resp.headers.get("content-length", 0) or 0)

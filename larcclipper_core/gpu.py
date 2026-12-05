@@ -26,7 +26,9 @@ VIRTUAL_GPU_PATTERNS = (
     "remote desktop",
     "parsec",
     "virtual display",
-    "virtual",
+    "virtual adapter",
+    "virtual monitor",
+    "virtual desktop",
     "citrix",
     "vmware",
     "virtualbox",
@@ -67,10 +69,10 @@ def classify_gpu_vendor(name: str, compat: str = "") -> str:
     hay = f"{name} {compat}".lower()
     if any(k in hay for k in ("nvidia", "geforce", "rtx", "gtx", "quadro", "tesla")):
         return "nvidia"
-    if any(k in hay for k in ("amd", "radeon", "ati", "vega", "rx ")):
-        return "amd"
     if any(k in hay for k in ("intel", "uhd", "iris", "arc ", "hd graphics")):
         return "intel"
+    if any(k in hay for k in ("amd", "radeon", "vega", "rx ")) or re.search(r"\bati\b", hay):
+        return "amd"
     if any(k in hay for k in ("apple", "m1", "m2", "m3", "m4")):
         return "apple"
     return "unknown"
@@ -147,12 +149,40 @@ def _detect_windows_wmi_gpus() -> List[Dict[str, str]]:
     return gpus
 
 
+def _detect_linux_gpus() -> List[Dict[str, str]]:
+    if not sys.platform.startswith("linux"):
+        return []
+    gpus: List[Dict[str, str]] = []
+    try:
+        proc = run_hidden(["lspci", "-mm"], timeout=5.0)
+        if proc.returncode == 0 and proc.stdout:
+            for line in proc.stdout.splitlines():
+                lower = line.lower()
+                if "vga" not in lower and "3d" not in lower and "display" not in lower:
+                    continue
+                cleaned = line.replace('"', " ")
+                vendor = classify_gpu_vendor(cleaned)
+                if vendor == "unknown" or is_virtual_adapter(cleaned):
+                    continue
+                gpus.append(
+                    {
+                        "name": normalize_gpu_name(cleaned[:90]),
+                        "vendor": vendor,
+                        "driver_version": "",
+                        "source": "lspci",
+                    }
+                )
+    except Exception:
+        pass
+    return gpus
+
+
 def detect_hardware_gpus() -> List[Dict[str, str]]:
     """Return deduplicated list of real physical GPUs ordered NVIDIA -> AMD -> Intel -> Apple."""
     discovered: List[Dict[str, str]] = []
     seen: set[str] = set()
 
-    for gpu in _detect_nvidia_smi() + _detect_windows_wmi_gpus():
+    for gpu in _detect_nvidia_smi() + _detect_windows_wmi_gpus() + _detect_linux_gpus():
         key = gpu["name"].lower()
         if key not in seen:
             seen.add(key)
@@ -171,6 +201,33 @@ def detect_hardware_gpus() -> List[Dict[str, str]]:
     vendor_rank = {"nvidia": 0, "amd": 1, "intel": 2, "apple": 3}
     discovered.sort(key=lambda g: vendor_rank.get(g["vendor"], 9))
     return discovered
+
+
+def _format_encoder_error(raw: str) -> str:
+    """Extract a concise, human-readable reason from FFmpeg encoder probe stderr."""
+    lines = [ln.strip() for ln in (raw or "").splitlines() if ln.strip()]
+    if not lines:
+        return "Encoder probe failed."
+
+    stripped: List[str] = []
+    for ln in lines:
+        cleaned = re.sub(r"^\[[^\]]+\]\s*", "", ln).strip()
+        if cleaned:
+            stripped.append(cleaned)
+
+    for priority_kw in (
+        "minimum required nvidia driver",
+        "driver does not support",
+        "no capable devices",
+        "cannot load",
+        "not found",
+        "unsupported",
+    ):
+        for ln in stripped:
+            if priority_kw in ln.lower():
+                return ln[:220]
+
+    return (stripped[0] if stripped else lines[0])[:220]
 
 
 def probe_ffmpeg_encoder(ffmpeg_path: Path, encoder: str, timeout: float = 12.0) -> Tuple[bool, Optional[str]]:
@@ -202,10 +259,10 @@ def probe_ffmpeg_encoder(ffmpeg_path: Path, encoder: str, timeout: float = 12.0)
         proc = run_hidden(cmd, timeout=timeout)
         if proc.returncode == 0 and tmp_file.is_file() and tmp_file.stat().st_size > 0:
             return True, None
-        err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-        return False, err[:240]
+        raw_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        return False, _format_encoder_error(raw_err)
     except Exception as exc:
-        return False, str(exc)[:240]
+        return False, str(exc)[:220]
     finally:
         if tmp_file is not None:
             try:
@@ -215,7 +272,11 @@ def probe_ffmpeg_encoder(ffmpeg_path: Path, encoder: str, timeout: float = 12.0)
 
 
 def detect_gpu(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:
-    """Detect physical GPUs and probe managed FFmpeg hardware encoders."""
+    """Dynamically detect physical GPUs on this host and probe matching FFmpeg encoders.
+
+    Never fabricates static vendor lists for absent hardware so the app stays
+    portable and accurate across any Windows, Linux, or macOS machine.
+    """
     hardware_gpus = detect_hardware_gpus()
     ffmpeg_path = resolve_managed_binary("ffmpeg", bin_dir)
     ffmpeg_installed = ffmpeg_path is not None
@@ -228,7 +289,7 @@ def detect_gpu(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:
     chosen_gpu_name = "CPU (libx264)"
     chosen_driver = ""
 
-    # Determine relevant encoders for this platform
+    # Determine relevant encoders for this OS platform
     platform_encoders = [
         item
         for item in ENCODER_CATALOG
@@ -238,34 +299,30 @@ def detect_gpu(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:
 
     for enc_id, label, vendor in platform_encoders:
         matched_hw = next((g for g in hardware_gpus if g["vendor"] == vendor), None)
-        if not ffmpeg_installed:
-            encoders_result.append(
-                {
-                    "id": enc_id,
-                    "label": label,
-                    "vendor": vendor,
-                    "available": False,
-                    "hardware_present": matched_hw is not None,
-                    "error": "Install FFmpeg in Settings -> Dependencies to verify GPU encoder.",
-                }
-            )
+
+        # Skip GPU vendors that are not physically present when OS hardware inventory succeeded
+        if hardware_gpus and vendor not in present_vendors:
             continue
 
-        # Only probe encoders for vendors detected on the machine (or all if WMI returned nothing)
-        if hardware_gpus and vendor not in present_vendors:
-            encoders_result.append(
-                {
-                    "id": enc_id,
-                    "label": label,
-                    "vendor": vendor,
-                    "available": False,
-                    "hardware_present": False,
-                    "error": "No matching GPU adapter detected.",
-                }
-            )
+        if not ffmpeg_installed:
+            if matched_hw is not None:
+                encoders_result.append(
+                    {
+                        "id": enc_id,
+                        "label": label,
+                        "vendor": vendor,
+                        "available": False,
+                        "hardware_present": True,
+                        "error": "Install FFmpeg in Settings -> Dependencies to verify GPU encoder.",
+                    }
+                )
             continue
 
         ok, err = probe_ffmpeg_encoder(ffmpeg_path, enc_id)
+        # If OS hardware inventory returned nothing, only surface encoders that genuinely work
+        if not hardware_gpus and not ok:
+            continue
+
         encoders_result.append(
             {
                 "id": enc_id,
@@ -292,6 +349,11 @@ def detect_gpu(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:
         chosen_driver = primary_hw.get("driver_version", "")
 
     hw_available = chosen_encoder != "libx264"
+    first_hw_error = next(
+        (e.get("error") for e in encoders_result if e.get("hardware_present") and not e.get("available") and e.get("error")),
+        None,
+    )
+
     if hw_available:
         status_message = f"{chosen_gpu_name} ready ({chosen_encoder})"
     elif primary_hw and not ffmpeg_installed:
@@ -299,8 +361,9 @@ def detect_gpu(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:
             f"Detected {primary_hw['name']}. Install FFmpeg in Dependencies to enable GPU encoding."
         )
     elif primary_hw and ffmpeg_installed:
+        detail = f" ({first_hw_error})" if first_hw_error else ""
         status_message = (
-            f"Detected {primary_hw['name']}, but hardware encoding failed probe; falling back to CPU (libx264)."
+            f"Detected {primary_hw['name']}, but hardware encoding failed probe{detail}; falling back to CPU (libx264)."
         )
     else:
         status_message = "No supported hardware GPU encoder detected; using CPU (libx264)."

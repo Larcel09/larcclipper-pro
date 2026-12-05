@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -28,6 +29,7 @@ from .srt_parser import slice_segments
 from .video_processor import (
     composite_overlays_and_captions,
     generate_clip_thumbnail,
+    merge_clips,
     reframe_video,
 )
 from .watermark import generate_credit_watermark, prepare_logo_watermark
@@ -45,11 +47,19 @@ def compute_padded_window(
     video_duration: float = 0.0,
 ) -> Tuple[float, float]:
     """Apply lead-in and tail-out padding clamped to [0, video_duration]."""
+    dur = max(0.0, float(video_duration or 0.0))
     s = max(0.0, float(start_sec) - max(0.0, float(padding_before)))
     e = float(end_sec) + max(0.0, float(padding_after))
-    if video_duration > 0:
-        e = min(float(video_duration), e)
-    if e <= s:
+    if dur > 0:
+        e = min(dur, e)
+        if s >= dur:
+            s = max(0.0, dur - 5.0)
+        if e <= s:
+            e = min(dur, s + 5.0)
+            if e <= s:
+                s = max(0.0, dur - 1.0)
+                e = dur
+    elif e <= s:
         e = s + 5.0
     return round(s, 3), round(e, 3)
 
@@ -133,6 +143,7 @@ def _acquire_clip_segment(
         "mp4",
         "-o",
         str(dest_path),
+        "--",
         source_url,
     ]
     proc = run_hidden(cmd, env=build_ytdlp_base_env(bin_dir), timeout=600.0)
@@ -164,39 +175,40 @@ def process_selected_highlights(
     clips_root = sdir / "clips"
     clips_root.mkdir(parents=True, exist_ok=True)
 
-    aspect_ratio = str(opts.get("aspect_ratio") or "9:16")
-    reframe_mode = str(opts.get("reframe_mode") or "face_tracking")
     quality = str(opts.get("quality") or "balanced")
     use_gpu = bool(opts.get("use_gpu", True))
+    requested_encoder = str(opts.get("encoder") or "").strip().lower()
     padding_before = float(opts.get("padding_before", DEFAULT_CLIP_PADDING_BEFORE))
     padding_after = float(opts.get("padding_after", DEFAULT_CLIP_PADDING_AFTER))
+    file_prefix = str(opts.get("file_prefix") or "")
+    file_suffix = str(opts.get("file_suffix") or "")
+    output_dir_raw = str(opts.get("output_dir") or "").strip()
+    output_dir = Path(output_dir_raw) if output_dir_raw else None
 
-    captions_enabled = bool(opts.get("captions_enabled", True))
-    caption_style = str(opts.get("caption_style") or "hormozi")
-    caption_position = str(opts.get("caption_position") or "bottom")
-    caption_font_size = opts.get("caption_font_size")
-    caption_primary = opts.get("caption_primary_color")
-    caption_highlight = opts.get("caption_highlight_color")
-    caption_words_per_line = opts.get("caption_words_per_line")
-
-    hook_enabled = bool(opts.get("hook_enabled", True))
-    hook_style = str(opts.get("hook_style") or "viral_box")
-    hook_duration = float(opts.get("hook_duration", 3.5))
-    hook_accent = str(opts.get("hook_accent_color") or "#FACC15")
-
-    logo_path = opts.get("logo_path") or ""
-    logo_position = str(opts.get("logo_position") or "top-right")
-    logo_scale = float(opts.get("logo_scale", 14.0))
-    logo_opacity = float(opts.get("logo_opacity", 0.85))
-
-    credit_enabled = bool(opts.get("credit_enabled", False))
-    credit_prefix = str(opts.get("credit_prefix") or "Source: ")
-    credit_text_override = str(opts.get("credit_text") or "").strip()
-    credit_position = str(opts.get("credit_position") or "bottom-right")
-
-    # Resolve GPU encoder once for the whole batch
+    # Resolve GPU encoder once for the whole batch (honor explicit encoder choice when provided)
     encoder = "libx264"
-    if use_gpu:
+    _EXPLICIT_ENCODERS = {
+        "nvenc": "h264_nvenc",
+        "h264_nvenc": "h264_nvenc",
+        "amf": "h264_amf",
+        "h264_amf": "h264_amf",
+        "qsv": "h264_qsv",
+        "h264_qsv": "h264_qsv",
+        "videotoolbox": "h264_videotoolbox",
+        "h264_videotoolbox": "h264_videotoolbox",
+        "cpu": "libx264",
+        "libx264": "libx264",
+    }
+    if not use_gpu or requested_encoder in ("cpu", "libx264"):
+        encoder = "libx264"
+        use_gpu = False
+        if on_log:
+            on_log("GPU Acceleration disabled by user; encoding on CPU (libx264).")
+    elif requested_encoder in _EXPLICIT_ENCODERS:
+        encoder = _EXPLICIT_ENCODERS[requested_encoder]
+        if on_log:
+            on_log(f"GPU Acceleration active (selected encoder): {encoder}.")
+    else:
         gpu_info = detect_gpu(bin_dir)
         if gpu_info.get("available"):
             encoder = str(gpu_info["encoder"])
@@ -205,11 +217,7 @@ def process_selected_highlights(
         else:
             if on_log:
                 on_log("GPU encoder unavailable; encoding batch on CPU (libx264).")
-    else:
-        if on_log:
-            on_log("GPU Acceleration disabled by user; encoding on CPU (libx264).")
 
-    target_w, target_h = ASPECT_DIMENSIONS.get(aspect_ratio, (1080, 1920))
     all_words = words or []
     all_segments = segments or []
     total = len(highlights)
@@ -217,6 +225,48 @@ def process_selected_highlights(
     failed_clips: List[Dict[str, Any]] = []
 
     for idx, hl in enumerate(highlights, start=1):
+        hl_opts = dict(opts)
+        if isinstance(hl.get("options"), dict):
+            hl_opts.update(hl["options"])
+
+        aspect_ratio = str(hl_opts.get("aspect_ratio") or "9:16")
+        reframe_mode = str(hl_opts.get("reframe_mode") or "face_tracking")
+        target_w, target_h = ASPECT_DIMENSIONS.get(aspect_ratio, (1080, 1920))
+
+        captions_enabled = bool(hl_opts.get("captions_enabled", True))
+        caption_style = str(hl_opts.get("caption_style") or "hormozi")
+        caption_position = str(hl_opts.get("caption_position") or "bottom")
+        caption_font_size = hl_opts.get("caption_font_size")
+        caption_primary = hl_opts.get("caption_primary_color")
+        caption_highlight = hl_opts.get("caption_highlight_color")
+        caption_words_per_line = hl_opts.get("caption_words_per_line")
+        caption_case = str(hl_opts.get("caption_case") or "").strip().lower()
+        caption_uppercase = True if caption_case == "caps" else (False if caption_case in ("lower", "title") else hl_opts.get("caption_uppercase"))
+
+        hook_enabled = bool(hl_opts.get("hook_enabled", True))
+        hook_style = str(hl_opts.get("hook_style") or "viral_box")
+        hook_duration = float(hl_opts.get("hook_duration", 3.5))
+        hook_accent = str(hl_opts.get("hook_accent_color") or "#FACC15")
+
+        logo_path = hl_opts.get("logo_path") or ""
+        logo_position = str(hl_opts.get("logo_position") or "top-right")
+        logo_scale = float(hl_opts.get("logo_scale", 14.0))
+        logo_opacity = float(hl_opts.get("logo_opacity", 0.85))
+
+        credit_enabled = bool(hl_opts.get("credit_enabled", False))
+        credit_prefix = str(hl_opts.get("credit_prefix") or "Source: ")
+        credit_text_override = str(hl_opts.get("credit_text") or "").strip()
+        credit_position = str(hl_opts.get("credit_position") or "bottom-right")
+        credit_opacity = float(hl_opts.get("credit_opacity", 0.72))
+
+        bgm_path = str(hl_opts.get("bgm_path") or "").strip() or None
+        bgm_volume = float(hl_opts.get("bgm_volume", 0.0))
+        bgm_start = float(hl_opts.get("bgm_start", 0.0))
+        bgm_fade = bool(hl_opts.get("bgm_fade", True))
+        sfx_path = str(hl_opts.get("sfx_path") or "").strip() or None
+        sfx_volume = float(hl_opts.get("sfx_volume", 0.0))
+        voice_boost = float(hl_opts.get("voice_boost", 1.0))
+
         clip_id = str(hl.get("id") or f"clip_{idx}")
         title = str(hl.get("title") or f"Clip {idx}")
         slug = sanitize_filename(title, max_len=48)
@@ -287,6 +337,7 @@ def process_selected_highlights(
                     highlight_color=caption_highlight,
                     position=caption_position,
                     words_per_line=caption_words_per_line,
+                    uppercase=caption_uppercase,
                 )
 
             hook_png: Optional[Path] = None
@@ -318,6 +369,7 @@ def process_selected_highlights(
                         ctext,
                         clip_dir / "credit.png",
                         canvas_width=target_w,
+                        opacity=credit_opacity,
                     )
 
             master_path = clip_dir / "master.mp4"
@@ -332,6 +384,13 @@ def process_selected_highlights(
                 logo_position=logo_position,
                 credit_png=credit_png,
                 credit_position=credit_position,
+                bgm_path=bgm_path,
+                bgm_volume=bgm_volume,
+                bgm_start=bgm_start,
+                bgm_fade=bgm_fade,
+                sfx_path=sfx_path,
+                sfx_volume=sfx_volume,
+                voice_boost=voice_boost,
                 encoder=encoder,
                 quality=quality,
                 use_gpu=use_gpu,
@@ -347,13 +406,27 @@ def process_selected_highlights(
                 except OSError:
                     pass
 
+            exported_path = master_path
+            if output_dir is not None:
+                try:
+                    resolved_out = output_dir.resolve()
+                    if resolved_out != sdir.resolve() and resolved_out != clips_root.resolve():
+                        resolved_out.mkdir(parents=True, exist_ok=True)
+                        export_stem = sanitize_filename(f"{file_prefix}{title}{file_suffix}", max_len=80)
+                        exported_path = resolved_out / f"{export_stem}.mp4"
+                        shutil.copy2(str(master_path), str(exported_path))
+                except OSError:
+                    exported_path = master_path
+
             clip_meta = {
                 "id": f"{sdir.name}__{clip_dir.name}",
+                "highlight_id": clip_id,
                 "clip_folder": clip_dir.name,
                 "session_id": sdir.name,
                 "session_dir": str(sdir),
                 "clip_dir": str(clip_dir),
                 "video_path": str(master_path),
+                "exported_path": str(exported_path),
                 "thumbnail_path": str(thumb_path) if thumb_path else None,
                 "ass_path": str(ass_file) if ass_file else None,
                 "title": title,
@@ -396,9 +469,93 @@ def process_selected_highlights(
             if on_log:
                 on_log(f"Clip {idx}/{total} FAILED: {err_msg}")
 
+    merged_clip: Optional[Dict[str, Any]] = None
+    render_mode = str(opts.get("mode") or "separate").strip().lower()
+    if render_mode == "merge" and len(rendered_clips) >= 2:
+        try:
+            merge_dir = clips_root / "compilation_merged"
+            merge_dir.mkdir(parents=True, exist_ok=True)
+            merged_master = merge_dir / "master.mp4"
+            base_aspect = str(opts.get("aspect_ratio") or "9:16")
+            mw, mh = ASPECT_DIMENSIONS.get(base_aspect, (1080, 1920))
+            merge_enc = merge_clips(
+                [Path(c["video_path"]) for c in rendered_clips],
+                merged_master,
+                target_w=mw,
+                target_h=mh,
+                bin_dir=bin_dir,
+                encoder=encoder,
+                quality=quality,
+                use_gpu=use_gpu,
+                on_log=on_log,
+            )
+            merge_thumb = generate_clip_thumbnail(merged_master, merge_dir / "thumb.jpg", bin_dir=bin_dir)
+            exported_merge = merged_master
+            if output_dir is not None:
+                try:
+                    resolved_out = output_dir.resolve()
+                    if resolved_out != sdir.resolve() and resolved_out != clips_root.resolve():
+                        resolved_out.mkdir(parents=True, exist_ok=True)
+                        m_stem = sanitize_filename(
+                            f"{file_prefix}{video_title}_compilation{file_suffix}", max_len=80
+                        )
+                        exported_merge = resolved_out / f"{m_stem}.mp4"
+                        shutil.copy2(str(merged_master), str(exported_merge))
+                except OSError:
+                    exported_merge = merged_master
+
+            total_dur = round(sum(float(c.get("duration_seconds") or 0.0) for c in rendered_clips), 2)
+            merged_clip = {
+                "id": f"{sdir.name}__compilation_merged",
+                "highlight_id": "merged_compilation",
+                "is_merged": True,
+                "clip_folder": merge_dir.name,
+                "session_id": sdir.name,
+                "session_dir": str(sdir),
+                "clip_dir": str(merge_dir),
+                "video_path": str(merged_master),
+                "exported_path": str(exported_merge),
+                "thumbnail_path": str(merge_thumb) if merge_thumb else None,
+                "ass_path": None,
+                "title": f"{video_title} (Compilation · {len(rendered_clips)} clips)",
+                "description": "\n".join(f"- {c['title']}" for c in rendered_clips),
+                "hook_text": rendered_clips[0].get("hook_text", ""),
+                "virality_score": max(int(c.get("virality_score") or 8) for c in rendered_clips),
+                "start_seconds": 0.0,
+                "end_seconds": total_dur,
+                "duration_seconds": total_dur,
+                "aspect_ratio": base_aspect,
+                "reframe_mode": str(opts.get("reframe_mode") or "face_tracking"),
+                "encoder_used": merge_enc,
+                "tracker_engine": "concat",
+                "source_title": video_title,
+                "channel_name": channel_name,
+                "source_url": source_url,
+                "transcript_excerpt": " ".join(c.get("transcript_excerpt", "") for c in rendered_clips)[:2000],
+                "file_size_bytes": merged_master.stat().st_size,
+                "created_at": int(time.time()),
+                "status": "completed",
+            }
+            (merge_dir / "data.json").write_text(
+                json.dumps(merged_clip, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+            rendered_clips.insert(0, merged_clip)
+            if on_log:
+                on_log(
+                    f"Merged compilation ready: {merged_master.name} "
+                    f"({merged_clip['file_size_bytes'] / (1024 * 1024):.1f} MB)."
+                )
+        except Exception as exc:
+            if on_log:
+                on_log(f"Compilation merge failed: {exc}")
+            failed_clips.append(
+                {"id": "merged_compilation", "title": f"{video_title} (Compilation)", "error": str(exc), "status": "failed"}
+            )
+
     return {
         "session_dir": str(sdir),
         "rendered": rendered_clips,
+        "merged": merged_clip,
         "failed": failed_clips,
         "total_requested": total,
         "total_completed": len(rendered_clips),

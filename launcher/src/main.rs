@@ -54,6 +54,29 @@ fn runtime_root_dir() -> PathBuf {
     base.join("runtime")
 }
 
+fn extract_archive_to_dir(
+    archive: &mut ZipArchive<File>,
+    staging_dir: &Path,
+) -> Result<(), String> {
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel_path) = entry.enclosed_name() else {
+            continue;
+        };
+        let out_path = staging_dir.join(rel_path);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut out_file = File::create(&out_path).map_err(|e| e.to_string())?;
+            io::copy(&mut entry, &mut out_file).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// Extract the embedded SFX ZIP trailer from `self_exe` into a cached, version-tagged
 /// directory under `runtime_root` and return the path to `larcclipper-app.exe`.
 pub fn ensure_runtime_extracted(self_exe: &Path, runtime_root: &Path) -> Result<PathBuf, String> {
@@ -70,7 +93,7 @@ pub fn ensure_runtime_extracted(self_exe: &Path, runtime_root: &Path) -> Result<
         sanitize_tag(rest)
     } else {
         let meta = fs::metadata(self_exe).map_err(|e| e.to_string())?;
-        format!("v0.2.0-{}", meta.len())
+        format!("v0.3.8-{}", meta.len())
     };
 
     fs::create_dir_all(runtime_root).map_err(|e| e.to_string())?;
@@ -91,21 +114,9 @@ pub fn ensure_runtime_extracted(self_exe: &Path, runtime_root: &Path) -> Result<
     }
     fs::create_dir_all(&staging_dir).map_err(|e| e.to_string())?;
 
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let Some(rel_path) = entry.enclosed_name() else {
-            continue;
-        };
-        let out_path = staging_dir.join(rel_path);
-        if entry.is_dir() {
-            fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
-        } else {
-            if let Some(parent) = out_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let mut out_file = File::create(&out_path).map_err(|e| e.to_string())?;
-            io::copy(&mut entry, &mut out_file).map_err(|e| e.to_string())?;
-        }
+    if let Err(err) = extract_archive_to_dir(&mut archive, &staging_dir) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(err);
     }
 
     let staged_exe = staging_dir.join(INNER_APP_EXE);
@@ -116,21 +127,31 @@ pub fn ensure_runtime_extracted(self_exe: &Path, runtime_root: &Path) -> Result<
         ));
     }
 
-    if target_dir.exists() {
+    // Write `.ready` inside staging BEFORE atomic rename so target is never half-ready
+    if let Err(err) = fs::write(staging_dir.join(".ready"), format!("{tag}\n")) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(err.to_string());
+    }
+
+    // Re-check before touching target_dir: if a concurrent instance already completed extraction,
+    // NEVER delete its active runtime directory or `.ready` stamp — simply reuse it!
+    if ready_stamp.is_file() && inner_exe.is_file() {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Ok(inner_exe);
+    }
+
+    // Only clean up an incomplete/unready leftover target directory
+    if target_dir.exists() && !ready_stamp.is_file() {
         let _ = fs::remove_dir_all(&target_dir);
     }
 
     if let Err(rename_err) = fs::rename(&staging_dir, &target_dir) {
-        // If another instance won the race and finished extracting, reuse it cleanly
+        let _ = fs::remove_dir_all(&staging_dir);
         if ready_stamp.is_file() && inner_exe.is_file() {
-            let _ = fs::remove_dir_all(&staging_dir);
             return Ok(inner_exe);
         }
-        let _ = fs::remove_dir_all(&staging_dir);
         return Err(format!("Failed activating runtime folder: {rename_err}"));
     }
-
-    fs::write(&ready_stamp, format!("{tag}\n")).map_err(|e| e.to_string())?;
 
     // Best-effort cleanup of older runtime versions
     if let Ok(entries) = fs::read_dir(runtime_root) {
@@ -158,7 +179,7 @@ fn sanitize_tag(raw: &str) -> String {
         })
         .collect();
     if cleaned.is_empty() {
-        "v0.2.0".to_string()
+        "v0.3.8".to_string()
     } else {
         cleaned
     }
@@ -245,6 +266,53 @@ mod tests {
         // Second launch hits cached fast path and returns identical path
         let second = ensure_runtime_extracted(&sfx_exe, &runtime_root).unwrap();
         assert_eq!(first, second);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn failed_extraction_cleans_up_staging_dir_and_never_deletes_ready_runtime() {
+        let tmp = env::temp_dir().join(format!(
+            "larc_sfx_err_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+
+        // Build archive with a file colliding with a directory name so extraction fails mid-loop
+        let bad_sfx = tmp.join("Bad.exe");
+        let mut buf = Vec::new();
+        {
+            let mut cursor = io::Cursor::new(Vec::new());
+            {
+                let mut zw = ZipWriter::new(&mut cursor);
+                zw.set_comment("larcclipper:v0.2.0-badzip");
+                let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+                zw.start_file("sidecar", opts).unwrap();
+                zw.write_all(b"FILE_BLOCKING_DIR").unwrap();
+                zw.start_file("sidecar/child.txt", opts).unwrap();
+                zw.write_all(b"IMPOSSIBLE").unwrap();
+                zw.finish().unwrap();
+            }
+            buf.extend_from_slice(&cursor.into_inner());
+        }
+        fs::write(&bad_sfx, &buf).unwrap();
+
+        let runtime_root = tmp.join("runtime");
+        assert!(ensure_runtime_extracted(&bad_sfx, &runtime_root).is_err());
+
+        let leaked_staging: Vec<_> = fs::read_dir(&runtime_root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".extracting."))
+            .collect();
+        assert!(
+            leaked_staging.is_empty(),
+            "Failed extraction leaked staging directory: {leaked_staging:?}"
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

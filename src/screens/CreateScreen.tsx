@@ -142,7 +142,13 @@ export function CreateScreen() {
     }
     try {
       const loaded = await studioApi.loadSession(sessionDir);
-      patchCreate({ url: loaded.metadata.url, metadata: loaded.metadata });
+      const isLocal = loaded.metadata.source === 'local';
+      patchCreate({
+        sourceTab: isLocal ? 'local' : 'youtube',
+        url: loaded.metadata.url,
+        localFileName: isLocal ? loaded.metadata.url : '',
+        metadata: loaded.metadata
+      });
       setHighlightsResult(loaded.highlights, loaded.metadata, {
         id: loaded.sessionId,
         dir: loaded.sessionDir,
@@ -177,9 +183,9 @@ export function CreateScreen() {
         c.selectedSubtitleLang ||
         meta?.origCaptionCode ||
         meta?.subtitleTracks?.[0]?.code ||
-        'id';
+        '';
       const outLang =
-        c.outputLang === 'auto' ? subLang : c.outputLang === 'id' ? 'Indonesian' : 'English';
+        c.outputLang === 'auto' ? (subLang || 'auto') : c.outputLang === 'id' ? 'Indonesian' : 'English';
 
       const res = await studioApi.analyzeHighlights({
         url: target,
@@ -189,12 +195,19 @@ export function CreateScreen() {
         fallbackModels: fallbackChain,
         numClips: c.clipCountMode === 'auto' ? 5 : c.clipCount,
         outputLanguage: outLang,
-        subtitleLang: subLang,
+        subtitleLang: subLang || undefined,
         durationPreset: c.durationPreset,
         userDirection: c.direction.trim() || null,
         customTemplate: customPrompt.trim() || null,
-        localSrtPath: c.transcriptSource === 'upload' && c.suppliedSrtPath ? c.suppliedSrtPath : null
+        localSrtPath: c.transcriptSource === 'upload' && c.suppliedSrtPath ? c.suppliedSrtPath : null,
+        rangeStart: c.rangeMode === 'custom' && c.rangeStart.trim() ? c.rangeStart.trim() : null,
+        rangeEnd: c.rangeMode === 'custom' && c.rangeEnd.trim() ? c.rangeEnd.trim() : null
       });
+
+      // Respect user cancellation if they navigated away from AnalyzingScreen while sidecar ran
+      if (useStudioStore.getState().route !== 'analyzing') {
+        return;
+      }
 
       setHighlightsResult(res.highlights, res.metadata, {
         id: res.sessionId,
@@ -287,7 +300,19 @@ export function CreateScreen() {
               }
               fileRef.current?.click();
             }}
-            onKeyDown={(e) => e.key === 'Enter' && fileRef.current?.click()}
+            onKeyDown={async (e) => {
+              if (e.key !== 'Enter' && e.key !== ' ') return;
+              e.preventDefault();
+              if (studioApi.isTauriRuntime()) {
+                const picked = await studioApi.pickVideoFile();
+                if (picked) {
+                  patchCreate({ localFileName: picked, url: picked, transcriptSource: 'upload' });
+                  void handleFetchMetadata(picked);
+                }
+                return;
+              }
+              fileRef.current?.click();
+            }}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();

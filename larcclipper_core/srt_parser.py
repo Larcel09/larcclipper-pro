@@ -63,7 +63,9 @@ def parse_srt_text(content: str) -> List[Dict[str, Any]]:
 
         # Collapse identical rolling VTT duplicate cues
         if segments and segments[-1]["text"] == text and abs(segments[-1]["end"] - start) < 0.35:
-            segments[-1]["end"] = max(segments[-1]["end"], end)
+            merged_end = round(max(segments[-1]["end"], end), 3)
+            segments[-1]["end"] = merged_end
+            segments[-1]["end_time"] = format_srt_timestamp(merged_end)
             continue
 
         segments.append(

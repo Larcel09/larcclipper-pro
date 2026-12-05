@@ -274,7 +274,7 @@ def format_ass_timestamp(seconds: float) -> str:
 
 def sanitize_filename(name: str, max_len: int = 80) -> str:
     """Sanitize a string into a safe cross-platform filename stem."""
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", (name or "").strip())
+    cleaned = re.sub(r'[<>:"/\\|?*\'\[\];,\x00-\x1f]+', " ", (name or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ._-")
     if not cleaned:
         return "clip"

@@ -52,6 +52,43 @@
   }
 }
 
+/* Smooth GPU-composited theme & Dark/Light mode crossfade */
+html[data-mode="dark"] {
+  color-scheme: dark;
+}
+
+html[data-mode="light"] {
+  color-scheme: light;
+}
+
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  mix-blend-mode: normal;
+}
+
+html.theme-transitioning,
+html.theme-transitioning *,
+html.theme-transitioning *::before,
+html.theme-transitioning *::after {
+  transition:
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    fill 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0ms;
+  }
+}
+
 @layer components {
   .lc-icon {
     width: 16px;
@@ -914,7 +951,8 @@
   .clips-poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 1220px) {
-  .corner-window-controls { display: none; }
+  .corner-window-controls { gap: 2px; right: 10px; }
+  .corner-window-controls .win-btn { width: 28px; height: 26px; }
 }
 @media (max-width: 1120px) {
   .editor-topbar { padding: 6px 14px 8px; gap: 8px; }

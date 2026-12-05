@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, Optional
 from .helpers import (
     build_ytdlp_base_env,
     build_ytdlp_common_args,
+    format_srt_timestamp,
     resolve_managed_binary,
     run_hidden,
 )
@@ -18,13 +19,42 @@ from .srt_parser import parse_srt_file
 LogFn = Callable[[str], None]
 
 
-def _pick_newest_file(folder: Path, patterns: tuple[str, ...]) -> Optional[Path]:
+def _pick_best_subtitle_file(
+    folder: Path,
+    patterns: tuple[str, ...],
+    preferred_lang: Optional[str] = None,
+) -> Optional[Path]:
     candidates: list[Path] = []
     for pat in patterns:
         candidates.extend(folder.glob(pat))
     if not candidates:
         return None
-    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+
+    pref = (preferred_lang or "").strip().lower()
+    pref_base = pref.split("-")[0].split("_")[0] if pref else ""
+
+    def rank(p: Path) -> tuple[int, float]:
+        # yt-dlp names files like `sub.<lang>.srt` or `sub.<lang>-orig.json3`
+        parts = p.name.lower().split(".")
+        file_lang = parts[1] if len(parts) >= 3 else ""
+        file_base = file_lang.split("-")[0].split("_")[0] if file_lang else ""
+        tier = 4
+        if pref and pref not in ("all", "auto"):
+            if file_lang == pref:
+                tier = 0
+            elif file_base == pref_base or file_lang.startswith(f"{pref}-") or file_lang.startswith(f"{pref}_"):
+                tier = 1
+            elif file_base == "en":
+                tier = 2
+            else:
+                tier = 3
+        elif file_base == "id":
+            tier = 0
+        elif file_base == "en":
+            tier = 1
+        return (tier, -p.stat().st_mtime)
+
+    candidates.sort(key=rank)
     return candidates[0]
 
 
@@ -44,10 +74,39 @@ def download_subtitles(
     subs_dir = sdir / "subtitles"
     subs_dir.mkdir(parents=True, exist_ok=True)
 
-    # Local SRT file supplied directly (e.g. for local video workflows)
-    if local_srt_path and Path(str(local_srt_path)).is_file():
-        dst = subs_dir / "transcript.srt"
-        shutil.copy2(str(local_srt_path), str(dst))
+    # Local SRT file supplied directly (or sibling <video_stem>.srt/.vtt auto-discovered for local videos)
+    resolved_local_srt: Optional[Path] = (
+        Path(str(local_srt_path)) if (local_srt_path and Path(str(local_srt_path)).is_file()) else None
+    )
+    is_local_video = not (url or "").strip().startswith(("http://", "https://")) and Path(str(url or "")).is_file()
+    if resolved_local_srt is None and is_local_video:
+        vid_path = Path(str(url))
+        lang_clean = (subtitle_lang or "id").strip()
+        sibling_candidates = [
+            vid_path.with_suffix(".srt"),
+            vid_path.with_suffix(".vtt"),
+            vid_path.parent / f"{vid_path.stem}.{lang_clean}.srt",
+            vid_path.parent / f"{vid_path.stem}.{lang_clean}.vtt",
+            vid_path.parent / f"{vid_path.stem}.id.srt",
+            vid_path.parent / f"{vid_path.stem}.en.srt",
+            vid_path.parent / f"{vid_path.stem}.id.vtt",
+            vid_path.parent / f"{vid_path.stem}.en.vtt",
+        ]
+        for cand in sibling_candidates:
+            if cand.is_file():
+                resolved_local_srt = cand
+                if on_log:
+                    on_log(f"Auto-loaded local subtitle file: {cand.name}")
+                break
+        if resolved_local_srt is None:
+            raise RuntimeError(
+                f"Local video '{vid_path.name}' requires a subtitle file (.srt or .vtt). "
+                f"Place '{vid_path.stem}.srt' next to the video or upload an .srt/.vtt file in Subtitle Source."
+            )
+
+    if resolved_local_srt is not None:
+        dst = subs_dir / ("transcript.vtt" if resolved_local_srt.suffix.lower() == ".vtt" else "transcript.srt")
+        shutil.copy2(str(resolved_local_srt), str(dst))
         segments = parse_srt_file(dst)
         words = words_from_srt_segments(segments)
         return {
@@ -85,10 +144,11 @@ def download_subtitles(
         "json3",
         "-o",
         out_tmpl,
+        "--",
         url,
     ]
     run_hidden(json3_cmd, env=env, timeout=90.0)
-    json3_file = _pick_newest_file(subs_dir, ("*.json3",))
+    json3_file = _pick_best_subtitle_file(subs_dir, ("*.json3",), preferred_lang=lang)
 
     # 2. Download SRT (or VTT converted to SRT) for clean AI transcript segmentation
     srt_cmd = [
@@ -106,10 +166,11 @@ def download_subtitles(
         "srt",
         "-o",
         out_tmpl,
+        "--",
         url,
     ]
     proc_srt = run_hidden(srt_cmd, env=env, timeout=90.0)
-    srt_file = _pick_newest_file(subs_dir, ("*.srt", "*.vtt"))
+    srt_file = _pick_best_subtitle_file(subs_dir, ("*.srt", "*.vtt"), preferred_lang=lang)
 
     segments = parse_srt_file(srt_file) if srt_file else []
     words = parse_json3_file(json3_file) if json3_file else []
@@ -126,8 +187,8 @@ def download_subtitles(
                         "index": len(segments) + 1,
                         "start": chunk_start,
                         "end": w["end"],
-                        "start_time": f"{int(chunk_start // 3600):02d}:{int((chunk_start % 3600) // 60):02d}:{int(chunk_start % 60):02d},{int((chunk_start % 1) * 1000):03d}",
-                        "end_time": f"{int(w['end'] // 3600):02d}:{int((w['end'] % 3600) // 60):02d}:{int(w['end'] % 60):02d},{int((w['end'] % 1) * 1000):03d}",
+                        "start_time": format_srt_timestamp(chunk_start),
+                        "end_time": format_srt_timestamp(w["end"]),
                         "text": " ".join(c["word"] for c in chunk),
                     }
                 )
@@ -139,8 +200,8 @@ def download_subtitles(
                     "index": len(segments) + 1,
                     "start": chunk_start,
                     "end": chunk[-1]["end"],
-                    "start_time": f"{int(chunk_start // 3600):02d}:{int((chunk_start % 3600) // 60):02d}:{int(chunk_start % 60):02d},{int((chunk_start % 1) * 1000):03d}",
-                    "end_time": f"{int(chunk[-1]['end'] // 3600):02d}:{int((chunk[-1]['end'] % 3600) // 60):02d}:{int(chunk[-1]['end'] % 60):02d},{int((chunk[-1]['end'] % 1) * 1000):03d}",
+                    "start_time": format_srt_timestamp(chunk_start),
+                    "end_time": format_srt_timestamp(chunk[-1]["end"]),
                     "text": " ".join(c["word"] for c in chunk),
                 }
             )

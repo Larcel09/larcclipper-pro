@@ -98,11 +98,17 @@ def inspect_local_video(
                 if ctype == "video" and width == 0:
                     width = int(stream.get("width") or 0)
                     height = int(stream.get("height") or 0)
-                    r_rate = str(stream.get("avg_frame_rate") or stream.get("r_frame_rate") or "30/1")
-                    if "/" in r_rate:
-                        num, den = r_rate.split("/", 1)
-                        if float(den) > 0:
-                            fps = float(num) / float(den)
+                    for raw_rate in (stream.get("avg_frame_rate"), stream.get("r_frame_rate")):
+                        r_rate = str(raw_rate or "").strip()
+                        if "/" in r_rate:
+                            num_s, den_s = r_rate.split("/", 1)
+                            try:
+                                num, den = float(num_s), float(den_s)
+                                if den > 0 and num > 0:
+                                    fps = num / den
+                                    break
+                            except ValueError:
+                                continue
                 elif ctype == "audio":
                     has_audio = True
 
@@ -157,6 +163,7 @@ def fetch_video_subtitles(
         "--dump-single-json",
         "--skip-download",
         "--no-playlist",
+        "--",
         target,
     ]
     proc = run_hidden(cmd, env=build_ytdlp_base_env(bin_dir), timeout=90.0)

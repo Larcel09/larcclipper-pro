@@ -126,10 +126,16 @@ def download_proxy_video(
                 ],
                 timeout=300.0,
             )
-            if proc.returncode != 0:
-                shutil.copy2(str(src), str(proxy_path))
-        else:
+            if proc.returncode != 0 or not proxy_path.is_file():
+                if src.suffix.lower() == ".mp4":
+                    shutil.copy2(str(src), str(proxy_path))
+                else:
+                    err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+                    raise RuntimeError(f"Failed transcoding local preview proxy: {err[:240]}")
+        elif src.suffix.lower() == ".mp4":
             shutil.copy2(str(src), str(proxy_path))
+        else:
+            raise RuntimeError("FFmpeg is required to preview non-MP4 local videos. Install FFmpeg in Settings -> Dependencies.")
 
         thumbs = extract_filmstrip_thumbs(
             proxy_path, thumbs_dir, bin_dir=bin_dir, duration=duration
@@ -163,6 +169,7 @@ def download_proxy_video(
         "mp4",
         "-o",
         str(proxy_path),
+        "--",
         url,
     ]
 
@@ -178,20 +185,37 @@ def download_proxy_video(
     )
 
     last_lines: List[str] = []
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        stripped = line.strip()
-        if not stripped:
-            continue
-        last_lines.append(stripped)
-        if len(last_lines) > 20:
-            last_lines.pop(0)
-        m = _PCT_RE.search(stripped)
-        if m and on_progress:
-            pct = min(92.0, float(m.group(1)) * 0.9 + 2.0)
-            on_progress(round(pct, 1), f"Downloading 480p proxy ({m.group(1)}%)...")
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            last_lines.append(stripped)
+            if len(last_lines) > 20:
+                last_lines.pop(0)
+            m = _PCT_RE.search(stripped)
+            if m and on_progress:
+                pct = min(92.0, float(m.group(1)) * 0.9 + 2.0)
+                on_progress(round(pct, 1), f"Downloading 480p proxy ({m.group(1)}%)...")
 
-    ret = proc.wait(timeout=600)
+        ret = proc.wait(timeout=600)
+    except Exception:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        raise
+    finally:
+        if proc.stdout:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
     if ret != 0 or not proxy_path.is_file():
         tail = " | ".join(last_lines[-4:])
         raise RuntimeError(f"Proxy video download failed (exit {ret}): {tail[:300]}")

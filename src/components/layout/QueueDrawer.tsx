@@ -10,39 +10,54 @@ export function QueueDrawer() {
   const queue = useStudioStore((s) => s.queue);
   const rc = useStudioStore((s) => s.renderConfig);
   const createState = useStudioStore((s) => s.create);
+  const session = useStudioStore((s) => s.session);
+  const padBefore = useStudioStore((s) => s.clipPaddingBefore);
+  const padAfter = useStudioStore((s) => s.clipPaddingAfter);
   const styleGlobal = useStudioStore((s) => s.styleGlobal);
   const styleOverrides = useStudioStore((s) => s.styleOverrides);
   const highlights = useStudioStore((s) => s.highlights);
   const setOpen = useStudioStore((s) => s.setQueueDrawerOpen);
   const navigate = useStudioStore((s) => s.navigate);
   const launchBatchRender = useStudioStore((s) => s.launchBatchRender);
-  const retryJob = useStudioStore((s) => s.retryQueueJob);
+  const finalizeBatchRender = useStudioStore((s) => s.finalizeBatchRender);
   const clearDone = useStudioStore((s) => s.clearCompletedJobs);
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const handleRetry = async (jobId: string, highlightId?: string) => {
     const hl = highlights.find((h) => h.id === highlightId || `j_${h.id}` === jobId);
     if (!hl) {
-      retryJob(jobId);
+      pushToast('Reopen the project session to retry this clip.', 'info');
       return;
     }
     launchBatchRender([hl]);
     try {
-      await studioApi.startBatchRender([hl], rc.encoder, {
+      const res = await studioApi.startBatchRender([hl], rc.encoder, {
+        sessionDir: session.dir,
         sourceUrlOrPath:
           createState.sourceTab === 'local' && createState.localFileName
             ? createState.localFileName
-            : createState.url,
+            : createState.metadata?.url || createState.url,
+        videoTitle: createState.metadata?.title || 'LarcClipper Session',
+        channelName: createState.metadata?.channel || '',
+        videoDuration: createState.metadata?.durationSec || 0,
         mode: 'separate',
         quality: rc.quality,
         filePrefix: rc.filePrefix,
         fileSuffix: rc.fileSuffix,
         outputFolder: rc.outputFolder,
+        paddingBefore: padBefore,
+        paddingAfter: padAfter,
         styleGlobal,
         styleOverrides
       });
+      finalizeBatchRender(res.rendered, res.failed);
+      if (res.failed.length > 0) {
+        pushToast(res.failed[0].error, 'danger');
+      }
     } catch (err) {
-      pushToast(String(err), 'danger');
+      const msg = String(err);
+      finalizeBatchRender([], [{ id: hl.id, title: hl.title, error: msg }]);
+      pushToast(msg, 'danger');
     }
   };
 

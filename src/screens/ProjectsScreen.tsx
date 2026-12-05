@@ -21,7 +21,13 @@ export function ProjectsScreen() {
     }
     try {
       const loaded = await studioApi.loadSession(sessionDir);
-      patchCreate({ url: loaded.metadata.url, metadata: loaded.metadata });
+      const isLocal = loaded.metadata.source === 'local';
+      patchCreate({
+        sourceTab: isLocal ? 'local' : 'youtube',
+        url: loaded.metadata.url,
+        localFileName: isLocal ? loaded.metadata.url : '',
+        metadata: loaded.metadata
+      });
       setHighlightsResult(loaded.highlights, loaded.metadata, {
         id: loaded.sessionId,
         dir: loaded.sessionDir,

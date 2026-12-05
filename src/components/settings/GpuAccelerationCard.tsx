@@ -16,6 +16,7 @@ export function GpuAccelerationCard() {
 
   const runDetect = async (notify = false) => {
     setDetecting(true);
+    setRuntimeSnapshot({ gpuReport: null, gpuEncoders: [] });
     try {
       const report = await studioApi.detectGpuReport();
       if (report) {
@@ -138,19 +139,34 @@ export function GpuAccelerationCard() {
         </button>
       </div>
 
-      {gpuReport && gpuReport.encoders.length > 0 && (
-        <div className="flex items-center gap-2 flex-wrap">
-          {gpuReport.encoders.map((enc) => (
-            <span
-              key={enc.id}
-              title={enc.detail}
-              className={`badge ${enc.detected ? 'badge-success' : ''}`}
-              style={{ fontSize: 11 }}
-            >
-              {enc.name} · {enc.detected ? t('common.ready') : t('settings.gpu.unavailable')}
-            </span>
-          ))}
+      {!detecting && gpuReport && gpuReport.encoders.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {gpuReport.encoders.map((enc) => (
+              <span
+                key={enc.id}
+                title={enc.detail}
+                className={`badge ${enc.detected ? 'badge-success' : ''}`}
+                style={{ fontSize: 11 }}
+              >
+                {enc.name} · {enc.detected ? t('common.ready') : t('settings.gpu.unavailable')}
+              </span>
+            ))}
+          </div>
+          {gpuReport.encoders
+            .filter((enc) => !enc.detected && enc.id !== 'cpu' && enc.detail)
+            .map((enc) => (
+              <div key={`err_${enc.id}`} className="subtle" style={{ fontSize: 11.5, lineHeight: 1.4 }}>
+                <strong>{enc.name}:</strong> {enc.detail}
+              </div>
+            ))}
         </div>
+      ) : (
+        !detecting && (
+          <div className="subtle" style={{ fontSize: 11.5 }}>
+            {t('settings.gpu.emptyListHint')}
+          </div>
+        )
       )}
     </div>
   );

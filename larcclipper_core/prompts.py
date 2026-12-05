@@ -259,9 +259,15 @@ Answer with the JSON array and nothing else.
 
 DURATION_PRESETS: Dict[str, Tuple[int, int, int, int]] = {
     # preset_id: (min_sec, max_sec, aim_min, aim_max)
+    "15_45": (15, 45, 25, 35),
+    "15-45": (15, 45, 25, 35),
+    "30_60": (30, 60, 40, 50),
     "short": (30, 60, 40, 50),
     "medium": (60, 120, 85, 95),
+    "standard": (60, 120, 85, 95),
     "long": (90, 180, 120, 150),
+    "90_180": (90, 180, 120, 150),
+    "auto": (15, 180, 45, 90),
     "30-60": (30, 60, 40, 50),
     "60-120": (60, 120, 85, 95),
     "90-180": (90, 180, 120, 150),
@@ -311,20 +317,26 @@ def build_highlight_prompt(
 
     # Apply duration preset cleanly if non-default
     preset_key = (duration_preset or "medium").strip().lower()
-    if preset_key in DURATION_PRESETS and preset_key not in ("medium", "60-120"):
+    is_non_standard_duration = preset_key in DURATION_PRESETS and preset_key not in ("medium", "standard", "60-120")
+
+    def _apply_duration(text: str) -> str:
+        if not is_non_standard_duration:
+            return text
         min_s, max_s, aim_lo, aim_hi = DURATION_PRESETS[preset_key]
-        template = (
-            template.replace("60-120 seconds", f"{min_s}-{max_s} seconds")
-            .replace("85-95 seconds", f"{aim_lo}-{aim_hi} seconds")
+        aim_text = f"natural length within {min_s}-{max_s} seconds" if preset_key == "auto" else f"{aim_lo}-{aim_hi} seconds"
+        return (
+            text.replace("60-120 seconds", f"{min_s}-{max_s} seconds")
+            .replace("85-95 seconds", aim_text)
             .replace("Shorter than 60 seconds", f"Shorter than {min_s} seconds")
             .replace("Longer than 120 seconds", f"Longer than {max_s} seconds")
         )
 
+    template = _apply_duration(template)
+
     direction_block = ""
     if direction_clean:
-        direction_block = (
-            USER_DIRECTION_BLOCK.replace("{direction}", direction_clean)
-            .replace("{output_language}", lang_name)
+        direction_block = _apply_duration(
+            USER_DIRECTION_BLOCK.replace("{direction}", direction_clean).replace("{output_language}", lang_name)
         )
 
     prompt = template
@@ -341,9 +353,8 @@ def build_highlight_prompt(
     )
 
     if direction_clean:
-        reminder = (
-            USER_DIRECTION_REMINDER.replace("{direction}", direction_clean)
-            .replace("{output_language}", lang_name)
+        reminder = _apply_duration(
+            USER_DIRECTION_REMINDER.replace("{direction}", direction_clean).replace("{output_language}", lang_name)
         )
         prompt = f"{prompt}\n{reminder}"
 

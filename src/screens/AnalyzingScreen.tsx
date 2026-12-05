@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Clock, Sparkles, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 
 export function AnalyzingScreen() {
@@ -83,7 +84,10 @@ export function AnalyzingScreen() {
             <button
               type="button"
               className="btn btn-secondary btn-sm btn-pill"
-              onClick={() => navigate('create')}
+              onClick={() => {
+                void studioApi.cancelAnalysis();
+                navigate('create');
+              }}
             >
               <X size={14} />
               {t('analyzing.cancel')}

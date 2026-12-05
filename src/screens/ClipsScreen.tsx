@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Calendar, Download, Film, Folder, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -35,6 +35,10 @@ export function ClipsScreen() {
 
   const [scheduleDt, setScheduleDt] = useState(defaultScheduleDateTime);
   const [mediaUrlInput, setMediaUrlInput] = useState('');
+
+  useEffect(() => {
+    setMediaUrlInput('');
+  }, [drawerId]);
 
   const list = clips.filter((c) => {
     if (cf.project !== 'all' && c.projectId !== cf.project) return false;

@@ -10,7 +10,7 @@ from typing import Dict, Tuple
 
 APP_NAME = "LarcClipperPro"
 APP_DISPLAY_NAME = "LarcClipper Pro"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.8"
 
 SUBPROCESS_FLAGS: int = (
     getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
@@ -35,9 +35,11 @@ REFRAME_MODES = (
 )
 
 # Official dependency download URLs (all direct upstream, zero third-party proxies)
+# FFmpeg uses the stable n8.1 release branch (nv-codec-headers sdk/13.0, NVIDIA driver >= 570)
+# instead of nightly master (sdk/13.1, driver >= 610) so NVENC works across Pascal/Turing/Ampere/Ada/Blackwell GPUs.
 DEPENDENCY_URLS_WIN64: Dict[str, str] = {
     "yt-dlp": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
-    "ffmpeg": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+    "ffmpeg": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip",
     "deno": "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
     "face_landmarker": (
         "https://storage.googleapis.com/mediapipe-models/"
@@ -47,7 +49,7 @@ DEPENDENCY_URLS_WIN64: Dict[str, str] = {
 
 DEPENDENCY_URLS_LINUX: Dict[str, str] = {
     "yt-dlp": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux",
-    "ffmpeg": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz",
+    "ffmpeg": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz",
     "deno": "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip",
     "face_landmarker": DEPENDENCY_URLS_WIN64["face_landmarker"],
 }
@@ -86,7 +88,37 @@ def get_app_data_dir() -> Path:
 
 
 def get_default_binaries_dir() -> Path:
-    """Return the managed external binaries folder (%LOCALAPPDATA%\\LarcClipperPro\\bin)."""
+    """Return the fixed managed ``bin`` folder next to the application executable.
+
+    Resolution priority:
+    1. ``LARCCLIPPER_BIN_DIR`` (explicit override from Tauri shell or tests)
+    2. ``<LARCCLIPPER_LAUNCHER_DIR>/bin`` (Single-EXE SFX launcher folder)
+    3. ``<sys.executable dir>/bin`` (frozen sidecar binary folder)
+    4. ``<app_data_dir>/bin`` (development / fallback when exe folder is read-only)
+    """
+    explicit = os.environ.get("LARCCLIPPER_BIN_DIR", "").strip()
+    if explicit:
+        path = Path(explicit).expanduser()
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    launcher_dir = os.environ.get("LARCCLIPPER_LAUNCHER_DIR", "").strip()
+    if launcher_dir:
+        candidate = Path(launcher_dir).expanduser() / "bin"
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            return candidate
+        except OSError:
+            pass
+
+    if getattr(sys, "frozen", False):
+        candidate = Path(sys.executable).resolve().parent / "bin"
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            return candidate
+        except OSError:
+            pass
+
     path = get_app_data_dir() / "bin"
     path.mkdir(parents=True, exist_ok=True)
     return path

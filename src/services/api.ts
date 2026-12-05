@@ -70,6 +70,7 @@ export interface SecretStatusDto {
 
 export interface RuntimeInfoDto {
   version: string;
+  exe_dir?: string;
   app_data_dir: string;
   default_binaries_dir: string;
   binaries_dir: string;
@@ -272,13 +273,15 @@ function mapGpuPayload(raw: Record<string, any>): GpuDetectionReportDto {
       }))
     : [];
 
-  encoders.push({
-    id: 'cpu',
-    ffmpegCodec: 'libx264',
-    name: 'CPU (libx264)',
-    detected: Boolean(raw.ffmpeg_installed),
-    detail: raw.ffmpeg_installed ? 'Software fallback ready' : 'Install FFmpeg first'
-  });
+  if (raw.ffmpeg_installed) {
+    encoders.push({
+      id: 'cpu',
+      ffmpegCodec: 'libx264',
+      name: 'CPU (libx264)',
+      detected: true,
+      detail: 'Software fallback ready'
+    });
+  }
 
   const recCodec = String(raw.encoder || 'libx264');
   const recEnc = encoders.find((e) => e.ffmpegCodec === recCodec);
@@ -321,7 +324,7 @@ function mapVideoMetadata(raw: Record<string, any>): VideoMetadataDto {
 
   return {
     videoId: String(raw.video_id || ''),
-    url: String(raw.url || ''),
+    url: String(raw.url || raw.source_url || ''),
     source: String(raw.source_type === 'local' ? 'local' : 'youtube'),
     title: String(raw.title || 'Untitled Video'),
     channel: String(raw.channel || ''),
@@ -372,9 +375,14 @@ function mapStyleToPythonOptions(
   style: StyleConfig,
   opts: {
     useGpu: boolean;
+    encoder?: EncoderId;
+    mode?: RenderMode;
     quality: string;
     paddingBefore: number;
     paddingAfter: number;
+    filePrefix?: string;
+    fileSuffix?: string;
+    outputFolder?: string;
   }
 ): Record<string, unknown> {
   const reframeMap: Record<StyleConfig['reframeMode'], string> = {
@@ -396,6 +404,17 @@ function mapStyleToPythonOptions(
     none: 'classic'
   };
 
+  const captionHighlightMap: Record<StyleConfig['captionPreset'], string> = {
+    viral_pop: '#FACC15',
+    beast_punch: '#4ADE80',
+    cyber_violet: '#A78BFA',
+    fire_crimson: '#F87171',
+    electric_cyan: '#38BDF8',
+    golden_aura: '#FBBF24',
+    clean_minimal: '#FFFFFF',
+    none: '#FFFFFF'
+  };
+
   const aspectMap: Record<string, string> = {
     '9:16': '9:16',
     '1:1': '1:1',
@@ -406,20 +425,31 @@ function mapStyleToPythonOptions(
   };
 
   const position = style.captionPosY < 35 ? 'top' : style.captionPosY < 62 ? 'center' : 'bottom';
-  const hookDuration = style.hookDuration === '10s' ? 10.0 : style.hookDuration === '5s' ? 5.0 : 3.5;
+  const hookDuration = style.hookDuration === '10s' ? 10.0 : style.hookDuration === '5s' ? 5.0 : 0;
   const qualityTier = opts.quality === '4k' ? 'high' : opts.quality === '720p' ? 'fast' : 'balanced';
+  const creditOnly = style.creditText.trim();
+  const wmOnly = style.watermarkText.trim();
+  const effectiveCredit = creditOnly || wmOnly;
+  const creditPos = creditOnly ? 'bottom-right' : style.watermarkPos || 'top-right';
 
   return {
     aspect_ratio: aspectMap[style.ratio] || '9:16',
     reframe_mode: style.ratio === '16:9-lb' ? 'center_black' : reframeMap[style.reframeMode] || 'face_tracking',
     quality: qualityTier,
     use_gpu: opts.useGpu,
+    encoder: opts.encoder && opts.encoder !== 'auto' ? opts.encoder : undefined,
+    mode: opts.mode ?? 'separate',
     padding_before: opts.paddingBefore,
     padding_after: opts.paddingAfter,
+    file_prefix: opts.filePrefix ?? '',
+    file_suffix: opts.fileSuffix ?? '',
+    output_dir: opts.outputFolder ?? '',
     captions_enabled: style.captionPreset !== 'none',
     caption_style: captionStyleMap[style.captionPreset] || 'hormozi',
+    caption_highlight_color: captionHighlightMap[style.captionPreset] || '#FACC15',
+    caption_case: style.captionCase,
     caption_position: position,
-    caption_font_size: style.captionSize,
+    caption_font_size: style.captionSize !== 64 ? style.captionSize : undefined,
     caption_words_per_line: style.oneLineStrict ? 3 : 4,
     hook_enabled: true,
     hook_style: 'viral_box',
@@ -427,15 +457,25 @@ function mapStyleToPythonOptions(
     logo_path: style.watermarkLogoPath || '',
     logo_position: style.watermarkPos || 'top-right',
     logo_opacity: Math.max(0.1, Math.min(1, style.watermarkOpacity / 100)),
-    credit_enabled: Boolean(style.creditText.trim() || style.watermarkText.trim()),
-    credit_text: (style.creditText || style.watermarkText).trim(),
-    credit_position: 'bottom-right'
+    credit_enabled: Boolean(effectiveCredit),
+    credit_text: effectiveCredit,
+    credit_position: creditPos,
+    credit_opacity: Math.max(0.15, Math.min(1, style.watermarkOpacity / 100)),
+    bgm_path: style.bgmName.trim(),
+    bgm_volume: Math.max(0, Math.min(1, style.bgmVolume / 100)),
+    bgm_start: Math.max(0, Number(style.bgmStart || 0)),
+    bgm_fade: Boolean(style.bgmFade),
+    sfx_path: style.sfxName.trim(),
+    sfx_volume: Math.max(0, Math.min(1.5, style.sfxVolume / 100)),
+    voice_boost: Math.max(0.1, Math.min(3.0, style.voiceBoost / 100))
   };
 }
 
 function mapDurationPresetToPython(preset: DurationPreset): string {
-  if (preset === '15_45' || preset === '30_60') return 'short';
+  if (preset === '15_45') return '15_45';
+  if (preset === '30_60') return 'short';
   if (preset === '90_180') return 'long';
+  if (preset === 'auto') return 'auto';
   return 'medium';
 }
 
@@ -574,9 +614,7 @@ export const studioApi = {
 
   async patchConfig(patch: Partial<AppConfigDto>): Promise<AppConfigDto | null> {
     if (!hasTauri()) return null;
-    const current = await invoke<AppConfigDto>('get_app_config');
-    const merged: AppConfigDto = { ...current, ...patch };
-    return invoke<AppConfigDto>('save_app_config', { config: merged });
+    return invoke<AppConfigDto>('patch_app_config', { patch });
   },
 
   async getRuntimeInfo(): Promise<RuntimeInfoDto | null> {
@@ -703,18 +741,24 @@ export const studioApi = {
     if (!hasTauri()) {
       return { dataDir: '', tempDir: '', outputDir: '', tempSizeBytes: 0, tempSizeMb: 0 };
     }
-    const info = await invoke<RuntimeInfoDto>('get_runtime_info');
+    const [info, stats] = await Promise.all([
+      invoke<RuntimeInfoDto>('get_runtime_info'),
+      sidecarCall<Record<string, any>>('get_storage_stats').catch(() => ({} as Record<string, any>))
+    ]);
+    const bytes = Number(stats.temp_size_bytes || 0);
     return {
       dataDir: info.app_data_dir,
       tempDir: info.sessions_dir,
       outputDir: info.sessions_dir,
-      tempSizeBytes: 0,
-      tempSizeMb: 0
+      tempSizeBytes: bytes,
+      tempSizeMb: Number(stats.temp_size_mb ?? Math.round((bytes / (1024 * 1024)) * 100) / 100)
     };
   },
 
   async clearTempCache(): Promise<number> {
-    return 0;
+    if (!hasTauri()) return 0;
+    const raw = await sidecarCall<Record<string, any>>('clear_temp_cache');
+    return Number(raw.freed_bytes || 0);
   },
 
   async fetchAiModels(opts: { apiKey?: string; baseUrl: string }): Promise<string[]> {
@@ -762,6 +806,8 @@ export const studioApi = {
     userDirection?: string | null;
     customTemplate?: string | null;
     localSrtPath?: string | null;
+    rangeStart?: string | null;
+    rangeEnd?: string | null;
     videoMeta?: Record<string, unknown> | null;
   }): Promise<AnalyzeResponseDto> {
     const raw = await sidecarCall<Record<string, any>>('analyze_video', {
@@ -772,11 +818,13 @@ export const studioApi = {
       fallback_models: req.fallbackModels,
       num_clips: req.numClips,
       output_language: req.outputLanguage,
-      subtitle_lang: req.subtitleLang ?? 'id',
+      subtitle_lang: req.subtitleLang ?? '',
       duration_preset: mapDurationPresetToPython(req.durationPreset),
       user_direction: req.userDirection ?? '',
       custom_prompt: req.customTemplate ?? '',
       local_srt_path: req.localSrtPath ?? '',
+      range_start: req.rangeStart ?? '',
+      range_end: req.rangeEnd ?? '',
       video_meta: req.videoMeta ?? undefined
     });
 
@@ -837,12 +885,18 @@ export const studioApi = {
     }
 
     const useGpu = encoder !== 'cpu';
-    const pyOpts = mapStyleToPythonOptions(opts.styleGlobal, {
+    const baseOpts = {
       useGpu,
+      encoder,
+      mode: opts.mode ?? 'separate',
       quality: opts.quality ?? '1080p',
       paddingBefore: opts.paddingBefore ?? 1.0,
-      paddingAfter: opts.paddingAfter ?? 1.0
-    });
+      paddingAfter: opts.paddingAfter ?? 1.0,
+      filePrefix: opts.filePrefix ?? '',
+      fileSuffix: opts.fileSuffix ?? '',
+      outputFolder: opts.outputFolder ?? ''
+    };
+    const pyOpts = mapStyleToPythonOptions(opts.styleGlobal, baseOpts);
 
     const raw = await sidecarCall<Record<string, any>>('process_selected_highlights', {
       session_dir: opts.sessionDir,
@@ -850,21 +904,27 @@ export const studioApi = {
       video_title: opts.videoTitle || 'Untitled Video',
       channel_name: opts.channelName || '',
       video_duration: opts.videoDuration || 0,
-      highlights: highlights.map((h) => ({
-        id: h.id,
-        title: `${opts.filePrefix ?? ''}${h.title}${opts.fileSuffix ?? ''}`,
-        description: h.description,
-        hook_text: `${opts.styleGlobal?.hookPrefix ?? ''}${h.hook_text || h.title}${opts.styleGlobal?.hookSuffix ?? ''}`,
-        virality_score: h.virality_score,
-        start_seconds: h.startSec,
-        end_seconds: h.endSec
-      })),
+      highlights: highlights.map((h) => {
+        const clipStyle = opts.styleOverrides?.[h.id];
+        const effStyle = clipStyle ?? opts.styleGlobal!;
+        return {
+          id: h.id,
+          title: h.title,
+          description: h.description,
+          hook_text: `${effStyle.hookPrefix ?? ''}${h.hook_text || h.title}${effStyle.hookSuffix ?? ''}`,
+          virality_score: h.virality_score,
+          start_seconds: h.startSec,
+          end_seconds: h.endSec,
+          ...(clipStyle ? { options: mapStyleToPythonOptions(clipStyle, baseOpts) } : {})
+        };
+      }),
       options: pyOpts
     });
 
     const renderedRaw = Array.isArray(raw.rendered) ? raw.rendered : [];
     const rendered: ClipItem[] = renderedRaw.map((c: any) => ({
       id: String(c.id || `clip_${Date.now()}`),
+      highlightId: c.highlight_id ? String(c.highlight_id) : undefined,
       clipDir: String(c.clip_dir || ''),
       projectId: String(c.session_id || 'local'),
       project: String(c.source_title || opts.videoTitle || 'Session'),
@@ -894,7 +954,15 @@ export const studioApi = {
   },
 
   async cancelRenderJob(_jobId: string): Promise<boolean> {
-    return true;
+    if (!hasTauri()) return true;
+    const killed = await invoke<number>('cancel_sidecar_jobs', { tag: 'render' });
+    return killed >= 0;
+  },
+
+  async cancelAnalysis(): Promise<boolean> {
+    if (!hasTauri()) return true;
+    const killed = await invoke<number>('cancel_sidecar_jobs', { tag: 'analyze' });
+    return killed >= 0;
   },
 
   async exportBatchZip(clipPaths: string[], zipPath: string): Promise<string> {
@@ -1057,6 +1125,13 @@ export const studioApi = {
       media_url: args.videoUrl,
       schedule_at: args.scheduleIso
     });
+    if (Array.isArray(raw.results) && raw.results.length > 0 && typeof raw.results[0]?.account_id === 'string') {
+      return raw.results.map((r: any) => ({
+        accountId: String(r.account_id),
+        success: Boolean(r.success),
+        message: String(r.message || (r.success ? 'Scheduled' : 'Failed'))
+      }));
+    }
     const okCount = Number(raw.scheduled || 0);
     return args.accountIds.map((id, idx) => ({
       accountId: id,
@@ -1075,7 +1150,6 @@ export const studioApi = {
       ai_base_url: { ai_base_url: value },
       ai_model: { ai_model: value },
       prompt_override: { custom_highlight_prompt: value },
-      output_folder: { sessions_dir: value },
       gpu_acceleration_enabled: { use_gpu: value !== 'false' },
       language: { language: value },
       theme: { theme: value },

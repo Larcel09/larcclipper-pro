@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Folder, FolderOpen, RefreshCw, RotateCcw } from 'lucide-react';
+import { Download, Folder, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
@@ -80,30 +80,6 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
     }
   };
 
-  const handleChangeFolder = async () => {
-    const picked = await studioApi.pickOutputFolder();
-    if (!picked) return;
-    try {
-      const nextDir = await studioApi.setBinariesDir(picked);
-      setRuntimeSnapshot({ binariesDir: nextDir });
-      await refreshDiagnostics(false);
-      pushToast(t('settings.binariesDirChanged', { path: nextDir }), 'success');
-    } catch (err) {
-      pushToast(String(err), 'danger');
-    }
-  };
-
-  const handleResetFolder = async () => {
-    try {
-      const nextDir = await studioApi.resetBinariesDir();
-      setRuntimeSnapshot({ binariesDir: nextDir });
-      await refreshDiagnostics(false);
-      pushToast(t('settings.binariesDirReset', { path: nextDir }), 'info');
-    } catch (err) {
-      pushToast(String(err), 'danger');
-    }
-  };
-
   return (
     <div className="flex flex-col gap-4">
       {!compact && (
@@ -117,28 +93,6 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
           <span className="field-label">{t('settings.binariesFolderLabel')}</span>
           <div className="input-group">
             <input className="input input-sm mono" value={runtime.binariesDir} readOnly />
-            {!compact && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm btn-pill"
-                  disabled={busyAll || busyDep !== null}
-                  onClick={() => void handleChangeFolder()}
-                >
-                  <FolderOpen size={13} />
-                  {t('render.browse')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm btn-pill"
-                  title={t('settings.resetDefaultDir')}
-                  disabled={busyAll || busyDep !== null}
-                  onClick={() => void handleResetFolder()}
-                >
-                  <RotateCcw size={13} />
-                </button>
-              </>
-            )}
             <button
               type="button"
               className="btn btn-secondary btn-sm btn-pill"

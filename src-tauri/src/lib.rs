@@ -3,19 +3,34 @@ pub mod sessions;
 pub mod sidecar;
 pub mod storage;
 
-#[cfg(not(test))]
-mod tauri_commands {
-    use crate::config_store::{
-        self, app_data_dir, config_file_path, default_binaries_dir, default_sessions_dir,
-        load_config, save_config, AppConfig, SecretStatus,
-    };
-    use crate::sessions;
-    use crate::sidecar::{call_sidecar, sidecar_mode_label};
-    use crate::storage::keyring;
-    use serde_json::{json, Map, Value};
-    use tauri::AppHandle;
+pub mod ipc_helpers {
+    use crate::config_store::AppConfig;
+    use serde_json::Value;
 
-    fn merge_common_paths(mut params: Value, cfg: &AppConfig) -> Value {
+    fn extract_origin(url: &str) -> Option<String> {
+        let trimmed = url.trim();
+        let (scheme, rest) = trimmed.split_once("://")?;
+        let authority = rest.split('/').next()?.split('?').next()?.split('#').next()?;
+        if authority.is_empty() {
+            return None;
+        }
+        Some(format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase()))
+    }
+
+    /// Return true when caller `requested_url` is empty/absent OR targets the same scheme+host+port
+    /// as the configured trusted `configured_url` — preventing OS Keyring secret exfiltration.
+    pub fn is_trusted_secret_target(requested_url: &str, configured_url: &str) -> bool {
+        let req = requested_url.trim();
+        if req.is_empty() {
+            return true;
+        }
+        match (extract_origin(req), extract_origin(configured_url)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    pub fn merge_common_paths(mut params: Value, cfg: &AppConfig) -> Value {
         if let Value::Object(ref mut map) = params {
             if !map.contains_key("binaries_dir") {
                 map.insert(
@@ -33,27 +48,32 @@ mod tauri_commands {
         params
     }
 
-    fn inject_ai_secrets(mut params: Value, cfg: &AppConfig) -> Value {
+    pub fn inject_ai_secrets_with_stored(
+        mut params: Value,
+        cfg: &AppConfig,
+        stored_key: Option<String>,
+    ) -> Value {
         if let Value::Object(ref mut map) = params {
+            let requested_base = map
+                .get("base_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
             let provided_key = map
                 .get("api_key")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            if provided_key.is_empty() {
-                if let Ok(Some(stored)) = keyring::get_secret("ai_api_key") {
+
+            if provided_key.is_empty() && is_trusted_secret_target(&requested_base, &cfg.ai_base_url) {
+                if let Some(stored) = stored_key {
                     map.insert("api_key".into(), Value::String(stored));
                 }
             }
-            if !map.contains_key("base_url")
-                || map
-                    .get("base_url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .is_empty()
-            {
+            if requested_base.is_empty() {
                 map.insert("base_url".into(), Value::String(cfg.ai_base_url.clone()));
             }
             if !map.contains_key("model")
@@ -70,16 +90,29 @@ mod tauri_commands {
         params
     }
 
-    fn inject_repliz_secrets(mut params: Value, cfg: &AppConfig) -> Value {
+    pub fn inject_repliz_secrets_with_stored(
+        mut params: Value,
+        cfg: &AppConfig,
+        stored_ak: Option<String>,
+        stored_sk: Option<String>,
+    ) -> Value {
         if let Value::Object(ref mut map) = params {
+            let requested_base = map
+                .get("base_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let trusted = is_trusted_secret_target(&requested_base, &cfg.repliz_base_url);
+
             let has_ak = !map
                 .get("access_key")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .trim()
                 .is_empty();
-            if !has_ak {
-                if let Ok(Some(stored)) = keyring::get_secret("repliz_access_key") {
+            if !has_ak && trusted {
+                if let Some(stored) = stored_ak {
                     map.insert("access_key".into(), Value::String(stored));
                 }
             }
@@ -89,16 +122,102 @@ mod tauri_commands {
                 .unwrap_or("")
                 .trim()
                 .is_empty();
-            if !has_sk {
-                if let Ok(Some(stored)) = keyring::get_secret("repliz_secret_key") {
+            if !has_sk && trusted {
+                if let Some(stored) = stored_sk {
                     map.insert("secret_key".into(), Value::String(stored));
                 }
             }
-            if !map.contains_key("base_url") {
+            if requested_base.is_empty() {
                 map.insert("base_url".into(), Value::String(cfg.repliz_base_url.clone()));
             }
         }
         params
+    }
+}
+
+#[cfg(test)]
+mod lib_tests {
+    use super::config_store::AppConfig;
+    use super::ipc_helpers::*;
+    use serde_json::json;
+
+    #[test]
+    fn ai_secret_injection_blocks_exfiltration_to_foreign_base_url() {
+        let mut cfg = AppConfig::default();
+        cfg.ai_base_url = "https://api.openai.com/v1".into();
+
+        // Untrusted foreign URL must NOT receive the stored OS keyring API key
+        let evil = inject_ai_secrets_with_stored(
+            json!({ "base_url": "http://127.0.0.1:9999/v1" }),
+            &cfg,
+            Some("sk-secret-key".into()),
+        );
+        assert!(evil.get("api_key").is_none());
+
+        // Same-origin or empty base_url receives the stored key
+        let legit = inject_ai_secrets_with_stored(
+            json!({ "base_url": "https://api.openai.com/v1" }),
+            &cfg,
+            Some("sk-secret-key".into()),
+        );
+        assert_eq!(legit.get("api_key").and_then(|v| v.as_str()), Some("sk-secret-key"));
+
+        let omitted = inject_ai_secrets_with_stored(json!({}), &cfg, Some("sk-secret-key".into()));
+        assert_eq!(omitted.get("api_key").and_then(|v| v.as_str()), Some("sk-secret-key"));
+        assert_eq!(
+            omitted.get("base_url").and_then(|v| v.as_str()),
+            Some("https://api.openai.com/v1")
+        );
+    }
+
+    #[test]
+    fn repliz_secret_injection_blocks_exfiltration_to_foreign_base_url() {
+        let cfg = AppConfig::default();
+        let evil = inject_repliz_secrets_with_stored(
+            json!({ "base_url": "https://attacker.example/hook" }),
+            &cfg,
+            Some("ak-1".into()),
+            Some("sk-1".into()),
+        );
+        assert!(evil.get("access_key").is_none());
+        assert!(evil.get("secret_key").is_none());
+
+        let legit = inject_repliz_secrets_with_stored(
+            json!({}),
+            &cfg,
+            Some("ak-1".into()),
+            Some("sk-1".into()),
+        );
+        assert_eq!(legit.get("access_key").and_then(|v| v.as_str()), Some("ak-1"));
+        assert_eq!(legit.get("secret_key").and_then(|v| v.as_str()), Some("sk-1"));
+    }
+}
+
+#[cfg(not(test))]
+mod tauri_commands {
+    use crate::config_store::{
+        self, app_data_dir, app_exe_dir, config_file_path, default_binaries_dir,
+        default_sessions_dir, load_config, patch_config_value, save_config, AppConfig,
+        SecretStatus,
+    };
+    use crate::ipc_helpers::{
+        inject_ai_secrets_with_stored, inject_repliz_secrets_with_stored, merge_common_paths,
+    };
+    use crate::sessions;
+    use crate::sidecar::{call_sidecar, cancel_sidecar_jobs as terminate_sidecar_jobs, sidecar_mode_label};
+    use crate::storage::keyring;
+    use serde_json::{json, Map, Value};
+    use tauri::AppHandle;
+
+    fn inject_ai_secrets(params: Value, cfg: &AppConfig) -> Value {
+        let stored = keyring::get_secret("ai_api_key").ok().flatten();
+        inject_ai_secrets_with_stored(params, cfg, stored)
+    }
+
+    fn inject_repliz_secrets(params: Value, cfg: &AppConfig) -> Value {
+        let stored_ak = keyring::get_secret("repliz_access_key").ok().flatten();
+        let stored_sk = keyring::get_secret("repliz_secret_key").ok().flatten();
+        inject_repliz_secrets_with_stored(params, cfg, stored_ak, stored_sk)
     }
 
     #[tauri::command]
@@ -110,6 +229,11 @@ mod tauri_commands {
     pub fn save_app_config(config: AppConfig) -> Result<AppConfig, String> {
         save_config(&config)?;
         Ok(config)
+    }
+
+    #[tauri::command]
+    pub fn patch_app_config(patch: Value) -> Result<AppConfig, String> {
+        patch_config_value(patch)
     }
 
     #[tauri::command]
@@ -132,6 +256,7 @@ mod tauri_commands {
         let cfg = load_config();
         Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "exe_dir": app_exe_dir().to_string_lossy(),
             "app_data_dir": app_data_dir().to_string_lossy(),
             "default_binaries_dir": default_binaries_dir().to_string_lossy(),
             "binaries_dir": cfg.effective_binaries_dir().to_string_lossy(),
@@ -187,6 +312,11 @@ mod tauri_commands {
     }
 
     #[tauri::command]
+    pub fn cancel_sidecar_jobs(tag: Option<String>) -> Result<usize, String> {
+        Ok(terminate_sidecar_jobs(tag.as_deref()))
+    }
+
+    #[tauri::command]
     pub fn reset_binaries_dir() -> Result<AppConfig, String> {
         let mut cfg = load_config();
         cfg.binaries_dir = String::new();
@@ -194,24 +324,55 @@ mod tauri_commands {
         Ok(cfg)
     }
 
+    #[cfg(windows)]
+    fn show_startup_error_dialog(message: &str) {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(
+                hwnd: *mut std::ffi::c_void,
+                text: *const u16,
+                caption: *const u16,
+                u_type: u32,
+            ) -> i32;
+        }
+        let mut text_w: Vec<u16> = message.encode_utf16().collect();
+        text_w.push(0);
+        let mut title_w: Vec<u16> = "LarcClipper Pro — Startup Error".encode_utf16().collect();
+        title_w.push(0);
+        unsafe {
+            MessageBoxW(std::ptr::null_mut(), text_w.as_ptr(), title_w.as_ptr(), 0x10);
+        }
+    }
+
     pub fn run_app() {
-        tauri::Builder::default()
-            .plugin(tauri_plugin_shell::init())
+        let res = tauri::Builder::default()
             .plugin(tauri_plugin_dialog::init())
             .invoke_handler(tauri::generate_handler![
                 get_app_config,
                 save_app_config,
+                patch_app_config,
                 get_secret_status,
                 set_secret,
                 get_runtime_info,
                 sidecar_invoke,
+                cancel_sidecar_jobs,
                 read_text_file,
                 export_clips_zip,
                 open_path_in_explorer,
                 reset_binaries_dir,
             ])
-            .run(tauri::generate_context!())
-            .expect("error while running LarcClipper Pro");
+            .run(tauri::generate_context!());
+
+        if let Err(err) = res {
+            let msg = format!(
+                "LarcClipper Pro could not start ({err}).\n\nPlease ensure Microsoft Edge WebView2 Runtime is installed on this Windows PC."
+            );
+            #[cfg(windows)]
+            show_startup_error_dialog(&msg);
+            #[cfg(not(windows))]
+            eprintln!("{msg}");
+            std::process::exit(1);
+        }
     }
 }
 
