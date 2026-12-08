@@ -18,6 +18,11 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BrandMark } from '@/components/brand/BrandMark';
+import {
+  OUTPUT_LANGUAGE_CODES,
+  formatOutputLanguageLabel,
+  groupSubtitleTracks
+} from '@/lib/defaults';
 import { fmtSec } from '@/lib/format';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
@@ -54,6 +59,7 @@ function MiniHeatmapWave({ points }: { points: number[] }) {
 
 export function CreateScreen() {
   const { t } = useTranslation();
+  const lang = useStudioStore((s) => s.lang);
   const c = useStudioStore((s) => s.create);
   const onboarding = useStudioStore((s) => s.onboarding);
   const fallbackChain = useStudioStore((s) => s.settingsUi.fallbackChain);
@@ -73,6 +79,10 @@ export function CreateScreen() {
   const [openingSessionId, setOpeningSessionId] = useState<string | null>(null);
 
   const meta = c.metadata;
+  const groupedSubtitles = useMemo(
+    () => groupSubtitleTracks(meta?.subtitleTracks ?? []),
+    [meta?.subtitleTracks]
+  );
 
   const sourceTabs: { id: SourceTab; label: string; icon: typeof Youtube }[] = [
     { id: 'youtube', label: t('create.sourceTabs.youtube'), icon: Youtube },
@@ -191,8 +201,7 @@ export function CreateScreen() {
         meta?.origCaptionCode ||
         meta?.subtitleTracks?.[0]?.code ||
         '';
-      const outLang =
-        c.outputLang === 'auto' ? (subLang || 'auto') : c.outputLang === 'id' ? 'Indonesian' : 'English';
+      const outLang = c.outputLang === 'auto' ? (subLang || 'auto') : c.outputLang;
 
       const res = await studioApi.analyzeHighlights({
         url: target,
@@ -435,11 +444,22 @@ export function CreateScreen() {
                       value={c.selectedSubtitleLang || meta.origCaptionCode || ''}
                       onChange={(e) => patchCreate({ selectedSubtitleLang: e.target.value })}
                     >
-                      {meta.subtitleTracks.map((tr) => (
-                        <option key={`${tr.code}_${tr.auto ? 'auto' : 'man'}`} value={tr.code}>
-                          {tr.name} ({tr.code}) · {tr.auto ? 'Auto' : 'Manual'}
-                        </option>
-                      ))}
+                      {[
+                        { key: 'orig', label: t('create.subGroupOriginal'), items: groupedSubtitles.original },
+                        { key: 'man', label: t('create.subGroupManual'), items: groupedSubtitles.manual },
+                        { key: 'auto', label: t('create.subGroupAuto'), items: groupedSubtitles.auto }
+                      ].map(
+                        (grp) =>
+                          grp.items.length > 0 && (
+                            <optgroup key={grp.key} label={grp.label}>
+                              {grp.items.map((tr) => (
+                                <option key={`${tr.code}_${grp.key}`} value={tr.code}>
+                                  {tr.name} ({tr.code})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )
+                      )}
                     </select>
                   </label>
                 )}
@@ -515,9 +535,11 @@ export function CreateScreen() {
               value={c.outputLang}
               onChange={(e) => patchCreate({ outputLang: e.target.value as OutputLang })}
             >
-              <option value="auto">{t('create.langSame')}</option>
-              <option value="en">{t('create.langEn')}</option>
-              <option value="id">{t('create.langId')}</option>
+              {OUTPUT_LANGUAGE_CODES.map((code) => (
+                <option key={code} value={code}>
+                  {formatOutputLanguageLabel(code, lang, t('create.langSame'))}
+                </option>
+              ))}
             </select>
           </div>
 

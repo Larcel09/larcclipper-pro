@@ -309,6 +309,8 @@ export function OnboardingScreen() {
                   {t('onboarding.cookiesGuide3')}
                   <br />
                   {t('onboarding.cookiesGuide4')}
+                  <br />
+                  <span className="muted">{t('onboarding.cookiesGuideNote')}</span>
                 </div>
               </>
             )}

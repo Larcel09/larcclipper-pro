@@ -6,6 +6,7 @@ import type {
   HookStyleId,
   HookStylePreset,
   StyleConfig,
+  SubtitleTrack,
   TranscriptLine
 } from '@/types/domain';
 import { fmtSec } from '@/lib/format';
@@ -399,6 +400,85 @@ export const DEFAULT_BRAND_KIT: BrandKit = {
   bgm: '',
   sfx: ''
 };
+
+export const OUTPUT_LANGUAGE_CODES = [
+  'auto',
+  'id',
+  'en',
+  'ms',
+  'es',
+  'fr',
+  'de',
+  'pt',
+  'ja',
+  'ko',
+  'zh',
+  'ar',
+  'hi',
+  'th',
+  'vi'
+] as const;
+
+export const OUTPUT_LANGUAGE_FALLBACK_NAMES: Record<string, string> = {
+  id: 'Indonesian',
+  en: 'English',
+  ms: 'Malay',
+  es: 'Spanish',
+  fr: 'French',
+  de: 'German',
+  pt: 'Portuguese',
+  ja: 'Japanese',
+  ko: 'Korean',
+  zh: 'Chinese',
+  ar: 'Arabic',
+  hi: 'Hindi',
+  th: 'Thai',
+  vi: 'Vietnamese'
+};
+
+export function formatOutputLanguageLabel(
+  code: string,
+  uiLang: string,
+  autoLabel: string
+): string {
+  if (code === 'auto') return autoLabel;
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function') {
+      const displayNames = new Intl.DisplayNames([uiLang || 'en'], { type: 'language' });
+      const resolved = displayNames.of(code);
+      if (resolved && resolved.trim().toLowerCase() !== code.toLowerCase()) {
+        return resolved;
+      }
+    }
+  } catch {
+    // Fallback to static English names if ICU data is incomplete or unavailable
+  }
+  return OUTPUT_LANGUAGE_FALLBACK_NAMES[code] ?? code.toUpperCase();
+}
+
+export interface GroupedSubtitleTracks {
+  original: SubtitleTrack[];
+  manual: SubtitleTrack[];
+  auto: SubtitleTrack[];
+}
+
+export function groupSubtitleTracks(tracks: SubtitleTrack[]): GroupedSubtitleTracks {
+  const original: SubtitleTrack[] = [];
+  const manual: SubtitleTrack[] = [];
+  const auto: SubtitleTrack[] = [];
+
+  for (const track of tracks) {
+    if (track.code.toLowerCase().endsWith('-orig')) {
+      original.push(track);
+    } else if (!track.auto) {
+      manual.push(track);
+    } else {
+      auto.push(track);
+    }
+  }
+
+  return { original, manual, auto };
+}
 
 export function buildTranscriptForHighlight(active: Highlight): TranscriptLine[] {
   const s = active.aiStartSec;

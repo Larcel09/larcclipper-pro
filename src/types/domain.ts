@@ -28,7 +28,7 @@ export type SourceTab = 'youtube' | 'twitch' | 'gdrive' | 'local';
 export type DurationPreset = 'standard' | 'auto' | '15_45' | '30_60' | '90_180';
 export type TranscriptSource = 'youtube' | 'whisper' | 'upload';
 export type RangeMode = 'full' | 'custom';
-export type OutputLang = 'auto' | 'id' | 'en';
+export type OutputLang = 'auto' | string;
 
 export type AspectRatio = '9:16' | '1:1' | '4:5' | '4:3' | '16:9-lb' | '16:9';
 export type ReframeMode = 'speaker' | 'center_blur' | 'center_black' | 'split' | 'pip' | 'original';

@@ -87,6 +87,9 @@ export const enLocale = {
     langSame: 'Same as video',
     langId: 'Indonesian',
     langEn: 'English',
+    subGroupOriginal: 'Original',
+    subGroupManual: 'Manual',
+    subGroupAuto: 'Auto-generated',
     transcriptSource: 'Transcript Source',
     trYoutube: 'YouTube Subtitles',
     trWhisper: 'Auto .srt/.vtt',
@@ -522,11 +525,16 @@ export const enLocale = {
     dropCookiesTitle: 'Click to select cookies.txt',
     dropCookiesSub: 'Stored locally in AppData and only passed to yt-dlp.',
     cookiesValidatedBadge: 'cookies.txt validated (1080p ready)',
-    cookiesGuideTitle: 'Quick 4-Step Guide:',
-    cookiesGuide1: '1. Sign in to YouTube in Chrome or Edge.',
+    cookiesGuideTitle: 'Quick 4-Step Guide (Important):',
+    cookiesGuide1:
+      '1. Sign in to YouTube in Chrome, Edge, or Brave (use an Incognito/Guest window to keep a separate session).',
     cookiesGuide2: '2. Install the "Get cookies.txt LOCALLY" browser extension.',
-    cookiesGuide3: '3. Export cookies while on youtube.com.',
-    cookiesGuide4: '4. Upload the file here without logging out of that YouTube session.',
+    cookiesGuide3:
+      '3. Export cookies.txt while on youtube.com and verify the file includes SID, HSID, or LOGIN_INFO entries.',
+    cookiesGuide4:
+      '4. Upload the file here — do not log out of that YouTube session afterward (logging out invalidates the exported cookies).',
+    cookiesGuideNote:
+      'Tip: If using an Incognito window, simply close the window instead of clicking Sign Out.',
     step4Title: 'Download Dependencies',
     step4Desc: 'Download or update the required media tools (yt-dlp, FFmpeg, Deno, MediaPipe Face Landmarker) below.',
     step5Title: 'Ready for Production',

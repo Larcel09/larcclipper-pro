@@ -518,6 +518,19 @@ export function SettingsScreen() {
                   {t('settings.deleteCookiesBtn')}
                 </button>
               </div>
+              <div className="card-sub" style={{ fontSize: 12, lineHeight: 1.6 }}>
+                <strong>{t('onboarding.cookiesGuideTitle')}</strong>
+                <br />
+                {t('onboarding.cookiesGuide1')}
+                <br />
+                {t('onboarding.cookiesGuide2')}
+                <br />
+                {t('onboarding.cookiesGuide3')}
+                <br />
+                {t('onboarding.cookiesGuide4')}
+                <br />
+                <span className="muted">{t('onboarding.cookiesGuideNote')}</span>
+              </div>
             </div>
           )}
 

@@ -2,12 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCaptionGroups, getActiveCaptionGroup } from '@/lib/captionEngine';
-import { DEFAULT_STYLE_GLOBAL } from '@/lib/defaults';
+import {
+  DEFAULT_STYLE_GLOBAL,
+  OUTPUT_LANGUAGE_CODES,
+  formatOutputLanguageLabel,
+  groupSubtitleTracks
+} from '@/lib/defaults';
 import { enLocale } from '@/i18n/locales/en';
 import { idLocale } from '@/i18n/locales/id';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
-import type { ClipItem, Highlight } from '@/types/domain';
+import type { ClipItem, Highlight, SubtitleTrack } from '@/types/domain';
 
 describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
   const originalWindow = (globalThis as any).window;
@@ -670,5 +675,70 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     const clips = await studioApi.listClips();
     expect(invokeMock.mock.calls[2][0]).toBe('list_clips_fast');
     expect(clips[0].reframeMode).toBe('streamer_split');
+  });
+
+  it('exposes all 15 output languages, groups subtitle tracks into original/manual/auto, and includes cookies logout/SID guidance', () => {
+    expect(OUTPUT_LANGUAGE_CODES).toEqual([
+      'auto',
+      'id',
+      'en',
+      'ms',
+      'es',
+      'fr',
+      'de',
+      'pt',
+      'ja',
+      'ko',
+      'zh',
+      'ar',
+      'hi',
+      'th',
+      'vi'
+    ]);
+    expect(OUTPUT_LANGUAGE_CODES).toHaveLength(15);
+
+    expect(formatOutputLanguageLabel('auto', 'en', 'Same as video')).toBe('Same as video');
+    expect(formatOutputLanguageLabel('ja', 'en', 'Same as video')).toBe('Japanese');
+
+    // Fallback when Intl.DisplayNames throws (e.g., stripped ICU data in a WebView)
+    const origDisplayNames = Intl.DisplayNames;
+    vi.stubGlobal('Intl', {
+      ...Intl,
+      DisplayNames: function ThrowingDisplayNames() {
+        throw new Error('ICU unavailable');
+      }
+    });
+    try {
+      expect(formatOutputLanguageLabel('ja', 'en', 'Same as video')).toBe('Japanese');
+      expect(formatOutputLanguageLabel('vi', 'id', 'Sama dengan video')).toBe('Vietnamese');
+    } finally {
+      vi.stubGlobal('Intl', { ...Intl, DisplayNames: origDisplayNames });
+    }
+
+    const tracks: SubtitleTrack[] = [
+      { code: 'en', name: 'English', auto: false, hasJson3: true },
+      { code: 'id', name: 'Indonesian', auto: false, hasJson3: true },
+      { code: 'id-orig', name: 'Indonesian (Original)', auto: true, hasJson3: true },
+      { code: 'en-US', name: 'English (US)', auto: true, hasJson3: true },
+      { code: 'ja', name: 'Japanese', auto: true, hasJson3: false }
+    ];
+    const grouped = groupSubtitleTracks(tracks);
+    expect(grouped.original.map((t) => t.code)).toEqual(['id-orig']);
+    expect(grouped.manual.map((t) => t.code)).toEqual(['en', 'id']);
+    expect(grouped.auto.map((t) => t.code)).toEqual(['en-US', 'ja']);
+
+    const createSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/CreateScreen.tsx'),
+      'utf8'
+    );
+    expect(createSrc).toContain('<optgroup');
+    expect(createSrc).toContain('OUTPUT_LANGUAGE_CODES');
+    expect(createSrc).toContain('groupSubtitleTracks');
+    expect(createSrc).not.toContain("c.outputLang === 'id' ? 'Indonesian' : 'English'");
+
+    expect(enLocale.onboarding.cookiesGuide3).toMatch(/SID.*HSID.*LOGIN_INFO/);
+    expect(idLocale.onboarding.cookiesGuide3).toMatch(/SID.*HSID.*LOGIN_INFO/);
+    expect(enLocale.onboarding.cookiesGuide4.toLowerCase()).toContain('do not log out');
+    expect(idLocale.onboarding.cookiesGuide4.toLowerCase()).toContain('jangan logout');
   });
 });

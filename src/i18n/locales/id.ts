@@ -87,6 +87,9 @@ export const idLocale = {
     langSame: 'Sama dengan video',
     langId: 'Bahasa Indonesia',
     langEn: 'English',
+    subGroupOriginal: 'Asli',
+    subGroupManual: 'Manual',
+    subGroupAuto: 'Otomatis',
     transcriptSource: 'Sumber Transkrip',
     trYoutube: 'Subtitle YouTube',
     trWhisper: 'Auto .srt/.vtt',
@@ -522,11 +525,16 @@ export const idLocale = {
     dropCookiesTitle: 'Klik untuk memilih file cookies.txt',
     dropCookiesSub: 'Disimpan lokal di AppData dan hanya diteruskan ke yt-dlp.',
     cookiesValidatedBadge: 'cookies.txt tervalidasi (1080p siap)',
-    cookiesGuideTitle: 'Panduan Cepat 4 Langkah:',
-    cookiesGuide1: '1. Login YouTube di browser Chrome atau Edge.',
+    cookiesGuideTitle: 'Panduan Cepat 4 Langkah (Penting):',
+    cookiesGuide1:
+      '1. Login YouTube di browser Chrome, Edge, atau Brave (gunakan jendela Incognito/Tamu jika ingin sesi terpisah).',
     cookiesGuide2: '2. Pasang ekstensi "Get cookies.txt LOCALLY".',
-    cookiesGuide3: '3. Ekspor cookies saat berada di halaman youtube.com.',
-    cookiesGuide4: '4. Unggah file ke sini tanpa logout dari sesi YouTube tersebut.',
+    cookiesGuide3:
+      '3. Ekspor cookies.txt saat berada di youtube.com dan pastikan file berisi entri SID, HSID, atau LOGIN_INFO.',
+    cookiesGuide4:
+      '4. Unggah file ke sini — jangan logout dari sesi YouTube tersebut setelah ekspor (logout langsung membatalkan cookies).',
+    cookiesGuideNote:
+      'Tips: Jika memakai jendela Incognito, cukup tutup jendelanya tanpa klik Logout.',
     step4Title: 'Unduh Dependensi',
     step4Desc: 'Unduh atau perbarui dependensi media yang diperlukan (yt-dlp, FFmpeg, Deno, MediaPipe Face Landmarker) di bawah ini.',
     step5Title: 'Semua Siap Produksi',
