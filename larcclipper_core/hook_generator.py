@@ -234,6 +234,7 @@ def generate_hook_overlay(
     output_path: str | Path,
     *,
     canvas_width: int = 1080,
+    canvas_height: Optional[int] = None,
     style: str = "bold_headline",
     accent_color: str = "#FACC15",
     text_color: str = "#FFFFFF",
@@ -268,7 +269,8 @@ def generate_hook_overlay(
     )
     max_text_w_2x = max(160, max_card_w_2x - pad_x_2x * 2)
 
-    base_fs_1x = max(14, int(round(canvas_width * 0.044 * max(0.6, min(1.6, float(font_scale or 1.0))))))
+    ref_dim = min(canvas_width, int(canvas_height)) if canvas_height else canvas_width
+    base_fs_1x = max(14, int(round(ref_dim * 0.044 * max(0.6, min(1.6, float(font_scale or 1.0))))))
     stroke_ratio = 0.09 if canonical == "clean_outline" else 0.0
     font, fs_2x, lines, boxes = _fit_wrapped_lines(
         render_text,

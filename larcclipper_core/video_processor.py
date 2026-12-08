@@ -136,22 +136,34 @@ def compute_facecam_crop_rect(
     face: Dict[str, float],
     target_aspect: float,
 ) -> Tuple[int, int, int, int]:
-    """Compute clamped even ``(x, y, cw, ch)`` crop framing ``face`` with portrait headroom."""
+    """Compute symmetric, edge-aware even ``(x, y, cw, ch)`` crop centering ``face`` with headroom."""
     sw = max(2, int(src_w))
     sh = max(2, int(src_h))
     aspect = max(0.1, float(target_aspect))
 
     cx = max(0.0, min(1.0, float(face.get("cx", face.get("face_cx", 0.5)))))
     cy = max(0.0, min(1.0, float(face.get("cy", face.get("face_cy", 0.45)))))
-    fw = max(0.04, min(0.95, float(face.get("w", face.get("face_w", 0.16)))))
-    fh = max(0.04, min(0.95, float(face.get("h", face.get("face_h", 0.24)))))
+    fw = max(0.03, min(0.95, float(face.get("w", face.get("face_w", 0.14)))))
+    fh = max(0.04, min(0.95, float(face.get("h", face.get("face_h", 0.20)))))
 
     face_w_px = fw * sw
     face_h_px = fh * sh
-    min_w = min(float(sw), max(64.0, sw * 0.20))
+    # Keep eyes/face slightly above vertical midpoint so headroom & shoulders both frame cleanly
+    crop_cx = cx * sw
+    crop_cy = cy * sh + 0.07 * face_h_px
 
-    raw_w = max(face_w_px * 2.5, face_h_px * 2.0 * aspect, min_w)
+    min_w = min(float(sw), max(96.0, sw * 0.12))
+    face_min_w = max(64.0, face_w_px * 1.85, face_h_px * 1.45 * aspect)
+    ideal_w = max(face_w_px * 2.6, face_h_px * 1.85 * aspect, min_w)
+
+    # Cap crop symmetrically around available distance to frame edges so corner facecams stay centered
+    edge_x = max(1.0, min(crop_cx, sw - crop_cx))
+    edge_y = max(1.0, min(crop_cy, sh - crop_cy))
+    sym_max_w = max(face_min_w, edge_x * 2.0 * 1.08)
+    sym_max_h = max(face_min_w / aspect, edge_y * 2.0 * 1.12)
+    raw_w = max(face_min_w, min(ideal_w, sym_max_w, sym_max_h * aspect))
     raw_h = raw_w / aspect
+
     if raw_w > sw:
         raw_w = float(sw)
         raw_h = raw_w / aspect
@@ -166,10 +178,12 @@ def compute_facecam_crop_rect(
     if ch == max_even_h and cw > int(round((ch * aspect) / 2.0)) * 2:
         cw = max(2, min(max_even_w, int(round((ch * aspect) / 2.0)) * 2))
 
-    crop_cx = cx * sw
-    crop_cy = cy * sh - 0.08 * face_h_px
     x = max(0, min(sw - cw, int(round(crop_cx - cw / 2.0))))
     y = max(0, min(sh - ch, int(round(crop_cy - ch / 2.0))))
+    # Ensure forehead stays inside top boundary even when face is near top edge
+    face_top_margin = max(0, int(round(cy * sh - face_h_px * 0.65)))
+    if y > face_top_margin:
+        y = max(0, min(sh - ch, face_top_margin))
     if sw - cw >= 2:
         x = min(sw - cw, x & ~1)
     if sh - ch >= 2:
@@ -184,7 +198,8 @@ def compute_gameplay_crop_rect(
     *,
     facecam_corner: Optional[str] = None,
 ) -> Tuple[int, int, int, int]:
-    """Compute centered ``(x, y, cw, ch)`` gameplay crop with gentle edge bias away from facecam."""
+    """Compute exact dead-centered ``(x, y, cw, ch)`` gameplay crop."""
+    del facecam_corner  # Kept for API compatibility; gameplay always stays dead-centered.
     sw = max(2, int(src_w))
     sh = max(2, int(src_h))
     aspect = max(0.1, float(target_aspect))
@@ -199,15 +214,7 @@ def compute_gameplay_crop_rect(
         cw = max_even_w
         ch = max(2, min(max_even_h, int(round((cw / aspect) / 2.0)) * 2))
 
-    corner = (facecam_corner or "").strip().lower()
-    bias = 0.0
-    if "right" in corner:
-        bias = -0.06
-    elif "left" in corner:
-        bias = 0.06
-
-    cx_px = sw * (0.5 + bias)
-    x = max(0, min(sw - cw, int(round(cx_px - cw / 2.0))))
+    x = max(0, min(sw - cw, (sw - cw) // 2))
     y = max(0, min(sh - ch, (sh - ch) // 2))
     if sw - cw >= 2:
         x = min(sw - cw, x & ~1)
@@ -290,7 +297,7 @@ def _build_reframe_filter(
         )
 
     if mode == "corner_pip":
-        pip_w = max(2, int(tw * 0.32) & ~1)
+        pip_w = max(2, min(int(tw * 0.32), int(th * 0.30)) & ~1)
         pip_h = max(2, int(round(pip_w * 0.75)) & ~1)
         if layout_kind in ("facecam", "center_single"):
             pip_face = layout_info
@@ -305,8 +312,8 @@ def _build_reframe_filter(
         gx, gy, gcw, gch = compute_gameplay_crop_rect(sw, sh, tw / th, facecam_corner=gp_corner)
         px, py, pcw, pch = compute_facecam_crop_rect(sw, sh, pip_face, pip_w / pip_h)
 
-        top_y = "180" if th >= 900 else str(max(16, int(th * 0.12)))
-        bot_m = "340" if th >= 900 else str(max(16, int(th * 0.18)))
+        top_y = "180" if th >= 1500 else str(max(16, int(th * 0.08)))
+        bot_m = "340" if th >= 1500 else str(max(16, int(th * 0.12)))
         xy_map = {
             "top-left": f"32:{top_y}",
             "top-right": f"W-w-32:{top_y}",
@@ -396,7 +403,14 @@ def reframe_video(
         detected_layout = detect_streamer_facecam(src, bin_dir=bin_dir)
         if on_log and detected_layout:
             corner_msg = f" ({detected_layout.get('corner')})" if detected_layout.get("corner") else ""
-            on_log(f"Auto layout detected ({mode}): {detected_layout.get('layout', 'none')}{corner_msg}")
+            coords_msg = (
+                f" @ ({detected_layout.get('face_cx')}, {detected_layout.get('face_cy')}) conf={detected_layout.get('confidence', 0)}"
+                if "face_cx" in detected_layout
+                else ""
+            )
+            on_log(
+                f"Auto layout detected ({mode}): {detected_layout.get('layout', 'none')}{corner_msg}{coords_msg}"
+            )
 
     target_w, target_h = ASPECT_DIMENSIONS.get(aspect_ratio, (1080, 1920))
     fgraph = _build_reframe_filter(

@@ -822,4 +822,20 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(calSrc).toContain('scheduleReplizPost');
     expect(calSrc).toContain('localFilePath');
   });
+
+  it('forwards numClips=0 for Auto clip count and keeps GpuAccelerationCard clean and minimal', () => {
+    const createSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/CreateScreen.tsx'),
+      'utf8'
+    );
+    expect(createSrc).toMatch(/clipCountMode\s*===\s*'auto'\s*\?\s*0\s*:\s*c\.clipCount/);
+
+    const gpuSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/settings/GpuAccelerationCard.tsx'),
+      'utf8'
+    );
+    expect(gpuSrc.toLowerCase()).not.toContain('cuplik');
+    // Simplified card must not render redundant multi-badge encoder chips strip
+    expect(gpuSrc).not.toContain('gpuReport.encoders.map');
+  });
 });

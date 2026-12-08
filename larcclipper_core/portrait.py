@@ -315,6 +315,15 @@ def _detect_faces_mediapipe(
 
 def _detect_faces_haar(frame_bgr: np.ndarray, cascade: Any) -> List[Dict[str, float]]:
     """Lightweight OpenCV Haar fallback when face_landmarker.task is not yet installed."""
+    if cascade is None:
+        return []
+    empty_fn = getattr(cascade, "empty", None)
+    if callable(empty_fn):
+        try:
+            if empty_fn() is True:
+                return []
+        except Exception:
+            pass
     h, w = frame_bgr.shape[:2]
     gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
     rects = cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=5, minSize=(40, 40))
@@ -339,6 +348,7 @@ def _init_face_detector(
     *,
     running_mode_name: str,
     output_blendshapes: bool,
+    min_detection_confidence: Optional[float] = None,
     on_log: Optional[LogFn] = None,
 ) -> Tuple[Any, Any, str]:
     """Initialize MediaPipe FaceLandmarker (via Unicode-safe buffer) or OpenCV Haar fallback."""
@@ -346,6 +356,11 @@ def _init_face_detector(
     landmarker = None
     haar = None
     tracker_engine = "center_fallback"
+    det_conf = (
+        float(min_detection_confidence)
+        if min_detection_confidence is not None
+        else (0.35 if running_mode_name == "VIDEO" else 0.22)
+    )
 
     if model_path is not None:
         try:
@@ -357,9 +372,9 @@ def _init_face_detector(
                 base_options=mp_python.BaseOptions(model_asset_buffer=model_path.read_bytes()),
                 running_mode=mode,
                 num_faces=5,
-                min_face_detection_confidence=0.45,
-                min_face_presence_confidence=0.45,
-                min_tracking_confidence=0.45,
+                min_face_detection_confidence=det_conf,
+                min_face_presence_confidence=det_conf,
+                min_tracking_confidence=det_conf,
                 output_face_blendshapes=output_blendshapes,
             )
             landmarker = vision.FaceLandmarker.create_from_options(options)
@@ -373,14 +388,58 @@ def _init_face_detector(
     if landmarker is None:
         haar_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
         if haar_path.is_file():
-            haar = cv2.CascadeClassifier(str(haar_path))
-            tracker_engine = "opencv_haar"
-            if on_log:
-                on_log(
-                    "Portrait tracking: face_landmarker.task not installed — using OpenCV face tracking fallback."
-                )
+            cand = cv2.CascadeClassifier(str(haar_path))
+            empty_fn = getattr(cand, "empty", None)
+            is_empty = callable(empty_fn) and (empty_fn() is True)
+            if not is_empty:
+                haar = cand
+                tracker_engine = "opencv_haar"
+                if on_log:
+                    on_log(
+                        "Portrait tracking: face_landmarker.task not installed — using OpenCV face tracking fallback."
+                    )
 
     return landmarker, haar, tracker_engine
+
+
+_PERIPHERAL_FACECAM_TILES: Tuple[Tuple[float, float, float, float], ...] = (
+    # 4 tight near-square corner tiles (32% x 44% -> optimal MediaPipe small-face recall)
+    (0.00, 0.00, 0.32, 0.44),
+    (0.68, 0.00, 1.00, 0.44),
+    (0.00, 0.56, 0.32, 1.00),
+    (0.68, 0.56, 1.00, 1.00),
+    # 2 overlapping mid-side tiles (32% x 44% -> catches mid-left / mid-right streamer cams)
+    (0.00, 0.28, 0.32, 0.72),
+    (0.68, 0.28, 1.00, 0.72),
+    # 2 top/bottom center edge tiles (32% x 44%)
+    (0.34, 0.00, 0.66, 0.44),
+    (0.34, 0.56, 0.66, 1.00),
+)
+
+
+def _deduplicate_frame_faces(faces: List[Dict[str, float]]) -> List[Dict[str, float]]:
+    """Collapse overlapping full-frame & multi-scale tile detections of the same physical face."""
+    if len(faces) <= 1:
+        return list(faces)
+    deduped: List[Dict[str, float]] = []
+    # Prefer tile-refined detections first (higher spatial resolution on small facecams)
+    ordered = sorted(faces, key=lambda f: (1 if f.get("_from_tile") else 0, float(f.get("area", 0.0))), reverse=True)
+    for cand in ordered:
+        cx = float(cand.get("cx", 0.5))
+        cy = float(cand.get("cy", 0.5))
+        cw = float(cand.get("w", 0.1))
+        ch = float(cand.get("h", 0.1))
+        merged = False
+        for existing in deduped:
+            dist = math.hypot(cx - float(existing["cx"]), cy - float(existing["cy"]))
+            thresh = max(0.055, 0.50 * max(min(cw, float(existing["w"])), min(ch, float(existing["h"]))))
+            if dist <= thresh:
+                merged = True
+                break
+        if not merged:
+            clean = {k: v for k, v in cand.items() if k != "_from_tile"}
+            deduped.append(clean)
+    return deduped
 
 
 def _cluster_face_observations(per_frame_faces: List[List[Dict[str, float]]]) -> List[Dict[str, Any]]:
@@ -395,7 +454,7 @@ def _cluster_face_observations(per_frame_faces: List[List[Dict[str, float]]]) ->
             cx = float(f.get("cx", 0.5))
             cy = float(f.get("cy", 0.5))
             best_cluster = None
-            best_dist = 0.12
+            best_dist = 0.11
             for cl in clusters:
                 if frame_idx in cl["frames"]:
                     continue
@@ -420,33 +479,42 @@ def _cluster_face_observations(per_frame_faces: List[List[Dict[str, float]]]) ->
                 best_cluster["mean_cx"] = sum(float(s["cx"]) for s in best_cluster["samples"]) / n_s
                 best_cluster["mean_cy"] = sum(float(s["cy"]) for s in best_cluster["samples"]) / n_s
 
-    min_frames = 1 if total_frames <= 1 else max(2, math.ceil(total_frames * 0.4))
+    min_corner_frames = 1 if total_frames <= 1 else max(2, math.ceil(total_frames * 0.20))
+    min_center_frames = 1 if total_frames <= 1 else max(2, math.ceil(total_frames * 0.40))
     valid: List[Dict[str, Any]] = []
     for cl in clusters:
         count = len(cl["frames"])
-        if count < min_frames:
-            continue
         samples = cl["samples"]
         cxs = [float(s["cx"]) for s in samples]
         cys = [float(s["cy"]) for s in samples]
-        std_cx = float(np.std(cxs))
-        std_cy = float(np.std(cys))
-        if std_cx >= 0.08 or std_cy >= 0.08:
-            continue
-
         ws = [float(s.get("w", 0.14)) for s in samples]
         hs = [float(s.get("h", 0.20)) for s in samples]
+        med_cx = float(np.median(cxs))
+        med_cy = float(np.median(cys))
+        med_w = float(np.median(ws))
+        med_h = float(np.median(hs))
+        std_cx = float(np.std(cxs))
+        std_cy = float(np.std(cys))
+
+        probe = {"cx": med_cx, "cy": med_cy, "w": med_w, "h": med_h}
+        is_corner = _is_corner_or_edge_facecam(probe)
+        min_req = min_corner_frames if is_corner else min_center_frames
+        max_std = 0.07 if is_corner else 0.08
+        if count < min_req or std_cx >= max_std or std_cy >= max_std:
+            continue
+
         persistence = count / total_frames
         stability = 1.0 - min(1.0, (std_cx + std_cy) / 0.16)
         confidence = min(1.0, persistence * (0.7 + 0.3 * stability))
         valid.append(
             {
-                "cx": float(np.median(cxs)),
-                "cy": float(np.median(cys)),
-                "w": float(np.median(ws)),
-                "h": float(np.median(hs)),
+                "cx": med_cx,
+                "cy": med_cy,
+                "w": med_w,
+                "h": med_h,
                 "count": count,
                 "persistence": persistence,
+                "stability": stability,
                 "confidence": confidence,
             }
         )
@@ -457,12 +525,19 @@ def _cluster_face_observations(per_frame_faces: List[List[Dict[str, float]]]) ->
 
 def _is_corner_or_edge_facecam(cluster: Dict[str, Any]) -> bool:
     """Return True if a stationary face cluster sits in a streamer webcam corner/edge."""
-    cx = cluster["cx"]
-    cy = cluster["cy"]
-    w = cluster["w"]
-    is_corner_x = cx <= 0.34 or cx >= 0.66
-    is_corner_y = cy <= 0.32 or cy >= 0.62
-    return (is_corner_x and is_corner_y) or cx <= 0.25 or cx >= 0.75 or (cy >= 0.68 and w <= 0.24)
+    cx = float(cluster["cx"])
+    cy = float(cluster["cy"])
+    w = float(cluster["w"])
+    if w > 0.28:
+        return False
+    is_corner_x = cx <= 0.36 or cx >= 0.64
+    is_corner_y = cy <= 0.36 or cy >= 0.60
+    return (
+        (is_corner_x and is_corner_y)
+        or cx <= 0.28
+        or cx >= 0.72
+        or ((cy <= 0.26 or cy >= 0.68) and w <= 0.24)
+    )
 
 
 def _classify_facecam_samples(per_frame_faces: List[List[Dict[str, float]]]) -> Dict[str, Any]:
@@ -471,17 +546,26 @@ def _classify_facecam_samples(per_frame_faces: List[List[Dict[str, float]]]) -> 
     if not valid:
         return {"layout": "none", "confidence": 0.0}
 
-    # Check side-by-side dual_host layout first so left/right hosts are not mistaken for corner facecam
+    # Check genuine side-by-side dual_host podcast layout first (comparable-size hosts in main vertical band)
     if len(valid) >= 2:
         for i in range(len(valid)):
             for j in range(i + 1, len(valid)):
                 a, b = valid[i], valid[j]
                 left, right = (a, b) if a["cx"] <= b["cx"] else (b, a)
+                min_w = min(left["w"], right["w"])
+                max_w = max(0.001, max(left["w"], right["w"]))
+                size_ratio = min_w / max_w
                 if (
                     abs(right["cx"] - left["cx"]) >= 0.28
                     and left["cx"] < 0.48
                     and right["cx"] > 0.52
-                    and abs(left["cy"] - right["cy"]) < 0.25
+                    and abs(left["cy"] - right["cy"]) < 0.20
+                    and 0.18 <= left["cy"] <= 0.68
+                    and 0.18 <= right["cy"] <= 0.68
+                    and min_w >= 0.08
+                    and size_ratio >= 0.55
+                    and left["persistence"] >= 0.40
+                    and right["persistence"] >= 0.40
                 ):
                     return {
                         "layout": "dual_host",
@@ -502,6 +586,13 @@ def _classify_facecam_samples(per_frame_faces: List[List[Dict[str, float]]]) -> 
 
     corner_candidates = [c for c in valid if _is_corner_or_edge_facecam(c)]
     if corner_candidates:
+        def _corner_rank(c: Dict[str, Any]) -> Tuple[float, float]:
+            deep_edge = 1.0 if (c["cx"] <= 0.24 or c["cx"] >= 0.76 or c["cy"] <= 0.22 or c["cy"] >= 0.72) else 0.45
+            size_ok = 1.0 if c["w"] <= 0.20 else 0.65
+            score = (c["persistence"] * 0.50 + c["stability"] * 0.30 + deep_edge * 0.20) * size_ok
+            return (score, c["confidence"])
+
+        corner_candidates.sort(key=_corner_rank, reverse=True)
         cam = corner_candidates[0]
         vert = "bottom" if cam["cy"] >= 0.5 else "top"
         horiz = "right" if cam["cx"] >= 0.5 else "left"
@@ -543,19 +634,74 @@ def _detect_frame_faces(
     return []
 
 
+def _detect_frame_faces_multiscale(
+    frame_bgr: np.ndarray,
+    *,
+    landmarker: Any,
+    haar: Any,
+) -> List[Dict[str, float]]:
+    """Detect faces on full frame plus overlapping perimeter tiles so small corner facecams are never missed."""
+    faces: List[Dict[str, float]] = list(
+        _detect_frame_faces(frame_bgr, landmarker=landmarker, haar=haar, is_video=False)
+    )
+    if landmarker is None:
+        return faces
+
+    sh, sw = frame_bgr.shape[:2]
+    if sw < 480 or sh < 270:
+        return faces
+
+    for x0_f, y0_f, x1_f, y1_f in _PERIPHERAL_FACECAM_TILES:
+        px0 = max(0, int(round(x0_f * sw)))
+        py0 = max(0, int(round(y0_f * sh)))
+        px1 = min(sw, int(round(x1_f * sw)))
+        py1 = min(sh, int(round(y1_f * sh)))
+        tw = px1 - px0
+        th = py1 - py0
+        if tw < 96 or th < 96:
+            continue
+        tile = np.ascontiguousarray(frame_bgr[py0:py1, px0:px1])
+        tile_faces = _detect_frame_faces(tile, landmarker=landmarker, haar=None, is_video=False)
+        if not tile_faces:
+            continue
+        rx0 = px0 / sw
+        ry0 = py0 / sh
+        rw = tw / sw
+        rh = th / sh
+        for tf in tile_faces:
+            mapped_w = max(0.005, min(1.0, float(tf.get("w", 0.1)) * rw))
+            mapped_h = max(0.005, min(1.0, float(tf.get("h", 0.1)) * rh))
+            faces.append(
+                {
+                    "cx": float(max(0.0, min(1.0, rx0 + float(tf.get("cx", 0.5)) * rw))),
+                    "cy": float(max(0.0, min(1.0, ry0 + float(tf.get("cy", 0.5)) * rh))),
+                    "w": mapped_w,
+                    "h": mapped_h,
+                    "area": float(mapped_w * mapped_h),
+                    "lip_open": float(tf.get("lip_open", 0.0)),
+                    "speak_score": float(tf.get("speak_score", 0.0)),
+                    "_from_tile": True,
+                }
+            )
+    return _deduplicate_frame_faces(faces)
+
+
 def detect_streamer_facecam(
     input_path: str | Path,
     *,
     bin_dir: Optional[str | Path] = None,
-    sample_count: int = 14,
+    sample_count: int = 18,
 ) -> Dict[str, Any]:
-    """Sample frames across ``input_path`` and classify stationary facecam / dual-host layout."""
+    """Sample frames across ``input_path`` with multi-scale perimeter scanning to locate facecam / dual-host."""
     cap = cv2.VideoCapture(str(input_path))
     if not cap.isOpened():
         return {"layout": "none", "confidence": 0.0}
 
     landmarker, haar, _ = _init_face_detector(
-        bin_dir, running_mode_name="IMAGE", output_blendshapes=False
+        bin_dir,
+        running_mode_name="IMAGE",
+        output_blendshapes=False,
+        min_detection_confidence=0.16,
     )
     if landmarker is None and haar is None:
         cap.release()
@@ -567,15 +713,22 @@ def detect_streamer_facecam(
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         if total_frames > 0:
             n_pick = min(target_samples, total_frames)
+            if total_frames >= 20 and n_pick >= 3:
+                start_f = int(round(total_frames * 0.05))
+                end_f = max(start_f + 1, int(round(total_frames * 0.95)) - 1)
+            else:
+                start_f = 0
+                end_f = max(0, total_frames - 1)
+            span = max(0, end_f - start_f)
             indices = sorted(
-                {int(round(i * (total_frames - 1) / max(1, n_pick - 1))) for i in range(n_pick)}
+                {start_f + int(round(i * span / max(1, n_pick - 1))) for i in range(n_pick)}
             )
             for idx in indices:
                 cap.set(cv2.CAP_PROP_POS_FRAMES, float(idx))
                 ok, frame = cap.read()
                 if ok and frame is not None:
                     per_frame_faces.append(
-                        _detect_frame_faces(frame, landmarker=landmarker, haar=haar, is_video=False)
+                        _detect_frame_faces_multiscale(frame, landmarker=landmarker, haar=haar)
                     )
         else:
             while len(per_frame_faces) < target_samples:
@@ -583,7 +736,7 @@ def detect_streamer_facecam(
                 if not ok or frame is None:
                     break
                 per_frame_faces.append(
-                    _detect_frame_faces(frame, landmarker=landmarker, haar=haar, is_video=False)
+                    _detect_frame_faces_multiscale(frame, landmarker=landmarker, haar=haar)
                 )
     finally:
         cap.release()

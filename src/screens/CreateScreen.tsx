@@ -216,7 +216,7 @@ export function CreateScreen() {
         baseUrl: onboarding.baseUrl,
         model: chosenModel,
         fallbackModels: fallbackChain,
-        numClips: c.clipCountMode === 'auto' ? 5 : c.clipCount,
+        numClips: c.clipCountMode === 'auto' ? 0 : c.clipCount,
         outputLanguage: outLang,
         subtitleLang: subLang || undefined,
         transcriptSource: c.transcriptSource,
@@ -525,6 +525,7 @@ export function CreateScreen() {
                 type="button"
                 className="btn btn-ghost btn-sm"
                 style={{ fontWeight: 700, color: 'var(--text)' }}
+                title={t('create.clipCountAutoHint')}
                 onClick={() =>
                   patchCreate({ clipCountMode: c.clipCountMode === 'auto' ? 'custom' : 'auto' })
                 }

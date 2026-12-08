@@ -428,3 +428,74 @@ def test_process_selected_highlights_translates_captions_and_never_persists_api_
             },
         )
     mock_trans_none.assert_not_called()
+
+
+def test_find_highlights_auto_clip_count_lets_ai_decide_without_truncating_to_5(tmp_path: Path) -> None:
+    """Auto clip count (0 / None / 'auto') must instruct AI to choose 1-20 clips and keep all valid ones."""
+    eight_clips = [
+        {
+            "start_time": f"00:{i * 3:02d}:00,000",
+            "end_time": f"00:{i * 3 + 1:02d}:30,000",
+            "title": f"Auto Viral Moment {i + 1}",
+            "description": "Strong hook",
+            "virality_score": 10 - (i % 4),
+            "hook_text": f"Host said 'Moment {i + 1}'",
+        }
+        for i in range(8)
+    ]
+    fake_resp = mock.MagicMock()
+    fake_resp.choices = [mock.MagicMock(message=mock.MagicMock(content=json.dumps(eight_clips)))]
+    fake_client = mock.MagicMock()
+    fake_client.chat.completions.create.return_value = fake_resp
+
+    with mock.patch.object(highlight_finder, "OpenAI", return_value=fake_client):
+        for auto_arg in (0, None, "auto"):
+            res = highlight_finder.find_highlights(
+                transcript="[00:00:00,000 --> 00:30:00,000] long rich transcript",
+                base_url="https://api.openai.com/v1",
+                api_key="sk-test",
+                model="gpt-4o-mini",
+                num_clips=auto_arg,  # type: ignore[arg-type]
+                duration_preset="medium",
+            )
+            sent_prompt = fake_client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+            assert "EXACTLY 5 segments." not in sent_prompt
+            assert "EXACTLY 7 segments." not in sent_prompt
+            assert "{num_clips}" not in sent_prompt
+            assert "automatically decide the optimal number of segments" in sent_prompt
+            assert len(res["highlights"]) == 8
+
+        # Custom prompt override containing {num_clips} also substitutes cleanly without leaking placeholder
+        highlight_finder.find_highlights(
+            transcript="[00:00:00,000 --> 00:10:00,000] custom",
+            base_url="https://api.openai.com/v1",
+            api_key="sk-test",
+            model="gpt-4o-mini",
+            num_clips=0,
+            custom_prompt="Pick {num_clips} clips from:\n{transcript}",
+        )
+        custom_sent = fake_client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+        assert "{num_clips}" not in custom_sent
+
+    # Sidecar analyze_video must preserve num_clips=0 as Auto (None) instead of coercing `0 or 5 -> 5`
+    srt_path = tmp_path / "sub.srt"
+    srt_path.write_text("1\n00:00:01,000 --> 00:00:10,000\nHalo dunia\n", encoding="utf-8")
+    captured_num: list = []
+
+    def fake_find_hl(**kw):
+        captured_num.append(kw.get("num_clips"))
+        return {"model": "gpt-4o-mini", "highlights": [], "raw_count": 0}
+
+    with mock.patch("larcclipper_core.subtitle_fetcher.fetch_video_subtitles", return_value={"video_id": "v1", "title": "T", "duration": 600, "url": "https://youtu.be/v1", "source_type": "url"}), \
+         mock.patch("larcclipper_core.subtitle_downloader.download_subtitles", return_value={"srt_path": str(srt_path), "json3_path": None, "segments": [{"index": 1, "start": 1.0, "end": 10.0, "start_time": "00:00:01,000", "end_time": "00:00:10,000", "text": "Halo"}], "words": [], "language": "id", "transcript_source": "youtube"}), \
+         mock.patch("larcclipper_core.highlight_finder.find_highlights", side_effect=fake_find_hl):
+        sidecar.dispatch_command(
+            "analyze_video",
+            {
+                "url": "https://youtu.be/v1",
+                "model": "gpt-4o-mini",
+                "num_clips": 0,
+                "sessions_dir": str(tmp_path / "sessions"),
+            },
+        )
+    assert captured_num == [None]

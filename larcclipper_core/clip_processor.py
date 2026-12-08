@@ -773,6 +773,7 @@ def process_selected_highlights(
                     hook_txt,
                     clip_dir / "hook.png",
                     canvas_width=target_w,
+                    canvas_height=target_h,
                     style=hook_style,
                     accent_color=hook_accent,
                 )

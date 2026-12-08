@@ -358,9 +358,58 @@ def test_streamer_split_crops_detected_corner_facecam_on_top_and_centered_gamepl
     assert 0 <= bx and bx + bw <= 1920
     assert 0 <= by and by + bh <= 1080
     assert abs((bw / bh) - (1080 / 1114)) < 0.03
-    # Centered gameplay stays across source center (960), slightly biased away from right-side facecam
+    # Gameplay crop must be dead-centered on source center (960) with zero horizontal off-center bias
     assert bx < 960 < bx + bw
-    assert (bx + bw / 2.0) < 960
+    assert abs((bx + bw / 2.0) - 960.0) <= 2.0
+
+
+def test_facecam_crop_keeps_edge_streamer_centered_with_headroom_and_compact_pip_and_landscape_hook(
+    tmp_path: Path,
+) -> None:
+    from PIL import Image
+    from larcclipper_core import hook_generator
+
+    # 1. Edge-near streamer facecams (Windah bottom-right, Luthfi bottom-left) stay centered in top panel
+    top_aspect = 1080 / 806
+    for face in (
+        {"cx": 0.910, "cy": 0.729, "w": 0.071, "h": 0.142},
+        {"cx": 0.068, "cy": 0.868, "w": 0.043, "h": 0.092},
+        {"cx": 0.880, "cy": 0.160, "w": 0.065, "h": 0.130},
+    ):
+        tx, ty, tw, th = video_processor.compute_facecam_crop_rect(1920, 1080, face, top_aspect)
+        face_x = face["cx"] * 1920
+        face_y = face["cy"] * 1080
+        face_top = face_y - face["h"] * 1080 * 0.5
+        rel_x = (face_x - tx) / tw
+        assert 0.38 <= rel_x <= 0.62, f"Face {face} drifted off-center in crop ({tx},{ty},{tw},{th}): rel_x={rel_x:.3f}"
+        assert ty < face_top, f"Forehead clipped for {face}: ty={ty}, face_top={face_top}"
+        assert ty + th > face_y + face["h"] * 1080 * 0.45
+
+    # 2. Gameplay crop stays dead-centered for left, right, and None facecam corners
+    for corner in ("bottom-left", "bottom-right", "top-left", "top-right", None):
+        bx, _by, bw, _bh = video_processor.compute_gameplay_crop_rect(
+            1920, 1080, 1080 / 1114, facecam_corner=corner
+        )
+        assert abs((bx + bw / 2.0) - 960.0) <= 2.0
+
+    # 3. corner_pip on 16:9 keeps PiP compact rather than oversized 614px
+    pip_16_9 = video_processor._build_reframe_filter(
+        "corner_pip", 1920, 1080, src_w=1920, src_h=1080, facecam_corner="bottom-right"
+    )
+    assert "scale=324:242" in pip_16_9 or "scale=324:244" in pip_16_9
+
+    # 4. Landscape 1920x1080 hook banner stays compact vertically when canvas_height=1080 is supplied
+    out_png = hook_generator.generate_hook_overlay(
+        "Streamer kaget lihat ending rahasia GTA 6 paling gila malam ini",
+        tmp_path / "hook_landscape.png",
+        canvas_width=1920,
+        canvas_height=1080,
+        style="bold_headline",
+    )
+    assert out_png is not None
+    with Image.open(out_png) as im:
+        assert im.width == 1920
+        assert im.height <= 300
 
 
 def test_streamer_split_adapts_to_dual_host_podcast_layout() -> None:

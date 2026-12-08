@@ -264,7 +264,7 @@ function replaceLiteral(source: string, token: string, value: string): string {
 }
 
 export interface BuildHighlightPromptInput {
-  numClips: number;
+  numClips: number | 'auto' | null;
   outputLanguage: string;
   videoContext: string;
   transcript: string;
@@ -273,9 +273,52 @@ export interface BuildHighlightPromptInput {
   customTemplate?: string;
 }
 
+function isAutoClipCount(numClips: number | 'auto' | null | undefined): boolean {
+  if (numClips === null || numClips === undefined || numClips === 'auto') return true;
+  return typeof numClips === 'number' && numClips <= 0;
+}
+
+function applyAutoClipCount(source: string): string {
+  return replaceLiteral(
+    replaceLiteral(
+      replaceLiteral(
+        replaceLiteral(
+          source,
+          'From the transcript below, return EXACTLY {num_clips} segments.\n\n' +
+            '* Never fewer.\n' +
+            '* Never more.\n' +
+            '* An empty array is forbidden under any circumstances.\n\n' +
+            'If strong moments are hard to find, still return {num_clips} by merging adjacent\n' +
+            'moments or extending them with surrounding context.',
+          'From the transcript below, automatically decide the optimal number of segments\n' +
+            '(between 1 and 20) based strictly on how many genuinely strong, self-contained\n' +
+            'viral moments exist in the transcript.\n\n' +
+            '* Quality over quota: include every genuinely strong moment you find, and do\n' +
+            '  NOT pad with weak filler just to hit an arbitrary number.\n' +
+            '* Scale naturally with video length and density (fewer clips for short videos,\n' +
+            '  more clips for long rich videos, up to 20 max).\n' +
+            '* An empty array is forbidden under any circumstances — return at least 1\n' +
+            '  best segment.'
+        ),
+        '1. Exactly {num_clips} objects in the array.',
+        '1. Between 1 and 20 genuinely strong, non-overlapping objects in the array\n' +
+          '   (count chosen automatically based on transcript quality and length).'
+      ),
+      '* If fewer moments match the direction than the number of clips requested, still\n' +
+        '  return the full count using the best remaining moments, and give the\n' +
+        '  direction-matching ones the highest virality_score.',
+      '* In automatic clip-count mode, return all strong moments that match the\n' +
+        '  direction (1 to 20 clips) without padding with unrelated filler.'
+    ),
+    '{num_clips}',
+    'as many genuinely strong viral segments as exist in the transcript (1 to 20, no weak filler)'
+  );
+}
+
 export function buildHighlightPrompt(input: BuildHighlightPromptInput): string {
   const preset = input.durationPreset ?? 'standard';
   const direction = (input.userDirection ?? '').trim();
+  const autoCount = isAutoClipCount(input.numClips);
   const baseTemplate = input.customTemplate?.trim() ? input.customTemplate : DEFAULT_HIGHLIGHT_PROMPT;
 
   let prompt = baseTemplate;
@@ -290,6 +333,10 @@ export function buildHighlightPrompt(input: BuildHighlightPromptInput): string {
     prompt = replaceLiteral(prompt, 'Longer than 120 seconds', `Longer than ${spec.max} seconds`);
   }
 
+  if (autoCount) {
+    prompt = applyAutoClipCount(prompt);
+  }
+
   let dirBlock = '';
   if (direction) {
     let rawDir = USER_DIRECTION_BLOCK;
@@ -297,6 +344,9 @@ export function buildHighlightPrompt(input: BuildHighlightPromptInput): string {
       const spec = DURATION_SPECS[preset];
       rawDir = replaceLiteral(rawDir, '60-120 seconds', `${spec.min}-${spec.max} seconds`);
       rawDir = replaceLiteral(rawDir, '60-120 second', `${spec.min}-${spec.max} second`);
+    }
+    if (autoCount) {
+      rawDir = applyAutoClipCount(rawDir);
     }
     dirBlock = replaceLiteral(
       replaceLiteral(rawDir, '{direction}', direction),
@@ -311,7 +361,9 @@ export function buildHighlightPrompt(input: BuildHighlightPromptInput): string {
     prompt = `${prompt}\n${dirBlock}`;
   }
 
-  prompt = replaceLiteral(prompt, '{num_clips}', String(input.numClips));
+  if (!autoCount) {
+    prompt = replaceLiteral(prompt, '{num_clips}', String(input.numClips));
+  }
   prompt = replaceLiteral(prompt, '{output_language}', input.outputLanguage);
   prompt = replaceLiteral(prompt, '{video_context}', input.videoContext);
   prompt = replaceLiteral(prompt, '{transcript}', input.transcript);

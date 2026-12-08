@@ -88,4 +88,19 @@ describe('Locked Production Highlight Prompts', () => {
     expect(out).toContain('FINAL CHECK ON THE USER\'S DIRECTION (DO NOT SKIP)');
     expect(out).toContain('Ambil rentang 21:30 - 22:25 sebagai clip pertama');
   });
+
+  it('supports Auto clip count mode letting AI decide 1-20 clips without hardcoding 5', () => {
+    const autoCountPrompt = buildHighlightPrompt({
+      numClips: 0,
+      outputLanguage: 'Indonesian',
+      videoContext: 'Podcast Panjang',
+      transcript: '[00:01:00] Halo',
+      durationPreset: 'standard'
+    });
+    expect(autoCountPrompt).toContain('automatically decide the optimal number of segments');
+    expect(autoCountPrompt).not.toContain('EXACTLY 0 segments.');
+    expect(autoCountPrompt).not.toContain('EXACTLY 5 segments.');
+    expect(autoCountPrompt).not.toContain('{num_clips}');
+    expect(autoCountPrompt).toContain('Between 1 and 20 genuinely strong, non-overlapping objects');
+  });
 });

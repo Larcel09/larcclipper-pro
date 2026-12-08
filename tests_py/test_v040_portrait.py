@@ -608,3 +608,83 @@ def test_reframe_active_speaker_forwards_v2_options_and_falls_back_to_cpu(tmp_pa
     assert res["dual_split_frames"] == 10
     assert any("retrying automatically on CPU" in m for m in logs)
     assert min(progress_events) >= 15.0 and max(progress_events) <= 95.0
+
+
+def test_detect_streamer_facecam_multiscale_tiles_find_small_corner_facecam_over_center_3d_npc(
+    tmp_path: Path,
+) -> None:
+    """Multi-scale perimeter tiles must detect small corner webcams missed by full-frame MediaPipe."""
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    # Mark bottom-left corner region distinctly so fake landmarker only detects face inside BL tile
+    frame[860:1080, 0:260] = 200
+
+    class TileOnlyCap:
+        def isOpened(self) -> bool:
+            return True
+
+        def get(self, prop: int) -> float:
+            if prop == portrait.cv2.CAP_PROP_FRAME_COUNT:
+                return 180.0
+            return 30.0
+
+        def set(self, _prop: int, _val: float) -> bool:
+            return True
+
+        def read(self):
+            return True, frame
+
+        def release(self) -> None:
+            pass
+
+    def fake_mp_detect(frame_rgb, _lm, _ts=0, *, is_video=False):
+        h, w = frame_rgb.shape[:2]
+        # Full 1920x1080 frame misses tiny corner facecam and only sees a big 3D GTA NPC in center!
+        if w >= 1800 and h >= 1000:
+            return [{"cx": 0.52, "cy": 0.40, "w": 0.12, "h": 0.26, "area": 0.0312, "lip_open": 0.02, "speak_score": 0.05}]
+        # Zoomed perimeter tile containing the bright bottom-left webcam pixels sees the streamer!
+        if float(frame_rgb.mean()) > 10.0 and h <= 650 and w <= 900:
+            return [{"cx": 0.18, "cy": 0.74, "w": 0.11, "h": 0.19, "area": 0.0209, "lip_open": 0.03, "speak_score": 0.10}]
+        return []
+
+    fake_lm = mock.MagicMock()
+    with mock.patch.object(
+        portrait, "_init_face_detector", return_value=(fake_lm, None, "mediapipe_face_landmarker")
+    ), mock.patch.object(portrait.cv2, "VideoCapture", return_value=TileOnlyCap()), mock.patch.object(
+        portrait, "_detect_faces_mediapipe", side_effect=fake_mp_detect
+    ):
+        layout = portrait.detect_streamer_facecam(tmp_path / "gta_stream.mp4")
+
+    assert layout["layout"] == "facecam"
+    assert layout["corner"] == "bottom-left"
+    assert layout["face_cx"] < 0.20
+    assert layout["face_cy"] > 0.75
+
+
+def test_classify_facecam_never_mistakes_small_corner_cam_plus_npc_for_dual_host() -> None:
+    # Small corner webcam on bottom-left + large GTA character on right -> MUST be facecam, NOT dual_host
+    mixed_samples = [
+        [
+            {"cx": 0.08, "cy": 0.82, "w": 0.05, "h": 0.10, "area": 0.005},
+            {"cx": 0.64, "cy": 0.46, "w": 0.15, "h": 0.28, "area": 0.042},
+        ]
+        for _ in range(16)
+    ]
+    res = portrait._classify_facecam_samples(mixed_samples)
+    assert res["layout"] == "facecam"
+    assert res["corner"] == "bottom-left"
+
+    # Intermittent streamer (visible in 25% of frames while looking away/laughing) still locks facecam
+    intermittent = [
+        [{"cx": 0.90, "cy": 0.74, "w": 0.07, "h": 0.14, "area": 0.0098}] if i % 4 == 0 else []
+        for i in range(16)
+    ]
+    res_inter = portrait._classify_facecam_samples(intermittent)
+    assert res_inter["layout"] == "facecam"
+    assert res_inter["corner"] == "bottom-right"
+
+
+def test_haar_fallback_guards_empty_cascade_without_crashing() -> None:
+    empty_cascade = portrait.cv2.CascadeClassifier()
+    assert empty_cascade.empty()
+    frame = np.zeros((180, 320, 3), dtype=np.uint8)
+    assert portrait._detect_faces_haar(frame, empty_cascade) == []

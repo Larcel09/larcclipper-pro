@@ -61,45 +61,56 @@ export function GpuAccelerationCard() {
     pushToast(next ? t('settings.gpu.enabledToast') : t('settings.gpu.disabledToast'), 'success');
   };
 
-  const gpuStatusLine = detecting
+  const statusBadgeText = detecting
+    ? t('settings.gpu.detectingShort')
+    : gpuOn && gpuReport
+    ? gpuReport.recommendedLabel
+    : 'CPU (libx264)';
+
+  const summaryLine = detecting
     ? t('settings.gpu.detecting')
     : !gpuReport
     ? t('settings.gpu.notChecked')
-    : gpuReport.primaryGpu.available
-    ? t('settings.gpu.detectedGpu', {
-        name: gpuReport.allGpus.map((g) => g.name).join(' · ')
-      })
-    : t('settings.gpu.noGpu');
-
-  const activeEncoderLine = gpuOn && gpuReport
-    ? `${gpuReport.recommendedCodec} (${gpuReport.recommendedLabel})`
-    : t('settings.gpu.cpuFallback');
+    : gpuOn
+    ? `${gpuReport.primaryGpu.name} · ${gpuReport.recommendedCodec}`
+    : hardwareReady
+    ? t('settings.gpu.disabledLine')
+    : gpuReport.reason || t('settings.gpu.noGpu');
 
   return (
-    <div className="card flex flex-col gap-4">
+    <div className="card flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
-          <Cpu size={17} style={{ color: 'var(--accent-text)' }} />
-          <h2 className="h3">{t('settings.gpu.title')}</h2>
+          <Cpu size={16} style={{ color: 'var(--accent-text)' }} />
+          <h2 className="h3 m-0">{t('settings.gpu.title')}</h2>
+          <span
+            className={`badge ${
+              detecting ? 'badge-accent' : gpuOn ? 'badge-success' : ''
+            }`}
+          >
+            {statusBadgeText}
+          </span>
         </div>
-        <span
-          className={`badge ${
-            detecting ? 'badge-accent' : gpuOn ? 'badge-success' : 'badge-warning'
-          }`}
+
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm btn-pill shrink-0"
+          disabled={detecting}
+          onClick={() => void runDetect(true)}
         >
-          {detecting
-            ? t('settings.gpu.detectingShort')
-            : gpuOn
-            ? gpuReport?.recommendedCodec
-            : 'CPU (libx264)'}
-        </span>
+          <RefreshCw size={12} className={detecting ? 'animate-spin' : undefined} />
+          {detecting ? t('settings.gpu.detectingShort') : t('settings.gpu.redetectBtn')}
+        </button>
       </div>
 
-      <label className="switch-row card-sub" style={{ cursor: hardwareReady ? 'pointer' : 'not-allowed' }}>
-        <div className="flex flex-col gap-0.5 pr-3">
+      <label
+        className="switch-row card-sub"
+        style={{ cursor: hardwareReady ? 'pointer' : 'not-allowed' }}
+      >
+        <div className="flex flex-col gap-0.5 pr-3 min-w-0">
           <strong style={{ fontSize: 13 }}>{t('settings.gpu.toggleTitle')}</strong>
-          <span className="muted" style={{ fontSize: 12, lineHeight: 1.45 }}>
-            {t('settings.gpu.toggleDesc')}
+          <span className="muted truncate" style={{ fontSize: 12, lineHeight: 1.4 }} title={summaryLine}>
+            {summaryLine}
           </span>
         </div>
         <input
@@ -111,63 +122,6 @@ export function GpuAccelerationCard() {
         />
         <span className="switch-track" />
       </label>
-
-      <div
-        className="flex items-center justify-between gap-3 flex-wrap pt-2"
-        style={{ borderTop: '1px solid var(--border-subtle)' }}
-      >
-        <div className="flex flex-col gap-1 min-w-0 flex-1" style={{ fontSize: 12 }}>
-          <div className="font-medium">{gpuStatusLine}</div>
-          <div className="muted">
-            {t('settings.gpu.usingLabel', { encoder: activeEncoderLine })}
-          </div>
-          {gpuReport?.reason && (
-            <div className="subtle" style={{ fontSize: 11.5, lineHeight: 1.4 }}>
-              {gpuReport.reason}
-            </div>
-          )}
-        </div>
-
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm btn-pill shrink-0"
-          disabled={detecting}
-          onClick={() => void runDetect(true)}
-        >
-          <RefreshCw size={13} className={detecting ? 'animate-spin' : undefined} />
-          {detecting ? t('settings.gpu.detectingShort') : t('settings.gpu.redetectBtn')}
-        </button>
-      </div>
-
-      {!detecting && gpuReport && gpuReport.encoders.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            {gpuReport.encoders.map((enc) => (
-              <span
-                key={enc.id}
-                title={enc.detail}
-                className={`badge ${enc.detected ? 'badge-success' : ''}`}
-                style={{ fontSize: 11 }}
-              >
-                {enc.name} · {enc.detected ? t('common.ready') : t('settings.gpu.unavailable')}
-              </span>
-            ))}
-          </div>
-          {gpuReport.encoders
-            .filter((enc) => !enc.detected && enc.id !== 'cpu' && enc.detail)
-            .map((enc) => (
-              <div key={`err_${enc.id}`} className="subtle" style={{ fontSize: 11.5, lineHeight: 1.4 }}>
-                <strong>{enc.name}:</strong> {enc.detail}
-              </div>
-            ))}
-        </div>
-      ) : (
-        !detecting && (
-          <div className="subtle" style={{ fontSize: 11.5 }}>
-            {t('settings.gpu.emptyListHint')}
-          </div>
-        )
-      )}
     </div>
   );
 }

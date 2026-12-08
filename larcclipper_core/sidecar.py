@@ -221,13 +221,22 @@ def dispatch_command(
             output_lang = str(video_meta.get("language") or fallback_lang or "English")
         else:
             output_lang = raw_out_lang
+        if "num_clips" not in p:
+            parsed_num_clips: Optional[int] = 5
+        else:
+            raw_nc = p.get("num_clips")
+            if raw_nc is None or str(raw_nc).strip().lower() in ("", "auto", "0"):
+                parsed_num_clips = None
+            else:
+                nc_int = int(raw_nc)
+                parsed_num_clips = None if nc_int <= 0 else nc_int
         ai_res = highlight_finder.find_highlights(
             transcript=transcript_text,
             base_url=p.get("base_url"),
             api_key=p.get("api_key"),
             model=str(p.get("model") or ""),
             fallback_models=p.get("fallback_models") or [],
-            num_clips=int(p.get("num_clips") or 5),
+            num_clips=parsed_num_clips,
             output_language=output_lang,
             video_context=video_context,
             user_direction=str(p.get("user_direction") or ""),

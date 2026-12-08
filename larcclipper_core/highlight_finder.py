@@ -13,6 +13,7 @@ from .prompts import (
     DURATION_PRESETS,
     build_highlight_prompt,
     build_social_copy_prompt,
+    is_auto_clip_count,
     resolve_output_language_name,
 )
 
@@ -135,12 +136,12 @@ def _matches_requested_range(
 def filter_highlights_by_duration(
     highlights: List[Dict[str, Any]],
     *,
-    num_clips: int,
+    num_clips: Optional[int],
     duration_preset: str,
     requested_ranges: List[Tuple[float, float]],
 ) -> List[Dict[str, Any]]:
     """Filter highlights against preset duration bounds, exempting explicit clock ranges."""
-    limit = max(1, int(num_clips))
+    limit = 20 if num_clips is None else max(1, int(num_clips))
     if not highlights:
         return []
 
@@ -361,7 +362,7 @@ def find_highlights(
     api_key: Optional[str],
     model: str,
     fallback_models: Optional[List[str]] = None,
-    num_clips: int = 5,
+    num_clips: Optional[int | str] = 5,
     output_language: str = "Indonesian",
     video_context: str = "",
     user_direction: str = "",
@@ -377,8 +378,9 @@ def find_highlights(
     if not (transcript or "").strip():
         raise ValueError("Transcript is empty — cannot analyze highlights.")
 
-    target_clips = max(1, int(num_clips))
-    request_clips = min(25, target_clips + 2)
+    auto_count = is_auto_clip_count(num_clips)
+    target_clips: Optional[int] = None if auto_count else max(1, int(num_clips))  # type: ignore[arg-type]
+    request_clips: Optional[int] = None if auto_count else min(25, target_clips + 2)  # type: ignore[operator]
     clean_direction = sanitize_direction(user_direction)
     has_direction = bool(clean_direction)
     requested_ranges = parse_requested_ranges(clean_direction) if has_direction else []
@@ -412,9 +414,14 @@ def find_highlights(
     for cand in candidates:
         try:
             if on_log:
+                count_desc = (
+                    "auto clip count: AI decides 1-20"
+                    if auto_count
+                    else f"requesting {request_clips} candidates for {target_clips} clips"
+                )
                 on_log(
                     f"Sending transcript ({len(transcript):,} chars) to AI model '{cand}' "
-                    f"(requesting {request_clips} candidates for {target_clips} clips, temp={effective_temperature:.1f})..."
+                    f"({count_desc}, temp={effective_temperature:.1f})..."
                 )
             resp = client.chat.completions.create(
                 model=cand,

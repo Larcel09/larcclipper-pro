@@ -300,10 +300,23 @@ def resolve_output_language_name(code_or_name: Optional[str], fallback: str = "I
     return LANGUAGE_NAMES.get(base, raw)
 
 
+def is_auto_clip_count(num_clips: Optional[int | str]) -> bool:
+    """Return True when clip count should be determined automatically by the AI."""
+    if num_clips is None:
+        return True
+    if isinstance(num_clips, str):
+        raw = num_clips.strip().lower()
+        return raw in ("", "auto", "0")
+    try:
+        return int(num_clips) <= 0
+    except (TypeError, ValueError):
+        return False
+
+
 def build_highlight_prompt(
     *,
     transcript: str,
-    num_clips: int = 5,
+    num_clips: Optional[int | str] = 5,
     output_language: str = "Indonesian",
     video_context: str = "",
     user_direction: str = "",
@@ -314,6 +327,7 @@ def build_highlight_prompt(
     template = (custom_template or "").strip() or DEFAULT_HIGHLIGHT_PROMPT
     lang_name = resolve_output_language_name(output_language, fallback="Indonesian")
     direction_clean = (user_direction or "").strip()
+    auto_count = is_auto_clip_count(num_clips)
 
     # Apply duration preset cleanly if non-default
     preset_key = (duration_preset or "medium").strip().lower()
@@ -331,12 +345,53 @@ def build_highlight_prompt(
             .replace("Longer than 120 seconds", f"Longer than {max_s} seconds")
         )
 
-    template = _apply_duration(template)
+    def _apply_auto_count(text: str) -> str:
+        if not auto_count:
+            return text
+        return (
+            text.replace(
+                "From the transcript below, return EXACTLY {num_clips} segments.\n\n"
+                "* Never fewer.\n"
+                "* Never more.\n"
+                "* An empty array is forbidden under any circumstances.\n\n"
+                "If strong moments are hard to find, still return {num_clips} by merging adjacent\n"
+                "moments or extending them with surrounding context.",
+                "From the transcript below, automatically decide the optimal number of segments\n"
+                "(between 1 and 20) based strictly on how many genuinely strong, self-contained\n"
+                "viral moments exist in the transcript.\n\n"
+                "* Quality over quota: include every genuinely strong moment you find, and do\n"
+                "  NOT pad with weak filler just to hit an arbitrary number.\n"
+                "* Scale naturally with video length and density (fewer clips for short videos,\n"
+                "  more clips for long rich videos, up to 20 max).\n"
+                "* An empty array is forbidden under any circumstances — return at least 1\n"
+                "  best segment.",
+            )
+            .replace(
+                "1. Exactly {num_clips} objects in the array.",
+                "1. Between 1 and 20 genuinely strong, non-overlapping objects in the array\n"
+                "   (count chosen automatically based on transcript quality and length).",
+            )
+            .replace(
+                "* If fewer moments match the direction than the number of clips requested, still\n"
+                "  return the full count using the best remaining moments, and give the\n"
+                "  direction-matching ones the highest virality_score.",
+                "* In automatic clip-count mode, return all strong moments that match the\n"
+                "  direction (1 to 20 clips) without padding with unrelated filler.",
+            )
+            .replace(
+                "{num_clips}",
+                "as many genuinely strong viral segments as exist in the transcript (1 to 20, no weak filler)",
+            )
+        )
+
+    template = _apply_auto_count(_apply_duration(template))
 
     direction_block = ""
     if direction_clean:
-        direction_block = _apply_duration(
-            USER_DIRECTION_BLOCK.replace("{direction}", direction_clean).replace("{output_language}", lang_name)
+        direction_block = _apply_auto_count(
+            _apply_duration(
+                USER_DIRECTION_BLOCK.replace("{direction}", direction_clean).replace("{output_language}", lang_name)
+            )
         )
 
     prompt = template
@@ -345,9 +400,11 @@ def build_highlight_prompt(
     elif direction_block:
         prompt = f"{prompt}\n{direction_block}"
 
+    if not auto_count:
+        prompt = prompt.replace("{num_clips}", str(max(1, int(num_clips))))  # type: ignore[arg-type]
+
     prompt = (
-        prompt.replace("{num_clips}", str(max(1, int(num_clips))))
-        .replace("{output_language}", lang_name)
+        prompt.replace("{output_language}", lang_name)
         .replace("{video_context}", video_context.strip() or "Source video")
         .replace("{transcript}", transcript)
     )
