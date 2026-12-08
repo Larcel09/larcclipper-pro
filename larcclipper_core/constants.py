@@ -56,7 +56,7 @@ DEPENDENCY_URLS_LINUX: Dict[str, str] = {
     "ffmpeg": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz",
     "deno": "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip",
     "face_landmarker": DEPENDENCY_URLS_WIN64["face_landmarker"],
-    "whisper_cli": DEPENDENCY_URLS_WIN64["whisper_cli"],
+    # whisper_cli prebuilt archive is Windows x64 only; ggml-base.bin model is cross-platform
     "whisper_model": DEPENDENCY_URLS_WIN64["whisper_model"],
 }
 

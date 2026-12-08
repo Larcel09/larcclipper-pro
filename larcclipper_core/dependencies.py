@@ -218,6 +218,12 @@ def download_dependency(
 
     urls = get_dependency_urls()
     if normalized not in urls:
+        if normalized == "whisper_cli":
+            whisper_dir = target_dir / WHISPER_DIRNAME
+            raise RuntimeError(
+                "Automatic whisper-cli download is currently only bundled for Windows x64; "
+                f"install whisper-cli manually into {whisper_dir}."
+            )
         raise ValueError(f"Unknown dependency: {dep_id}")
 
     url = urls[normalized]

@@ -85,6 +85,8 @@ def test_whisper_dependency_extracts_cli_and_sibling_dlls_into_bin_whisper(
         return mock.MagicMock(returncode=1, stdout="", stderr="missing")
 
     with mock.patch.object(
+        dependencies, "get_dependency_urls", return_value=dict(constants.DEPENDENCY_URLS_WIN64)
+    ), mock.patch.object(
         dependencies.requests, "get", return_value=_FakeStreamResponse(zip_bytes)
     ), mock.patch.object(helpers, "run_hidden", side_effect=fake_run_hidden):
         res = dependencies.download_dependency("whisper_cli", bin_dir=bin_dir)
@@ -534,3 +536,30 @@ def test_sidecar_analyze_video_forwards_transcript_source_whisper(tmp_path: Path
     saved = session.load_session_data(res["session_dir"])
     assert saved is not None
     assert saved["transcript_source"] == "whisper"
+
+
+def test_whisper_cli_non_windows_raises_clear_manual_install_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linux/non-Windows dependency URLs omit Windows whisper-bin-x64.zip and raise a clear manual-install error."""
+    assert "whisper_cli" not in constants.DEPENDENCY_URLS_LINUX
+    assert "whisper_model" in constants.DEPENDENCY_URLS_LINUX
+
+    bin_dir = tmp_path / "linux_bin"
+    bin_dir.mkdir()
+    monkeypatch.setattr(constants.sys, "platform", "linux")
+
+    urls = constants.get_dependency_urls()
+    assert "whisper_cli" not in urls
+    assert "whisper_model" in urls
+
+    with mock.patch.object(dependencies.requests, "get") as mock_get:
+        with pytest.raises(RuntimeError) as exc_info:
+            dependencies.download_dependency("whisper_cli", bin_dir=bin_dir)
+        mock_get.assert_not_called()
+
+    msg = str(exc_info.value)
+    assert "Windows x64" in msg
+    assert "whisper-cli" in msg
+    assert str(bin_dir / "whisper") in msg
+
