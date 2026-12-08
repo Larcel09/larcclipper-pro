@@ -482,11 +482,67 @@ def test_smooth_snaps_on_spatial_jump_and_no_face_drifts_to_center(tmp_path: Pat
 
     assert len(centers) == 105
     assert centers[0] == pytest.approx(0.15, abs=0.05)
-    # Still near 0.15 before 1.5s (~frame 45)
-    assert centers[40] < 0.25
+    # No drift before 1.5s (face disappears after frame 14 -> 45 frames is frame 59; frame 55 is < 1.5s)
+    assert centers[40] < 0.20
+    assert centers[55] < 0.20
     # Drifted substantially toward 0.5 by end of 3s absence
     assert centers[-1] > 0.38
     assert any(15.0 <= p <= 48.0 for p in progress)
+
+
+def test_scene_cut_with_empty_cut_frame_snaps_to_new_speaker_without_lag(tmp_path: Path) -> None:
+    """When a scene cut frame has no detected face, the first face in the new shot must snap immediately."""
+    frame_a = np.full((120, 160, 3), 20, dtype=np.uint8)
+    frame_b = np.full((120, 160, 3), 230, dtype=np.uint8)
+    state = {"idx": 0}
+
+    class CutCap:
+        def isOpened(self) -> bool:
+            return True
+
+        def get(self, prop: int) -> float:
+            if prop == portrait.cv2.CAP_PROP_FRAME_COUNT:
+                return 45.0
+            if prop == portrait.cv2.CAP_PROP_FPS:
+                return 30.0
+            if prop == portrait.cv2.CAP_PROP_FRAME_WIDTH:
+                return 160.0
+            if prop == portrait.cv2.CAP_PROP_FRAME_HEIGHT:
+                return 120.0
+            return 0.0
+
+        def read(self):
+            i = state["idx"]
+            if i < 45:
+                state["idx"] += 1
+                return True, (frame_a if i < 30 else frame_b)
+            return False, None
+
+        def release(self) -> None:
+            pass
+
+    def fake_haar(_frame, _cascade):
+        # state["idx"] is already incremented (+1), so frame_idx = state["idx"] - 1
+        fidx = state["idx"] - 1
+        if fidx < 30:
+            return [{"cx": 0.20, "cy": 0.45, "w": 0.15, "h": 0.25, "area": 0.0375, "lip_open": 0.0, "speak_score": 0.0}]
+        if fidx == 30:
+            # Exact scene-cut frame yields no detected face
+            return []
+        return [{"cx": 0.80, "cy": 0.45, "w": 0.15, "h": 0.25, "area": 0.0375, "lip_open": 0.0, "speak_score": 0.0}]
+
+    with mock.patch.object(portrait, "resolve_face_landmarker_model", return_value=None), \
+         mock.patch.object(portrait.cv2, "VideoCapture", return_value=CutCap()), \
+         mock.patch.object(portrait.cv2, "CascadeClassifier", return_value=mock.MagicMock()), \
+         mock.patch.object(portrait, "_detect_faces_haar", side_effect=fake_haar), \
+         mock.patch("pathlib.Path.is_file", return_value=True):
+        centers, cuts, _meta = portrait._analyze_speaker_track(tmp_path / "cut_empty.mp4")
+
+    assert cuts[30] is True
+    assert centers[29] == pytest.approx(0.20, abs=0.05)
+    # Must snap immediately to new speaker 0.80 at cut / next detected frame (zero 0.9s hysteresis lag)
+    assert centers[30] == pytest.approx(0.80, abs=0.05)
+    assert centers[33] == pytest.approx(0.80, abs=0.05)
 
 
 def test_reframe_active_speaker_forwards_v2_options_and_falls_back_to_cpu(tmp_path: Path) -> None:

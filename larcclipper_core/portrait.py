@@ -637,7 +637,6 @@ def _analyze_speaker_track(
     drift_started = False
     last_faces: List[Dict[str, float]] = []
     last_eval_frame = -1
-    last_sample_frame = -1
     frame_idx = 0
     last_ts_ms = -1
     progress_step = max(1, total_frames // 20) if total_frames > 0 else 30
@@ -660,6 +659,7 @@ def _analyze_speaker_track(
                 no_face_frames = 0
                 hold_frames = 0
                 drift_started = False
+                has_locked_speaker = False
                 last_faces = []
 
             if frame_idx % step == 0 or is_cut:
@@ -690,8 +690,7 @@ def _analyze_speaker_track(
                     sampled.append(chosen_cx)
                 else:
                     last_faces = []
-                    inc = max(1, frame_idx - last_sample_frame) if last_sample_frame >= 0 else 1
-                    no_face_frames += inc
+                    no_face_frames += 1
                     if no_face_frames >= no_face_drift_frames:
                         has_locked_speaker = False
                         if not drift_started:
@@ -704,7 +703,6 @@ def _analyze_speaker_track(
                             sampled.append(last_cx)
                     else:
                         sampled.append(None)
-                last_sample_frame = frame_idx
             else:
                 sampled.append(None)
                 if not last_faces:
@@ -853,7 +851,7 @@ def _pipe_cropped_frames(
     stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
     stderr_thread.start()
 
-    timeout_sec = max(0.05, float(stall_timeout_sec))
+    timeout_sec = max(0.05, float(300.0 if stall_timeout_sec is None else stall_timeout_sec))
     poll_sec = min(1.0, max(0.02, timeout_sec / 4.0))
     frame_queue: queue.Queue[Optional[bytes]] = queue.Queue(maxsize=2)
     activity_lock = threading.Lock()
