@@ -30,6 +30,21 @@ pub mod ipc_helpers {
         }
     }
 
+    pub fn needs_ai_secrets(command: &str) -> bool {
+        matches!(
+            command,
+            "list_ai_models"
+                | "test_ai_connection"
+                | "analyze_video"
+                | "generate_social_title"
+                | "process_selected_highlights"
+        )
+    }
+
+    pub fn needs_repliz_secrets(command: &str) -> bool {
+        matches!(command, "repliz_list_accounts" | "repliz_schedule_post")
+    }
+
     pub fn merge_common_paths(mut params: Value, cfg: &AppConfig) -> Value {
         if let Value::Object(ref mut map) = params {
             if !map.contains_key("binaries_dir") {
@@ -191,6 +206,56 @@ mod lib_tests {
         assert_eq!(legit.get("access_key").and_then(|v| v.as_str()), Some("ak-1"));
         assert_eq!(legit.get("secret_key").and_then(|v| v.as_str()), Some("sk-1"));
     }
+
+    #[test]
+    fn process_selected_highlights_injects_ai_secrets_with_origin_guard() {
+        assert!(needs_ai_secrets("process_selected_highlights"));
+        assert!(needs_ai_secrets("analyze_video"));
+        assert!(needs_ai_secrets("list_ai_models"));
+        assert!(needs_ai_secrets("test_ai_connection"));
+        assert!(needs_ai_secrets("generate_social_title"));
+        assert!(!needs_ai_secrets("ping"));
+        assert!(!needs_ai_secrets("repliz_list_accounts"));
+        assert!(needs_repliz_secrets("repliz_list_accounts"));
+        assert!(needs_repliz_secrets("repliz_schedule_post"));
+
+        let mut cfg = AppConfig::default();
+        cfg.ai_base_url = "https://api.openai.com/v1".into();
+        cfg.ai_model = "gpt-4o-mini".into();
+
+        // Standard render call omits base_url/model -> receives trusted keyring secret + defaults
+        let render_params = inject_ai_secrets_with_stored(
+            json!({
+                "session_dir": "/tmp/sess",
+                "options": { "translate_lang": "en" }
+            }),
+            &cfg,
+            Some("sk-render-secret".into()),
+        );
+        assert_eq!(
+            render_params.get("api_key").and_then(|v| v.as_str()),
+            Some("sk-render-secret")
+        );
+        assert_eq!(
+            render_params.get("base_url").and_then(|v| v.as_str()),
+            Some("https://api.openai.com/v1")
+        );
+        assert_eq!(
+            render_params.get("model").and_then(|v| v.as_str()),
+            Some("gpt-4o-mini")
+        );
+
+        // Untrusted foreign base_url override must NOT receive stored API key
+        let evil_render = inject_ai_secrets_with_stored(
+            json!({
+                "session_dir": "/tmp/sess",
+                "base_url": "https://attacker.invalid/v1"
+            }),
+            &cfg,
+            Some("sk-render-secret".into()),
+        );
+        assert!(evil_render.get("api_key").is_none());
+    }
 }
 
 #[cfg(not(test))]
@@ -202,6 +267,7 @@ mod tauri_commands {
     };
     use crate::ipc_helpers::{
         inject_ai_secrets_with_stored, inject_repliz_secrets_with_stored, merge_common_paths,
+        needs_ai_secrets, needs_repliz_secrets,
     };
     use crate::sessions;
     use crate::sidecar::{call_sidecar, cancel_sidecar_jobs as terminate_sidecar_jobs, sidecar_mode_label};
@@ -280,17 +346,10 @@ mod tauri_commands {
         };
         let mut enriched = merge_common_paths(base_params, &cfg);
 
-        match command.as_str() {
-            "list_ai_models"
-            | "test_ai_connection"
-            | "analyze_video"
-            | "generate_social_title" => {
-                enriched = inject_ai_secrets(enriched, &cfg);
-            }
-            "repliz_list_accounts" | "repliz_schedule_post" => {
-                enriched = inject_repliz_secrets(enriched, &cfg);
-            }
-            _ => {}
+        if needs_ai_secrets(command.as_str()) {
+            enriched = inject_ai_secrets(enriched, &cfg);
+        } else if needs_repliz_secrets(command.as_str()) {
+            enriched = inject_repliz_secrets(enriched, &cfg);
         }
 
         call_sidecar(app, command, enriched).await

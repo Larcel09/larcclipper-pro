@@ -337,6 +337,9 @@ def dispatch_command(
             options=dict(p.get("options") or {}),
             bin_dir=bin_dir,
             cookies_path=_resolve_cookies_path(p),
+            ai_base_url=p.get("base_url"),
+            ai_api_key=p.get("api_key"),
+            ai_model=str(p.get("model") or p.get("ai_model") or "").strip() or None,
             on_log=log,
             on_progress=on_clip_progress,
         )

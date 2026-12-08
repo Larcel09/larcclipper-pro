@@ -467,6 +467,9 @@ def process_selected_highlights(
     options: Optional[Dict[str, Any]] = None,
     bin_dir: Optional[str | Path] = None,
     cookies_path: Optional[str | Path] = None,
+    ai_base_url: Optional[str] = None,
+    ai_api_key: Optional[str] = None,
+    ai_model: Optional[str] = None,
     on_log: Optional[LogFn] = None,
     on_progress: Optional[ClipProgressFn] = None,
 ) -> Dict[str, Any]:
@@ -559,6 +562,7 @@ def process_selected_highlights(
         sync_offset = float(hl_opts.get("sync_offset", 0.0) or 0.0)
         auto_emoji = bool(hl_opts.get("auto_emoji", False))
         highlight_keywords = bool(hl_opts.get("highlight_keywords", False))
+        translate_lang = str(hl_opts.get("translate_lang") or "none").strip().lower()
 
         hook_enabled = bool(hl_opts.get("hook_enabled", True))
         hook_style = str(hl_opts.get("hook_style") or "bold_headline")
@@ -707,6 +711,38 @@ def process_selected_highlights(
             clip_words = slice_words(all_words, win_start, win_end, shift_to_zero=True)
             clip_segs = slice_segments(all_segments, win_start, win_end, shift_to_zero=True)
             if captions_enabled and clip_words:
+                if translate_lang and translate_lang not in ("none", "off", "original", "same", "auto"):
+                    effective_ai_model = (ai_model or "").strip()
+                    if effective_ai_model:
+                        from . import highlight_finder
+
+                        if on_log:
+                            on_log(
+                                f"Translating captions to '{translate_lang}' using '{effective_ai_model}'..."
+                            )
+                        try:
+                            clip_words = highlight_finder.translate_caption_words(
+                                clip_words,
+                                target_language=translate_lang,
+                                base_url=ai_base_url,
+                                api_key=ai_api_key,
+                                model=effective_ai_model,
+                                on_log=on_log,
+                            )
+                        except Exception as trans_exc:
+                            if on_log:
+                                err_txt = str(trans_exc)
+                                secret = (ai_api_key or "").strip()
+                                if secret and len(secret) >= 4 and secret in err_txt:
+                                    err_txt = err_txt.replace(secret, "***")
+                                on_log(
+                                    f"Caption translation to '{translate_lang}' failed ({err_txt}); keeping original captions."
+                                )
+                    elif on_log:
+                        on_log(
+                            f"Caption translation ('{translate_lang}') skipped: no AI model configured."
+                        )
+
                 ass_file = generate_ass_captions(
                     clip_words,
                     clip_dir / "captions.ass",
