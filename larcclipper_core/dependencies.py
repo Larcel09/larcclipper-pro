@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, Optional
 import requests
 
 from .constants import (
+    APP_VERSION,
     FACE_LANDMARKER_FILENAME,
     MIN_FACE_LANDMARKER_BYTES,
     MIN_WHISPER_MODEL_BYTES,
@@ -61,7 +62,7 @@ def _download_file(
     if on_progress:
         on_progress(dep_id, 2.0, f"Connecting to download {dep_id}...", 0, 0)
 
-    headers = {"User-Agent": "LarcClipperPro/0.3.8"}
+    headers = {"User-Agent": f"LarcClipperPro/{APP_VERSION}"}
     with requests.get(url, stream=True, headers=headers, timeout=timeout, allow_redirects=True) as resp:
         resp.raise_for_status()
         total = int(resp.headers.get("content-length", 0) or 0)

@@ -360,3 +360,20 @@ def test_download_proxy_preserves_trims_saved_while_proxy_is_downloading(tmp_pat
     assert reloaded["thumbs"] == ["t1.jpg"]
     assert reloaded["highlights"][0]["title"] == "Trimmed Mid-Proxy"
     assert reloaded["highlights"][0]["start_seconds"] == pytest.approx(6.0)
+
+
+def test_self_check_verifies_bundled_fonts_count_and_fails_when_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from larcclipper_core import fonts
+
+    ok_res = sidecar.dispatch_command("self_check", {})
+    assert ok_res["ok"] is True
+    assert ok_res["bundled_fonts_count"] >= 5
+    assert "bundled_fonts" not in ok_res["errors"]
+
+    monkeypatch.setattr(fonts, "list_bundled_fonts", lambda: [])
+    fail_res = sidecar.dispatch_command("self_check", {})
+    assert fail_res["ok"] is False
+    assert fail_res["bundled_fonts_count"] == 0
+    assert "bundled_fonts" in fail_res["errors"]

@@ -1,6 +1,6 @@
 param(
     [switch]$SkipSidecar,
-    [string]$Version = "0.3.8"
+    [string]$Version = "0.4.0"
 )
 
 $ErrorActionPreference = "Stop"

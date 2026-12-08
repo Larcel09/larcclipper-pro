@@ -3,7 +3,7 @@
   <h1>LarcClipper Pro</h1>
   <p><strong>AI-Powered Desktop Video Clipper for Vertical Shorts</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-v0.3.8-6246EA?style=flat-square" alt="Version v0.3.8" />
+    <img src="https://img.shields.io/badge/version-v0.4.0-6246EA?style=flat-square" alt="Version v0.4.0" />
     <img src="https://img.shields.io/badge/platform-Windows%20Single%20EXE-F97316?style=flat-square" alt="Windows Single EXE" />
     <img src="https://img.shields.io/badge/core-Python%20MediaPipe%20%2B%20OpenCV-10B981?style=flat-square" alt="Python MediaPipe + OpenCV Core" />
     <img src="https://img.shields.io/badge/AI-Bring%20Your%20Own%20Key-38BDF8?style=flat-square" alt="Bring Your Own AI Key" />
@@ -15,18 +15,19 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 
 ---
 
-## What's New in v0.3.8
+## What's New in v0.4.0
 
-- **Improved GPU Hardware Encoding (NVENC / AMF / QuickSync)** — Switched managed FFmpeg to the stable `n8.1` release branch for broad NVIDIA NVENC compatibility, with dynamic per-machine GPU detection and automatic CPU (`libx264`) fallback.
-- **Audio Mixing, Compilation Merge & Job Cancellation** — Added FFmpeg BGM/SFX/voice-boost mixing, multi-clip compilation merge (`master.mp4`), local `.srt`/`.vtt` auto-discovery, and real background job cancellation with Windows Job Object cleanup.
-- **Fixed `bin` Dependencies Folder & Frozen MediaPipe Fix** — Managed tools (`yt-dlp`, `ffmpeg + ffprobe`, `deno`, `face_landmarker.task`) stay neatly in the `bin` folder next to the `.exe`, with verified frozen MediaPipe active-speaker tracking.
-- **UI Polish & Security Hardening** — Uniform typography across all 4 themes with smooth transitions, cleaned up Settings & About screens, strict Tauri CSP/asset scoping, and hardened OS Keyring secret handling.
+- **Instant Proxy Preview & Fast Reopen** — Fixed 480p proxy auto-mounting on completion, added `<50ms` native Rust project reopen with lazy sidecar imports, 60fps word-synced preview captions, and cleaned up Clips Library cards.
+- **FaceBlendshapes Active-Speaker & Auto Streamer Split** — Upgraded MediaPipe tracking with FaceBlendshapes mouth-activity scoring, hysteresis/interpolation, automatic dual-host split-screen, zero-config Streamer Split facecam detection (42/58 top-cam/gameplay layout), and audited all 6 reframe modes.
+- **Bundled OFL Fonts, Zero-Overflow Captions & Redesigned Hooks** — Shipped 5 SIL OFL fonts (`Plus Jakarta Sans`, `Montserrat`, `Anton`, `Bebas Neue`, `Inter`), 8 animated/multi-layer caption styles (including Submagic pill & neon bloom) with width-budget wrapping and exact vertical positioning, plus 6 2x-supersampled hook styles with smooth fade transitions.
+- **Smarter AI, Persistence & Style Studio Cache** — Added over-request duration filtering, adaptive temperature, direction sanitizer, optional caption translation, 15 output languages, atomic trim auto-save, `config.backup.json` corrupt recovery, AppData brand kits, and smart render fingerprint caching.
+- **Offline Whisper, FFmpeg 8.1.2 GnuTLS & BYO S3/R2 Scheduling** — Added optional on-demand `whisper-cli` offline transcription for local/subtitle-free videos, switched Windows FFmpeg to GyanD 8.1.2 GnuTLS + `avc1` fallback downloading, and added zero-dependency S3/R2 SigV4 uploads for 1-click Repliz & Calendar scheduling.
 
 ---
 
 ## Quick Start (Single-File Windows Release)
 
-1. Download **`LarcClipper-Pro-v0.3.8-windows-x64.exe`** from [Releases](../../releases).
+1. Download **`LarcClipper-Pro-v0.4.0-windows-x64.exe`** from [Releases](../../releases).
 2. Double-click the `.exe` directly (Windows 10/11 with WebView2 Runtime — no installer or Python required).
 3. Follow the automatic **Setup Wizard** (or open **Settings**):
    - **AI Providers**: Enter your API key (Gemini, OpenAI, OpenRouter, Groq, Ollama, or custom OpenAI-compatible URL), click **Fetch Models**, and choose a model.
@@ -57,7 +58,7 @@ npm run tauri:dev
 npm run build:single-exe
 ```
 
-The standalone release executable and checksums are generated at `release/LarcClipper-Pro-v0.3.8-windows-x64.exe` and `release/SHA256SUMS.txt`.
+The standalone release executable and checksums are generated at `release/LarcClipper-Pro-v0.4.0-windows-x64.exe` and `release/SHA256SUMS.txt`.
 
 ---
 

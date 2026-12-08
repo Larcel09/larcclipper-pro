@@ -1,4 +1,4 @@
-"""LarcClipper Pro Python Core Engine (v0.3.8)."""
+"""LarcClipper Pro Python Core Engine (v0.4.0)."""
 
 from __future__ import annotations
 

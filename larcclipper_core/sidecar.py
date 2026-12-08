@@ -501,6 +501,7 @@ def dispatch_command(
 
     if cmd == "self_check":
         import importlib
+        from . import fonts
 
         checks = {
             "mediapipe_vision": "mediapipe.tasks.python.vision",
@@ -518,9 +519,17 @@ def dispatch_command(
             except Exception as exc:
                 modules[key] = False
                 errors[key] = f"{type(exc).__name__}: {exc}"
+        bundled_fonts = fonts.list_bundled_fonts()
+        bundled_fonts_count = len(bundled_fonts)
+        if bundled_fonts_count < 5:
+            errors["bundled_fonts"] = (
+                f"Expected at least 5 bundled OFL fonts, found {bundled_fonts_count}"
+            )
         return {
-            "ok": all(modules.values()),
+            "ok": all(modules.values()) and bundled_fonts_count >= 5,
             "modules": modules,
+            "bundled_fonts_count": bundled_fonts_count,
+            "bundled_fonts": [f["filename"] for f in bundled_fonts],
             "errors": errors,
         }
 

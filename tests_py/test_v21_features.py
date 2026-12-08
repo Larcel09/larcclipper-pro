@@ -177,6 +177,8 @@ def test_sidecar_self_check_verifies_mediapipe_and_core_modules():
     assert result["modules"]["numpy"] is True
     assert result["modules"]["pil"] is True
     assert result["modules"]["openai"] is True
+    assert result["bundled_fonts_count"] >= 5
+    assert len(result["bundled_fonts"]) >= 5
 
 
 def test_ffmpeg_download_url_uses_stable_n81_for_nvenc_compatibility():

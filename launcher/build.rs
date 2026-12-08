@@ -35,8 +35,8 @@ fn main() {
     let rc_content = format!(
         r#"1 ICON "{icon_escaped}"
 1 VERSIONINFO
-FILEVERSION 0,3,8,0
-PRODUCTVERSION 0,3,8,0
+FILEVERSION 0,4,0,0
+PRODUCTVERSION 0,4,0,0
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
@@ -44,11 +44,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "LarcClipper Pro"
             VALUE "FileDescription", "LarcClipper Pro"
-            VALUE "FileVersion", "0.3.8.0"
+            VALUE "FileVersion", "0.4.0.0"
             VALUE "InternalName", "LarcClipper Pro"
             VALUE "OriginalFilename", "LarcClipper Pro.exe"
             VALUE "ProductName", "LarcClipper Pro"
-            VALUE "ProductVersion", "0.3.8"
+            VALUE "ProductVersion", "0.4.0"
         END
     END
     BLOCK "VarFileInfo"
