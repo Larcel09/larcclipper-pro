@@ -2,12 +2,41 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Optional, Tuple
 
 from PIL import Image, ImageDraw
 
 from .hook_generator import load_bold_font
+
+
+def resolve_credit_text(
+    template: str,
+    channel_name: str = "",
+    video_title: str = "",
+) -> str:
+    """Substitute ``{channel}`` and ``{title}`` placeholders; return ``''`` if required vars are blank."""
+    raw = (template or "").strip()
+    if not raw:
+        return ""
+    chan = (channel_name or "").strip()
+    title = (video_title or "").strip()
+
+    uses_channel = bool(re.search(r"\{channel(?:_name)?\}", raw))
+    uses_title = bool(re.search(r"\{(?:video_)?title\}", raw))
+
+    if uses_channel and not chan and not (uses_title and title):
+        return ""
+    if uses_title and not title and not (uses_channel and chan):
+        return ""
+
+    resolved = re.sub(r"\{channel(?:_name)?\}", chan, raw)
+    resolved = re.sub(r"\{(?:video_)?title\}", title, resolved)
+    resolved = re.sub(r"\s*[—–|-]\s*$", "", resolved)
+    resolved = re.sub(r"^\s*[—–|-]\s*", "", resolved)
+    resolved = re.sub(r"\s+", " ", resolved).strip()
+    return resolved
 
 
 def generate_credit_watermark(
@@ -26,7 +55,7 @@ def generate_credit_watermark(
     out.parent.mkdir(parents=True, exist_ok=True)
 
     font_size = max(18, int(round(canvas_width * 0.024)))
-    font = load_bold_font(font_size)
+    font = load_bold_font(font_size, font_name="Inter")
 
     probe = Image.new("RGBA", (canvas_width, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(probe)

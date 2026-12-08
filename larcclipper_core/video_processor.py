@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .caption_generator import escape_ffmpeg_filter_path
 from .constants import ASPECT_DIMENSIONS
+from .fonts import get_bundled_fonts_dir
 from .gpu import get_video_encode_args
 from .helpers import resolve_managed_binary, run_hidden
 from .portrait import detect_streamer_facecam, reframe_active_speaker
@@ -474,16 +475,24 @@ def composite_overlays_and_captions(
 
     # 1. Hook banner (timed overlay near top of frame; hook_duration <= 0 means entire clip)
     if hook_png and Path(str(hook_png)).is_file():
-        inputs.extend(["-i", str(hook_png)])
         out_label = f"[v{next_input_idx}]"
         raw_dur = 3.5 if hook_duration is None else float(hook_duration)
         if raw_dur > 0:
             dur = max(1.0, raw_dur)
+            fade_out_st = max(0.30, dur - 0.30)
+            inputs.extend(["-loop", "1", "-t", f"{dur + 0.1:.2f}", "-i", str(hook_png)])
+            hk_label = f"[hk{next_input_idx}]"
             filters.append(
-                f"{cur_label}[{next_input_idx}:v]overlay=(W-w)/2:H*0.10:enable='between(t,0,{dur:.2f})'{out_label}"
+                f"[{next_input_idx}:v]format=rgba,"
+                f"fade=t=in:st=0:d=0.22:alpha=1,"
+                f"fade=t=out:st={fade_out_st:.2f}:d=0.30:alpha=1{hk_label}"
+            )
+            filters.append(
+                f"{cur_label}{hk_label}overlay=(W-w)/2:H*0.075:shortest=0:eof_action=pass{out_label}"
             )
         else:
-            filters.append(f"{cur_label}[{next_input_idx}:v]overlay=(W-w)/2:H*0.10{out_label}")
+            inputs.extend(["-i", str(hook_png)])
+            filters.append(f"{cur_label}[{next_input_idx}:v]overlay=(W-w)/2:H*0.075{out_label}")
         cur_label = out_label
         next_input_idx += 1
 
@@ -508,8 +517,13 @@ def composite_overlays_and_captions(
     # 4. ASS word-level captions burn-in
     if ass_path and Path(str(ass_path)).is_file():
         escaped = escape_ffmpeg_filter_path(ass_path)
+        fonts_dir = get_bundled_fonts_dir()
         out_label = "[vsub]"
-        filters.append(f"{cur_label}ass='{escaped}'{out_label}")
+        if fonts_dir is not None:
+            escaped_fonts = escape_ffmpeg_filter_path(fonts_dir)
+            filters.append(f"{cur_label}ass='{escaped}':fontsdir='{escaped_fonts}'{out_label}")
+        else:
+            filters.append(f"{cur_label}ass='{escaped}'{out_label}")
         cur_label = out_label
 
     # 5. Optional Audio Mixing (Voice Boost + BGM loop/fade + Intro SFX)

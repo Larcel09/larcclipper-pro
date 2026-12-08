@@ -19,6 +19,7 @@ hiddenimports = [
     "larcclipper_core.video_processor",
     "larcclipper_core.hook_generator",
     "larcclipper_core.caption_generator",
+    "larcclipper_core.fonts",
     "larcclipper_core.watermark",
     "larcclipper_core.session",
     "larcclipper_core.repliz",
@@ -44,6 +45,9 @@ for pkg in ("cv2", "certifi"):
     hiddenimports += h
 
 datas += collect_data_files("openai")
+_bundled_fonts_dir = ROOT / "assets" / "fonts"
+if _bundled_fonts_dir.is_dir():
+    datas.append((str(_bundled_fonts_dir), "assets/fonts"))
 hiddenimports += collect_submodules("larcclipper_core")
 hiddenimports += collect_submodules("openai")
 hiddenimports += collect_submodules("httpx")
