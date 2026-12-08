@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  Cloud,
   Copy,
   Cpu,
   Folder,
@@ -63,10 +64,32 @@ export function SettingsScreen() {
   const [fetchingModels, setFetchingModels] = useState(false);
   const [replizAk, setReplizAk] = useState('');
   const [replizSk, setReplizSk] = useState('');
+  const [s3Endpoint, setS3Endpoint] = useState(runtime.s3EndpointUrl);
+  const [s3Bucket, setS3Bucket] = useState(runtime.s3Bucket);
+  const [s3Region, setS3Region] = useState(runtime.s3Region || 'auto');
+  const [s3PublicBase, setS3PublicBase] = useState(runtime.s3PublicBaseUrl);
+  const [s3KeyPrefix, setS3KeyPrefix] = useState(runtime.s3KeyPrefix);
+  const [s3Ak, setS3Ak] = useState('');
+  const [s3Sk, setS3Sk] = useState('');
+  const [testingS3, setTestingS3] = useState(false);
 
   useEffect(() => {
     setAiKeyInput(onboarding.apiKey);
   }, [onboarding.apiKey]);
+
+  useEffect(() => {
+    setS3Endpoint(runtime.s3EndpointUrl);
+    setS3Bucket(runtime.s3Bucket);
+    setS3Region(runtime.s3Region || 'auto');
+    setS3PublicBase(runtime.s3PublicBaseUrl);
+    setS3KeyPrefix(runtime.s3KeyPrefix);
+  }, [
+    runtime.s3EndpointUrl,
+    runtime.s3Bucket,
+    runtime.s3Region,
+    runtime.s3PublicBaseUrl,
+    runtime.s3KeyPrefix
+  ]);
 
   const sections: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
     { id: 'general', label: t('settings.sections.general'), icon: Palette },
@@ -545,114 +568,293 @@ export function SettingsScreen() {
           )}
 
           {sec === 'repliz' && (
-            <div className="card flex flex-col gap-4">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <h2 className="h3">{t('settings.replizTitle')}</h2>
-                  {runtime.hasReplizKeys && (
-                    <span className="badge badge-success">{t('settings.keyStoredBadge')}</span>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm btn-pill"
-                    onClick={async () => {
-                      const ak = replizAk.trim();
-                      const sk = replizSk.trim();
-                      if (!ak && !sk && runtime.hasReplizKeys) {
-                        pushToast(t('settings.keyStoredBadge'), 'info');
-                        return;
-                      }
-                      if (ak) await studioApi.saveSecretKey('repliz_access_key', ak);
-                      if (sk) await studioApi.saveSecretKey('repliz_secret_key', sk);
-                      const status = await studioApi.getSecretStatus();
-                      setRuntimeSnapshot({
-                        hasReplizKeys: Boolean(status.has_repliz_access_key && status.has_repliz_secret_key)
-                      });
-                      pushToast(t('settings.replizSavedToast'), 'success');
-                    }}
-                  >
-                    {t('settings.replizSaveBtn')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm btn-pill"
-                    onClick={async () => {
-                      try {
-                        const dtos = await studioApi.listReplizAccounts({
-                          accessKey: replizAk || undefined,
-                          secretKey: replizSk || undefined
+            <div className="flex flex-col gap-5">
+              <div className="card flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <h2 className="h3">{t('settings.replizTitle')}</h2>
+                    {runtime.hasReplizKeys && (
+                      <span className="badge badge-success">{t('settings.keyStoredBadge')}</span>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-pill"
+                      onClick={async () => {
+                        const ak = replizAk.trim();
+                        const sk = replizSk.trim();
+                        if (!ak && !sk && runtime.hasReplizKeys) {
+                          pushToast(t('settings.keyStoredBadge'), 'info');
+                          return;
+                        }
+                        if (ak) await studioApi.saveSecretKey('repliz_access_key', ak);
+                        if (sk) await studioApi.saveSecretKey('repliz_secret_key', sk);
+                        const status = await studioApi.getSecretStatus();
+                        setRuntimeSnapshot({
+                          hasReplizKeys: Boolean(status.has_repliz_access_key && status.has_repliz_secret_key)
                         });
-                        const mapped: ReplizAccount[] = dtos.map((d) => ({
-                          id: d.id,
-                          name: d.name,
-                          handle: d.handle,
-                          platform:
-                            d.platform === 'instagram' || d.platform === 'youtube' ? d.platform : 'tiktok',
-                          color:
-                            d.platform === 'instagram'
-                              ? '#E1306C'
-                              : d.platform === 'youtube'
-                              ? '#EF4444'
-                              : '#FF3B5C',
-                          connected: d.connected
-                        }));
-                        setReplizAccounts(mapped);
-                        pushToast(t('settings.replizLoadedToast', { n: mapped.length }), 'success');
-                      } catch (err) {
-                        pushToast(String(err), 'danger');
+                        pushToast(t('settings.replizSavedToast'), 'success');
+                      }}
+                    >
+                      {t('settings.replizSaveBtn')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm btn-pill"
+                      onClick={async () => {
+                        try {
+                          const dtos = await studioApi.listReplizAccounts({
+                            accessKey: replizAk || undefined,
+                            secretKey: replizSk || undefined
+                          });
+                          const mapped: ReplizAccount[] = dtos.map((d) => ({
+                            id: d.id,
+                            name: d.name,
+                            handle: d.handle,
+                            platform:
+                              d.platform === 'instagram' || d.platform === 'youtube' ? d.platform : 'tiktok',
+                            color:
+                              d.platform === 'instagram'
+                                ? '#E1306C'
+                                : d.platform === 'youtube'
+                                ? '#EF4444'
+                                : '#FF3B5C',
+                            connected: d.connected
+                          }));
+                          setReplizAccounts(mapped);
+                          pushToast(t('settings.replizLoadedToast', { n: mapped.length }), 'success');
+                        } catch (err) {
+                          pushToast(String(err), 'danger');
+                        }
+                      }}
+                    >
+                      <RefreshCw size={13} />
+                      {t('settings.replizLoadBtn')}
+                    </button>
+                  </div>
+                </div>
+                <div className="options-grid-2">
+                  <div className="field">
+                    <span className="field-label">{t('settings.replizAccessKey')}</span>
+                    <input
+                      className="input mono"
+                      placeholder={
+                        runtime.hasReplizKeys ? t('settings.apiKeySavedPh') : t('settings.replizAccessPh')
                       }
-                    }}
-                  >
-                    <RefreshCw size={13} />
-                    {t('settings.replizLoadBtn')}
-                  </button>
+                      value={replizAk}
+                      onChange={(e) => setReplizAk(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <span className="field-label">{t('settings.replizSecretKey')}</span>
+                    <input
+                      type="password"
+                      className="input mono"
+                      placeholder={
+                        runtime.hasReplizKeys ? t('settings.apiKeySavedPh') : t('settings.replizSecretPh')
+                      }
+                      value={replizSk}
+                      onChange={(e) => setReplizSk(e.target.value)}
+                    />
+                  </div>
                 </div>
+                {replizAccounts.length === 0 ? (
+                  <div className="card-sub muted" style={{ fontSize: 12.5 }}>
+                    {t('settings.replizEmpty')}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {replizAccounts.map((a) => (
+                      <div key={a.id} className="card-sub flex items-center justify-between">
+                        <span>
+                          <strong>{a.name}</strong> <span className="muted">({a.handle})</span>
+                        </span>
+                        <span className="badge badge-success">
+                          {t('settings.replizConnectedBadge')} · {a.platform.toUpperCase()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-              <div className="options-grid-2">
+
+              <div className="card flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Cloud size={17} />
+                    <h2 className="h3 m-0">{t('settings.s3Title')}</h2>
+                    {runtime.hasS3Credentials && runtime.s3EndpointUrl.trim() && runtime.s3Bucket.trim() && (
+                      <span className="badge badge-success">{t('settings.s3ReadyBadge')}</span>
+                    )}
+                    {runtime.hasS3Credentials && (
+                      <span className="badge badge-accent">{t('settings.keyringBadge')}</span>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-pill"
+                      onClick={async () => {
+                        const ep = s3Endpoint.trim();
+                        const bkt = s3Bucket.trim();
+                        const reg = s3Region.trim() || 'auto';
+                        const pub = s3PublicBase.trim();
+                        const pfx = s3KeyPrefix.trim();
+                        const ak = s3Ak.trim();
+                        const sk = s3Sk.trim();
+                        try {
+                          await studioApi.patchConfig({
+                            s3_endpoint_url: ep,
+                            s3_bucket: bkt,
+                            s3_region: reg,
+                            s3_public_base_url: pub,
+                            s3_key_prefix: pfx
+                          });
+                          if (ak) await studioApi.saveSecretKey('s3_access_key_id', ak);
+                          if (sk) await studioApi.saveSecretKey('s3_secret_access_key', sk);
+                          const status = await studioApi.getSecretStatus();
+                          setRuntimeSnapshot({
+                            hasS3Credentials: Boolean(
+                              status.has_s3_credentials ||
+                                (status.has_s3_access_key && status.has_s3_secret_key)
+                            ),
+                            s3EndpointUrl: ep,
+                            s3Bucket: bkt,
+                            s3Region: reg,
+                            s3PublicBaseUrl: pub,
+                            s3KeyPrefix: pfx
+                          });
+                          if (ak) setS3Ak('');
+                          if (sk) setS3Sk('');
+                          pushToast(t('settings.s3SavedToast'), 'success');
+                        } catch (err) {
+                          pushToast(String(err), 'danger');
+                        }
+                      }}
+                    >
+                      {t('settings.s3SaveBtn')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm btn-pill"
+                      disabled={testingS3}
+                      onClick={async () => {
+                        const ep = s3Endpoint.trim();
+                        const bkt = s3Bucket.trim();
+                        if (!ep || !bkt) {
+                          pushToast(t('settings.s3MissingFieldsToast'), 'info');
+                          return;
+                        }
+                        setTestingS3(true);
+                        try {
+                          const res = await studioApi.testS3Connection({
+                            endpointUrl: ep,
+                            bucket: bkt,
+                            region: s3Region.trim() || 'auto',
+                            publicBaseUrl: s3PublicBase.trim(),
+                            accessKeyId: s3Ak.trim() || undefined,
+                            secretAccessKey: s3Sk.trim() || undefined
+                          });
+                          pushToast(
+                            t('settings.s3TestSuccessToast', {
+                              bucket: res.bucket,
+                              ms: res.latencyMs
+                            }),
+                            'success'
+                          );
+                        } catch (err) {
+                          pushToast(String(err), 'danger');
+                        } finally {
+                          setTestingS3(false);
+                        }
+                      }}
+                    >
+                      <Check size={13} />
+                      {testingS3 ? t('settings.s3TestingBtn') : t('settings.s3TestBtn')}
+                    </button>
+                  </div>
+                </div>
+
+                <p className="muted m-0" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                  {t('settings.s3Desc')}
+                </p>
+
+                <div className="options-grid-2">
+                  <div className="field">
+                    <span className="field-label">{t('settings.s3EndpointLabel')}</span>
+                    <input
+                      className="input mono"
+                      placeholder={t('settings.s3EndpointPh')}
+                      value={s3Endpoint}
+                      onChange={(e) => setS3Endpoint(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <span className="field-label">{t('settings.s3BucketLabel')}</span>
+                    <input
+                      className="input mono"
+                      placeholder={t('settings.s3BucketPh')}
+                      value={s3Bucket}
+                      onChange={(e) => setS3Bucket(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <span className="field-label">{t('settings.s3RegionLabel')}</span>
+                    <input
+                      className="input mono"
+                      placeholder={t('settings.s3RegionPh')}
+                      value={s3Region}
+                      onChange={(e) => setS3Region(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <span className="field-label">{t('settings.s3KeyPrefixLabel')}</span>
+                    <input
+                      className="input mono"
+                      placeholder={t('settings.s3KeyPrefixPh')}
+                      value={s3KeyPrefix}
+                      onChange={(e) => setS3KeyPrefix(e.target.value)}
+                    />
+                  </div>
+                </div>
+
                 <div className="field">
-                  <span className="field-label">{t('settings.replizAccessKey')}</span>
+                  <span className="field-label">{t('settings.s3PublicBaseLabel')}</span>
                   <input
                     className="input mono"
-                    placeholder={
-                      runtime.hasReplizKeys ? t('settings.apiKeySavedPh') : t('settings.replizAccessPh')
-                    }
-                    value={replizAk}
-                    onChange={(e) => setReplizAk(e.target.value)}
+                    placeholder={t('settings.s3PublicBasePh')}
+                    value={s3PublicBase}
+                    onChange={(e) => setS3PublicBase(e.target.value)}
                   />
                 </div>
-                <div className="field">
-                  <span className="field-label">{t('settings.replizSecretKey')}</span>
-                  <input
-                    type="password"
-                    className="input mono"
-                    placeholder={
-                      runtime.hasReplizKeys ? t('settings.apiKeySavedPh') : t('settings.replizSecretPh')
-                    }
-                    value={replizSk}
-                    onChange={(e) => setReplizSk(e.target.value)}
-                  />
+
+                <div className="options-grid-2">
+                  <div className="field">
+                    <span className="field-label">{t('settings.s3AccessKeyLabel')}</span>
+                    <input
+                      className="input mono"
+                      placeholder={
+                        runtime.hasS3Credentials ? t('settings.apiKeySavedPh') : t('settings.s3AccessKeyPh')
+                      }
+                      value={s3Ak}
+                      onChange={(e) => setS3Ak(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <span className="field-label">{t('settings.s3SecretKeyLabel')}</span>
+                    <input
+                      type="password"
+                      className="input mono"
+                      placeholder={
+                        runtime.hasS3Credentials ? t('settings.apiKeySavedPh') : t('settings.s3SecretKeyPh')
+                      }
+                      value={s3Sk}
+                      onChange={(e) => setS3Sk(e.target.value)}
+                    />
+                  </div>
                 </div>
               </div>
-              {replizAccounts.length === 0 ? (
-                <div className="card-sub muted" style={{ fontSize: 12.5 }}>
-                  {t('settings.replizEmpty')}
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {replizAccounts.map((a) => (
-                    <div key={a.id} className="card-sub flex items-center justify-between">
-                      <span>
-                        <strong>{a.name}</strong> <span className="muted">({a.handle})</span>
-                      </span>
-                      <span className="badge badge-success">
-                        {t('settings.replizConnectedBadge')} · {a.platform.toUpperCase()}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           )}
 

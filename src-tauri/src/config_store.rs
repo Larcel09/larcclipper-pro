@@ -206,6 +206,13 @@ pub struct AppConfig {
 
     // Repliz direct endpoint (zero third-party proxy)
     pub repliz_base_url: String,
+
+    // BYO S3 / Cloudflare R2 / Backblaze B2 / MinIO storage (secrets stored in OS Keyring)
+    pub s3_endpoint_url: String,
+    pub s3_bucket: String,
+    pub s3_region: String,
+    pub s3_public_base_url: String,
+    pub s3_key_prefix: String,
 }
 
 impl Default for AppConfig {
@@ -258,6 +265,12 @@ impl Default for AppConfig {
             credit_position: "bottom-right".to_string(),
 
             repliz_base_url: "https://api.repliz.com/public".to_string(),
+
+            s3_endpoint_url: String::new(),
+            s3_bucket: String::new(),
+            s3_region: "auto".to_string(),
+            s3_public_base_url: String::new(),
+            s3_key_prefix: "larcclipper".to_string(),
         }
     }
 }
@@ -456,6 +469,9 @@ pub struct SecretStatus {
     pub has_ai_api_key: bool,
     pub has_repliz_access_key: bool,
     pub has_repliz_secret_key: bool,
+    pub has_s3_access_key: bool,
+    pub has_s3_secret_key: bool,
+    pub has_s3_credentials: bool,
 }
 
 #[cfg(test)]

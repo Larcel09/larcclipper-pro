@@ -164,6 +164,12 @@ export interface StudioState {
     cookiesMessage: string;
     hasAiKey: boolean;
     hasReplizKeys: boolean;
+    hasS3Credentials: boolean;
+    s3EndpointUrl: string;
+    s3Bucket: string;
+    s3Region: string;
+    s3PublicBaseUrl: string;
+    s3KeyPrefix: string;
   };
 
   setTheme: (theme: ThemeId) => void;
@@ -242,7 +248,13 @@ export interface StudioState {
   updateClip: (id: string, patch: Partial<ClipItem>) => void;
   toggleClipAccount: (clipId: string, accId: string) => void;
   setCalendarView: (view: 'month' | 'week') => void;
-  scheduleClipToDay: (clipId: string, day: number, time?: string) => void;
+  scheduleClipToDay: (
+    clipId: string,
+    day: number,
+    time?: string,
+    platform?: CalendarPost['platform'],
+    color?: string
+  ) => void;
   setReplizAccounts: (accounts: ReplizAccount[]) => void;
   setBrandKits: (kits: BrandKit[]) => void;
   createBrandKit: () => BrandKit;
@@ -455,7 +467,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     depProgress: {},
     cookiesMessage: '',
     hasAiKey: false,
-    hasReplizKeys: false
+    hasReplizKeys: false,
+    hasS3Credentials: false,
+    s3EndpointUrl: '',
+    s3Bucket: '',
+    s3Region: 'auto',
+    s3PublicBaseUrl: '',
+    s3KeyPrefix: 'larcclipper'
   },
 
   setTheme: (theme) => {
@@ -848,7 +866,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setCalendarView: (view) => set({ calendarView: view }),
 
-  scheduleClipToDay: (clipId, day, time = '19:30') =>
+  scheduleClipToDay: (clipId, day, time = '19:30', platform = 'tiktok', color = '#FF3B5C') =>
     set((s) => {
       const clip = s.clips.find((c) => c.id === clipId);
       if (!clip) return s;
@@ -857,8 +875,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         day,
         time,
         title: shortWords(clip.title, 18),
-        platform: 'tiktok',
-        color: '#FF3B5C'
+        platform,
+        color
       };
       return {
         clips: s.clips.map((c) => (c.id === clipId ? { ...c, status: 'scheduled' } : c)),

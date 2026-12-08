@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
@@ -143,3 +143,75 @@ def schedule_post(
             )
 
     return {"scheduled": scheduled_count, "failed": failed_count, "results": results}
+
+
+def upload_and_schedule_post(
+    access_key: str,
+    secret_key: str,
+    *,
+    account_ids: List[str],
+    title: str,
+    description: str,
+    schedule_at: str,
+    media_url: str = "",
+    local_file_path: str = "",
+    s3_config: Optional[Dict[str, Any]] = None,
+    base_url: Optional[str] = None,
+    on_log: Optional[Callable[[str], None]] = None,
+) -> Dict[str, Any]:
+    """Upload a local MP4 via BYO S3/R2 when needed, then schedule directly on Repliz.
+
+    If S3/R2 upload fails (e.g., HTTP 403 or network error), raises immediately and
+    NEVER calls Repliz ``POST /schedule``.
+    """
+    if not account_ids:
+        raise ValueError("Select at least one connected Repliz account.")
+    _auth(access_key, secret_key)
+
+    resolved_media_url = (media_url or "").strip()
+    upload_info: Optional[Dict[str, Any]] = None
+
+    if not resolved_media_url:
+        clean_local = (local_file_path or "").strip()
+        if not clean_local:
+            raise ValueError(
+                "Repliz requires a public HTTPS video URL or a local MP4 file with BYO S3/R2 configured."
+            )
+        cfg = s3_config if isinstance(s3_config, dict) else {}
+        if not str(cfg.get("endpoint_url") or "").strip() or not str(cfg.get("bucket") or "").strip():
+            raise ValueError(
+                "BYO S3/R2 storage is not configured. Configure Endpoint URL, Bucket, and credentials "
+                "in Settings -> Repliz, or paste a public HTTPS Video URL."
+            )
+
+        from . import s3_uploader
+
+        upload_info = s3_uploader.upload_file_s3(
+            clean_local,
+            endpoint_url=str(cfg.get("endpoint_url") or ""),
+            bucket=str(cfg.get("bucket") or ""),
+            region=str(cfg.get("region") or "auto"),
+            access_key_id=str(cfg.get("access_key_id") or ""),
+            secret_access_key=str(cfg.get("secret_access_key") or ""),
+            public_base_url=str(cfg.get("public_base_url") or ""),
+            key_prefix=str(cfg.get("key_prefix") if cfg.get("key_prefix") is not None else "larcclipper"),
+            on_log=on_log,
+        )
+        resolved_media_url = str(upload_info["public_url"])
+
+    sched_res = schedule_post(
+        access_key=access_key,
+        secret_key=secret_key,
+        account_ids=account_ids,
+        title=title,
+        description=description,
+        media_url=resolved_media_url,
+        schedule_at=schedule_at,
+        base_url=base_url,
+    )
+    return {
+        **sched_res,
+        "media_url": resolved_media_url,
+        "uploaded": upload_info is not None,
+        "upload": upload_info,
+    }

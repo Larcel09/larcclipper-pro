@@ -119,7 +119,10 @@ export function App() {
               : {
                   has_ai_api_key: false,
                   has_repliz_access_key: false,
-                  has_repliz_secret_key: false
+                  has_repliz_secret_key: false,
+                  has_s3_access_key: false,
+                  has_s3_secret_key: false,
+                  has_s3_credentials: false
                 };
           const engines = rEngines.status === 'fulfilled' ? rEngines.value : [];
           const gpuReport = rGpuReport.status === 'fulfilled' ? rGpuReport.value : null;
@@ -147,7 +150,15 @@ export function App() {
           gpuEncoders: gpuReport?.encoders ?? [],
           cookiesMessage: cookies.message,
           hasAiKey: secrets.has_ai_api_key,
-          hasReplizKeys: Boolean(secrets.has_repliz_access_key && secrets.has_repliz_secret_key)
+          hasReplizKeys: Boolean(secrets.has_repliz_access_key && secrets.has_repliz_secret_key),
+          hasS3Credentials: Boolean(
+            secrets.has_s3_credentials || (secrets.has_s3_access_key && secrets.has_s3_secret_key)
+          ),
+          s3EndpointUrl: cfg?.s3_endpoint_url ?? '',
+          s3Bucket: cfg?.s3_bucket ?? '',
+          s3Region: cfg?.s3_region || 'auto',
+          s3PublicBaseUrl: cfg?.s3_public_base_url ?? '',
+          s3KeyPrefix: cfg?.s3_key_prefix ?? 'larcclipper'
         });
         patchCreate({ cookiesValid: cookies.valid });
         patchOnboarding({ cookiesLoaded: cookies.valid });

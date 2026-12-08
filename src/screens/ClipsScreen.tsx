@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Calendar, Download, Film, Folder, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { Calendar, Cloud, Download, Film, Folder, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { shortWords } from '@/lib/format';
 import { studioApi } from '@/services/api';
@@ -39,6 +39,7 @@ export function ClipsScreen() {
   const clips = useStudioStore((s) => s.clips);
   const projects = useStudioStore((s) => s.projects);
   const replizAccounts = useStudioStore((s) => s.replizAccounts);
+  const runtime = useStudioStore((s) => s.runtime);
   const outputFolder = useStudioStore((s) => s.renderConfig.outputFolder);
   const onboarding = useStudioStore((s) => s.onboarding);
   const cf = useStudioStore((s) => s.clipFilter);
@@ -55,10 +56,16 @@ export function ClipsScreen() {
 
   const [scheduleDt, setScheduleDt] = useState(defaultScheduleDateTime);
   const [mediaUrlInput, setMediaUrlInput] = useState('');
+  const [publishing, setPublishing] = useState(false);
 
   useEffect(() => {
     setMediaUrlInput('');
+    setPublishing(false);
   }, [drawerId]);
+
+  const s3Ready = Boolean(
+    runtime.hasS3Credentials && runtime.s3EndpointUrl.trim() && runtime.s3Bucket.trim()
+  );
 
   const list = clips.filter((c) => {
     if (cf.project !== 'all' && c.projectId !== cf.project) return false;
@@ -76,6 +83,55 @@ export function ClipsScreen() {
   ];
 
   const activeVideoUrl = activeClip?.outputPath ? studioApi.toAssetUrl(activeClip.outputPath) : '';
+
+  async function handlePublishClip(mode: 'now' | 'schedule') {
+    if (!activeClip || publishing) return;
+    const manualUrl = mediaUrlInput.trim();
+    const canUploadLocal = Boolean(!manualUrl && s3Ready && activeClip.outputPath);
+
+    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0) {
+      if (!manualUrl && !canUploadLocal) {
+        pushToast(t('clips.needUrlOrS3Toast'), 'info');
+        return;
+      }
+      setPublishing(true);
+      try {
+        if (canUploadLocal) {
+          pushToast(t('clips.s3UploadingToast'), 'info');
+        }
+        const iso =
+          mode === 'now'
+            ? new Date().toISOString()
+            : scheduleDt
+            ? new Date(scheduleDt).toISOString()
+            : new Date().toISOString();
+        const res = await studioApi.scheduleReplizPost({
+          accountIds: activeClip.accounts,
+          title: activeClip.title,
+          description: activeClip.socialDesc,
+          videoUrl: manualUrl || undefined,
+          localFilePath: canUploadLocal ? activeClip.outputPath : undefined,
+          scheduleIso: iso
+        });
+        const ok = res.filter((r) => r.success).length;
+        pushToast(
+          t('clips.replizScheduled', { ok, total: res.length }),
+          ok > 0 ? 'success' : 'danger'
+        );
+        if (ok === 0) return;
+      } catch (err) {
+        pushToast(String(err), 'danger');
+        return;
+      } finally {
+        setPublishing(false);
+      }
+    } else {
+      pushToast(t(mode === 'now' ? 'clips.markedPosted' : 'clips.markedScheduled'), 'success');
+    }
+
+    updateClip(activeClip.id, { status: mode === 'now' ? 'posted' : 'scheduled' });
+    setClipDrawerId(null);
+  }
 
   return (
     <div className="page-scroll">
@@ -438,14 +494,43 @@ export function ClipsScreen() {
                       })}
                     </div>
                   )}
+                  {s3Ready && activeClip.outputPath ? (
+                    <div className="card-sub flex items-center gap-2" style={{ fontSize: 12 }}>
+                      <span className="badge badge-success shrink-0">
+                        <Cloud size={11} />
+                        {t('settings.s3ReadyBadge')}
+                      </span>
+                      <span className="muted">{t('clips.s3AutoUploadReady')}</span>
+                    </div>
+                  ) : (
+                    <div className="card-sub flex items-center justify-between gap-2" style={{ fontSize: 12 }}>
+                      <span className="muted">{t('clips.s3AutoUploadHint')}</span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm btn-pill shrink-0"
+                        onClick={() => {
+                          setClipDrawerId(null);
+                          navigate('settings', 'repliz');
+                        }}
+                      >
+                        {t('calendar.configureS3Btn')}
+                      </button>
+                    </div>
+                  )}
                   <div className="field">
                     <label className="field-label" htmlFor="cd-media-url">
-                      {t('clips.mediaUrlLabel')}
+                      {s3Ready && activeClip.outputPath
+                        ? t('clips.mediaUrlOptionalLabel')
+                        : t('clips.mediaUrlLabel')}
                     </label>
                     <input
                       id="cd-media-url"
                       className="input mono"
-                      placeholder={t('clips.mediaUrlPh')}
+                      placeholder={
+                        s3Ready && activeClip.outputPath
+                          ? t('clips.mediaUrlAutoPh')
+                          : t('clips.mediaUrlPh')
+                      }
                       value={mediaUrlInput}
                       onChange={(e) => setMediaUrlInput(e.target.value)}
                     />
@@ -469,61 +554,20 @@ export function ClipsScreen() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-pill"
-                  onClick={async () => {
-                    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0 && mediaUrlInput.trim()) {
-                      try {
-                        const res = await studioApi.scheduleReplizPost({
-                          accountIds: activeClip.accounts,
-                          title: activeClip.title,
-                          description: activeClip.socialDesc,
-                          videoUrl: mediaUrlInput.trim(),
-                          scheduleIso: new Date().toISOString()
-                        });
-                        const ok = res.filter((r) => r.success).length;
-                        pushToast(t('clips.replizScheduled', { ok, total: res.length }), ok > 0 ? 'success' : 'danger');
-                      } catch (err) {
-                        pushToast(String(err), 'danger');
-                        return;
-                      }
-                    } else {
-                      pushToast(t('clips.markedPosted'), 'success');
-                    }
-                    updateClip(activeClip.id, { status: 'posted' });
-                    setClipDrawerId(null);
-                  }}
+                  disabled={publishing}
+                  onClick={() => void handlePublishClip('now')}
                 >
                   <Send size={14} />
-                  {t('clips.postNow')}
+                  {publishing ? t('clips.publishingBtn') : t('clips.postNow')}
                 </button>
                 <button
                   type="button"
                   className="btn btn-primary btn-pill"
-                  onClick={async () => {
-                    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0 && mediaUrlInput.trim()) {
-                      try {
-                        const iso = scheduleDt ? new Date(scheduleDt).toISOString() : new Date().toISOString();
-                        const res = await studioApi.scheduleReplizPost({
-                          accountIds: activeClip.accounts,
-                          title: activeClip.title,
-                          description: activeClip.socialDesc,
-                          videoUrl: mediaUrlInput.trim(),
-                          scheduleIso: iso
-                        });
-                        const ok = res.filter((r) => r.success).length;
-                        pushToast(t('clips.replizScheduled', { ok, total: res.length }), ok > 0 ? 'success' : 'danger');
-                      } catch (err) {
-                        pushToast(String(err), 'danger');
-                        return;
-                      }
-                    } else {
-                      pushToast(t('clips.markedScheduled'), 'success');
-                    }
-                    updateClip(activeClip.id, { status: 'scheduled' });
-                    setClipDrawerId(null);
-                  }}
+                  disabled={publishing}
+                  onClick={() => void handlePublishClip('schedule')}
                 >
                   <Calendar size={14} />
-                  {t('clips.scheduleBtn')}
+                  {publishing ? t('clips.publishingBtn') : t('clips.scheduleBtn')}
                 </button>
               </div>
             </Dialog.Content>

@@ -469,18 +469,34 @@ def dispatch_command(
             base_url=p.get("base_url"),
         )
 
+    if cmd == "s3_test_connection":
+        from . import s3_uploader
+
+        return s3_uploader.test_s3_connection(
+            endpoint_url=str(p.get("endpoint_url") or ""),
+            bucket=str(p.get("bucket") or ""),
+            region=str(p.get("region") or "auto"),
+            access_key_id=str(p.get("access_key_id") or ""),
+            secret_access_key=str(p.get("secret_access_key") or ""),
+            public_base_url=str(p.get("public_base_url") or ""),
+        )
+
     if cmd == "repliz_schedule_post":
         from . import repliz
 
-        return repliz.schedule_post(
+        s3_cfg = p.get("s3_config") if isinstance(p.get("s3_config"), dict) else None
+        return repliz.upload_and_schedule_post(
             access_key=str(p.get("access_key") or ""),
             secret_key=str(p.get("secret_key") or ""),
             account_ids=list(p.get("account_ids") or []),
             title=str(p.get("title") or ""),
             description=str(p.get("description") or ""),
             media_url=str(p.get("media_url") or ""),
+            local_file_path=str(p.get("local_file_path") or ""),
+            s3_config=s3_cfg,
             schedule_at=str(p.get("schedule_at") or ""),
             base_url=p.get("base_url"),
+            on_log=log,
         )
 
     if cmd == "self_check":

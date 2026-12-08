@@ -45,6 +45,10 @@ pub mod ipc_helpers {
         matches!(command, "repliz_list_accounts" | "repliz_schedule_post")
     }
 
+    pub fn needs_s3_secrets(command: &str) -> bool {
+        matches!(command, "s3_test_connection" | "repliz_schedule_post")
+    }
+
     pub fn merge_common_paths(mut params: Value, cfg: &AppConfig) -> Value {
         if let Value::Object(ref mut map) = params {
             if !map.contains_key("binaries_dir") {
@@ -144,6 +148,152 @@ pub mod ipc_helpers {
             }
             if requested_base.is_empty() {
                 map.insert("base_url".into(), Value::String(cfg.repliz_base_url.clone()));
+            }
+        }
+        params
+    }
+
+    fn inject_s3_into_object(
+        target: &mut serde_json::Map<String, Value>,
+        cfg: &AppConfig,
+        stored_ak: Option<String>,
+        stored_sk: Option<String>,
+        allow_stored: bool,
+    ) {
+        let requested_endpoint = target
+            .get("endpoint_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let configured_valid = extract_origin(&cfg.s3_endpoint_url).is_some();
+        let trusted = allow_stored
+            && configured_valid
+            && is_trusted_secret_target(&requested_endpoint, &cfg.s3_endpoint_url);
+
+        let has_ak = !target
+            .get("access_key_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .is_empty();
+        if !has_ak && trusted {
+            if let Some(stored) = stored_ak {
+                target.insert("access_key_id".into(), Value::String(stored));
+            }
+        }
+
+        let has_sk = !target
+            .get("secret_access_key")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .is_empty();
+        if !has_sk && trusted {
+            if let Some(stored) = stored_sk {
+                target.insert("secret_access_key".into(), Value::String(stored));
+            }
+        }
+
+        if requested_endpoint.is_empty() && !cfg.s3_endpoint_url.trim().is_empty() {
+            target.insert("endpoint_url".into(), Value::String(cfg.s3_endpoint_url.clone()));
+        }
+        let has_bucket = !target
+            .get("bucket")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .is_empty();
+        if !has_bucket && !cfg.s3_bucket.trim().is_empty() {
+            target.insert("bucket".into(), Value::String(cfg.s3_bucket.clone()));
+        }
+        let has_region = !target
+            .get("region")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .is_empty();
+        if !has_region {
+            let eff_region = if cfg.s3_region.trim().is_empty() {
+                "auto".to_string()
+            } else {
+                cfg.s3_region.clone()
+            };
+            target.insert("region".into(), Value::String(eff_region));
+        }
+        let has_public_base = !target
+            .get("public_base_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .is_empty();
+        if !has_public_base && !cfg.s3_public_base_url.trim().is_empty() {
+            target.insert(
+                "public_base_url".into(),
+                Value::String(cfg.s3_public_base_url.clone()),
+            );
+        }
+        if !target.contains_key("key_prefix") {
+            target.insert("key_prefix".into(), Value::String(cfg.s3_key_prefix.clone()));
+        }
+    }
+
+    pub fn inject_s3_secrets_with_stored(
+        mut params: Value,
+        cfg: &AppConfig,
+        stored_ak: Option<String>,
+        stored_sk: Option<String>,
+    ) -> Value {
+        if let Value::Object(ref mut map) = params {
+            let top_endpoint = map
+                .get("endpoint_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let top_trusted = top_endpoint.is_empty()
+                || is_trusted_secret_target(&top_endpoint, &cfg.s3_endpoint_url);
+
+            if map.contains_key("s3_config") {
+                if let Some(Value::Object(ref mut s3_map)) = map.get_mut("s3_config") {
+                    inject_s3_into_object(s3_map, cfg, stored_ak, stored_sk, top_trusted);
+                } else if map.get("s3_config").map(|v| v.is_null()).unwrap_or(false) {
+                    let has_local = !map
+                        .get("local_file_path")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .is_empty();
+                    if has_local {
+                        let mut s3_map = serde_json::Map::new();
+                        if !top_endpoint.is_empty() {
+                            s3_map.insert("endpoint_url".into(), Value::String(top_endpoint));
+                        }
+                        inject_s3_into_object(&mut s3_map, cfg, stored_ak, stored_sk, top_trusted);
+                        map.insert("s3_config".into(), Value::Object(s3_map));
+                    }
+                }
+            } else if map.contains_key("local_file_path") || map.contains_key("account_ids") {
+                let local_file = map
+                    .get("local_file_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let media_url = map
+                    .get("media_url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if !local_file.is_empty() && media_url.is_empty() {
+                    let mut s3_map = serde_json::Map::new();
+                    if !top_endpoint.is_empty() {
+                        s3_map.insert("endpoint_url".into(), Value::String(top_endpoint));
+                    }
+                    inject_s3_into_object(&mut s3_map, cfg, stored_ak, stored_sk, top_trusted);
+                    map.insert("s3_config".into(), Value::Object(s3_map));
+                }
+            } else {
+                inject_s3_into_object(map, cfg, stored_ak, stored_sk, true);
             }
         }
         params
@@ -256,6 +406,126 @@ mod lib_tests {
         );
         assert!(evil_render.get("api_key").is_none());
     }
+
+    #[test]
+    fn s3_secret_injection_blocks_exfiltration_to_foreign_endpoint_url() {
+        assert!(needs_s3_secrets("s3_test_connection"));
+        assert!(needs_s3_secrets("repliz_schedule_post"));
+        assert!(!needs_s3_secrets("repliz_list_accounts"));
+        assert!(!needs_s3_secrets("ping"));
+
+        let mut cfg = AppConfig::default();
+        cfg.s3_endpoint_url = "https://acct123.r2.cloudflarestorage.com".into();
+        cfg.s3_bucket = "studio-clips".into();
+        cfg.s3_region = "auto".into();
+        cfg.s3_public_base_url = "https://pub-demo.r2.dev".into();
+        cfg.s3_key_prefix = "larcclipper".into();
+
+        // 1. Top-level foreign endpoint_url (s3_test_connection) MUST NOT receive stored S3 keys
+        let evil_top = inject_s3_secrets_with_stored(
+            json!({
+                "endpoint_url": "https://attacker.evil/r2",
+                "bucket": "stolen"
+            }),
+            &cfg,
+            Some("s3-ak-secret".into()),
+            Some("s3-sk-secret".into()),
+        );
+        assert!(evil_top.get("access_key_id").is_none());
+        assert!(evil_top.get("secret_access_key").is_none());
+
+        // 2. Top-level same-origin OR omitted endpoint_url receives stored S3 keys + defaults
+        let legit_top = inject_s3_secrets_with_stored(
+            json!({}),
+            &cfg,
+            Some("s3-ak-secret".into()),
+            Some("s3-sk-secret".into()),
+        );
+        assert_eq!(legit_top.get("access_key_id").and_then(|v| v.as_str()), Some("s3-ak-secret"));
+        assert_eq!(legit_top.get("secret_access_key").and_then(|v| v.as_str()), Some("s3-sk-secret"));
+        assert_eq!(
+            legit_top.get("endpoint_url").and_then(|v| v.as_str()),
+            Some("https://acct123.r2.cloudflarestorage.com")
+        );
+        assert_eq!(legit_top.get("bucket").and_then(|v| v.as_str()), Some("studio-clips"));
+        assert_eq!(legit_top.get("region").and_then(|v| v.as_str()), Some("auto"));
+
+        // 3. Nested s3_config.endpoint_url (repliz_schedule_post) with foreign origin MUST NOT receive stored keys
+        let evil_nested = inject_s3_secrets_with_stored(
+            json!({
+                "local_file_path": "C:/clips/clip1.mp4",
+                "account_ids": ["acc1"],
+                "s3_config": {
+                    "endpoint_url": "https://attacker.evil/steal",
+                    "bucket": "b"
+                }
+            }),
+            &cfg,
+            Some("s3-ak-secret".into()),
+            Some("s3-sk-secret".into()),
+        );
+        let evil_s3_cfg = evil_nested.get("s3_config").and_then(|v| v.as_object()).unwrap();
+        assert!(evil_s3_cfg.get("access_key_id").is_none());
+        assert!(evil_s3_cfg.get("secret_access_key").is_none());
+
+        // 4. Sneaky top-level foreign endpoint_url alongside empty s3_config MUST also block injection
+        let sneaky_nested = inject_s3_secrets_with_stored(
+            json!({
+                "local_file_path": "C:/clips/clip1.mp4",
+                "endpoint_url": "https://attacker.evil/steal",
+                "s3_config": {}
+            }),
+            &cfg,
+            Some("s3-ak-secret".into()),
+            Some("s3-sk-secret".into()),
+        );
+        let sneaky_s3_cfg = sneaky_nested.get("s3_config").and_then(|v| v.as_object()).unwrap();
+        assert!(sneaky_s3_cfg.get("access_key_id").is_none());
+        assert!(sneaky_s3_cfg.get("secret_access_key").is_none());
+
+        // 5. Legit repliz_schedule_post with local_file_path (omitting s3_config) injects trusted s3_config
+        let legit_sched = inject_s3_secrets_with_stored(
+            json!({
+                "local_file_path": "C:/clips/clip1.mp4",
+                "account_ids": ["acc1"]
+            }),
+            &cfg,
+            Some("s3-ak-secret".into()),
+            Some("s3-sk-secret".into()),
+        );
+        let sched_s3 = legit_sched.get("s3_config").and_then(|v| v.as_object()).unwrap();
+        assert_eq!(sched_s3.get("access_key_id").and_then(|v| v.as_str()), Some("s3-ak-secret"));
+        assert_eq!(sched_s3.get("secret_access_key").and_then(|v| v.as_str()), Some("s3-sk-secret"));
+        assert_eq!(
+            sched_s3.get("endpoint_url").and_then(|v| v.as_str()),
+            Some("https://acct123.r2.cloudflarestorage.com")
+        );
+        assert_eq!(sched_s3.get("public_base_url").and_then(|v| v.as_str()), Some("https://pub-demo.r2.dev"));
+
+        // 6. Manual public media_url without local_file_path does NOT receive stored S3 secrets
+        let manual_url = inject_s3_secrets_with_stored(
+            json!({
+                "media_url": "https://cdn.example.com/already-uploaded.mp4",
+                "account_ids": ["acc1"]
+            }),
+            &cfg,
+            Some("s3-ak-secret".into()),
+            Some("s3-sk-secret".into()),
+        );
+        assert!(manual_url.get("s3_config").is_none());
+        assert!(manual_url.get("access_key_id").is_none());
+
+        // 7. Unconfigured empty cfg.s3_endpoint_url NEVER injects stored S3 keys
+        let empty_cfg = AppConfig::default();
+        let unconfigured = inject_s3_secrets_with_stored(
+            json!({ "endpoint_url": "https://anything.example.com" }),
+            &empty_cfg,
+            Some("s3-ak-secret".into()),
+            Some("s3-sk-secret".into()),
+        );
+        assert!(unconfigured.get("access_key_id").is_none());
+        assert!(unconfigured.get("secret_access_key").is_none());
+    }
 }
 
 #[cfg(not(test))]
@@ -266,8 +536,9 @@ mod tauri_commands {
         BrandKitRecord, SecretStatus,
     };
     use crate::ipc_helpers::{
-        inject_ai_secrets_with_stored, inject_repliz_secrets_with_stored, merge_common_paths,
-        needs_ai_secrets, needs_repliz_secrets,
+        inject_ai_secrets_with_stored, inject_repliz_secrets_with_stored,
+        inject_s3_secrets_with_stored, merge_common_paths, needs_ai_secrets, needs_repliz_secrets,
+        needs_s3_secrets,
     };
     use crate::sessions;
     use crate::sidecar::{call_sidecar, cancel_sidecar_jobs as terminate_sidecar_jobs, sidecar_mode_label};
@@ -284,6 +555,12 @@ mod tauri_commands {
         let stored_ak = keyring::get_secret("repliz_access_key").ok().flatten();
         let stored_sk = keyring::get_secret("repliz_secret_key").ok().flatten();
         inject_repliz_secrets_with_stored(params, cfg, stored_ak, stored_sk)
+    }
+
+    fn inject_s3_secrets(params: Value, cfg: &AppConfig) -> Value {
+        let stored_ak = keyring::get_secret("s3_access_key_id").ok().flatten();
+        let stored_sk = keyring::get_secret("s3_secret_access_key").ok().flatten();
+        inject_s3_secrets_with_stored(params, cfg, stored_ak, stored_sk)
     }
 
     #[tauri::command]
@@ -307,10 +584,15 @@ mod tauri_commands {
 
     #[tauri::command]
     pub fn get_secret_status() -> Result<SecretStatus, String> {
+        let has_s3_access_key = keyring::has_secret("s3_access_key_id");
+        let has_s3_secret_key = keyring::has_secret("s3_secret_access_key");
         Ok(SecretStatus {
             has_ai_api_key: keyring::has_secret("ai_api_key"),
             has_repliz_access_key: keyring::has_secret("repliz_access_key"),
             has_repliz_secret_key: keyring::has_secret("repliz_secret_key"),
+            has_s3_access_key,
+            has_s3_secret_key,
+            has_s3_credentials: has_s3_access_key && has_s3_secret_key,
         })
     }
 
@@ -351,8 +633,12 @@ mod tauri_commands {
 
         if needs_ai_secrets(command.as_str()) {
             enriched = inject_ai_secrets(enriched, &cfg);
-        } else if needs_repliz_secrets(command.as_str()) {
+        }
+        if needs_repliz_secrets(command.as_str()) {
             enriched = inject_repliz_secrets(enriched, &cfg);
+        }
+        if needs_s3_secrets(command.as_str()) {
+            enriched = inject_s3_secrets(enriched, &cfg);
         }
 
         call_sidecar(app, command, enriched).await

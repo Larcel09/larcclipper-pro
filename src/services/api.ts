@@ -64,12 +64,20 @@ export interface AppConfigDto {
   credit_text: string;
   credit_position: string;
   repliz_base_url: string;
+  s3_endpoint_url: string;
+  s3_bucket: string;
+  s3_region: string;
+  s3_public_base_url: string;
+  s3_key_prefix: string;
 }
 
 export interface SecretStatusDto {
   has_ai_api_key: boolean;
   has_repliz_access_key: boolean;
   has_repliz_secret_key: boolean;
+  has_s3_access_key: boolean;
+  has_s3_secret_key: boolean;
+  has_s3_credentials: boolean;
 }
 
 export interface RuntimeInfoDto {
@@ -200,6 +208,17 @@ export interface ReplizAccountDto {
 export interface ReplizScheduleResultDto {
   accountId: string;
   success: boolean;
+  message: string;
+  mediaUrl?: string;
+}
+
+export interface S3TestResultDto {
+  ok: boolean;
+  statusCode: number;
+  bucket: string;
+  endpointUrl: string;
+  region: string;
+  latencyMs: number;
   message: string;
 }
 
@@ -670,7 +689,14 @@ export const studioApi = {
 
   async getSecretStatus(): Promise<SecretStatusDto> {
     if (!hasTauri()) {
-      return { has_ai_api_key: false, has_repliz_access_key: false, has_repliz_secret_key: false };
+      return {
+        has_ai_api_key: false,
+        has_repliz_access_key: false,
+        has_repliz_secret_key: false,
+        has_s3_access_key: false,
+        has_s3_secret_key: false,
+        has_s3_credentials: false
+      };
     }
     return invoke<SecretStatusDto>('get_secret_status');
   },
@@ -1199,36 +1225,71 @@ export const studioApi = {
     }));
   },
 
+  async testS3Connection(args?: {
+    endpointUrl?: string;
+    bucket?: string;
+    region?: string;
+    publicBaseUrl?: string;
+    accessKeyId?: string;
+    secretAccessKey?: string;
+  }): Promise<S3TestResultDto> {
+    const raw = await sidecarCall<Record<string, any>>('s3_test_connection', {
+      endpoint_url: args?.endpointUrl ?? '',
+      bucket: args?.bucket ?? '',
+      region: args?.region ?? 'auto',
+      public_base_url: args?.publicBaseUrl ?? '',
+      access_key_id: args?.accessKeyId ?? '',
+      secret_access_key: args?.secretAccessKey ?? ''
+    });
+    return {
+      ok: Boolean(raw.ok),
+      statusCode: Number(raw.status_code ?? 200),
+      bucket: String(raw.bucket ?? args?.bucket ?? ''),
+      endpointUrl: String(raw.endpoint_url ?? args?.endpointUrl ?? ''),
+      region: String(raw.region ?? args?.region ?? 'auto'),
+      latencyMs: Number(raw.latency_ms ?? 0),
+      message: String(raw.message ?? 'Connected')
+    };
+  },
+
   async scheduleReplizPost(args: {
     accessKey?: string;
     secretKey?: string;
     accountIds: string[];
     title: string;
     description: string;
-    videoUrl: string;
+    videoUrl?: string;
+    localFilePath?: string;
     scheduleIso: string;
   }): Promise<ReplizScheduleResultDto[]> {
-    const raw = await sidecarCall<Record<string, any>>('repliz_schedule_post', {
+    const payload: Record<string, unknown> = {
       access_key: args.accessKey ?? '',
       secret_key: args.secretKey ?? '',
       account_ids: args.accountIds,
       title: args.title,
       description: args.description,
-      media_url: args.videoUrl,
+      media_url: args.videoUrl ?? '',
       schedule_at: args.scheduleIso
-    });
+    };
+    if (args.localFilePath && args.localFilePath.trim()) {
+      payload.local_file_path = args.localFilePath.trim();
+    }
+    const raw = await sidecarCall<Record<string, any>>('repliz_schedule_post', payload);
+    const resolvedMediaUrl = typeof raw.media_url === 'string' ? raw.media_url : undefined;
     if (Array.isArray(raw.results) && raw.results.length > 0 && typeof raw.results[0]?.account_id === 'string') {
       return raw.results.map((r: any) => ({
         accountId: String(r.account_id),
         success: Boolean(r.success),
-        message: String(r.message || (r.success ? 'Scheduled' : 'Failed'))
+        message: String(r.message || (r.success ? 'Scheduled' : 'Failed')),
+        mediaUrl: resolvedMediaUrl
       }));
     }
     const okCount = Number(raw.scheduled || 0);
     return args.accountIds.map((id, idx) => ({
       accountId: id,
       success: idx < okCount,
-      message: idx < okCount ? 'Scheduled' : 'Failed'
+      message: idx < okCount ? 'Scheduled' : 'Failed',
+      mediaUrl: resolvedMediaUrl
     }));
   },
 
