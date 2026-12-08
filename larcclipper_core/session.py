@@ -171,9 +171,10 @@ def _collect_temp_cache_targets(sessions_root: Optional[str | Path] = None) -> L
     for sdir in root.iterdir():
         if not sdir.is_dir():
             continue
-        proxy = sdir / "proxy.mp4"
-        if proxy.is_file():
-            targets.append(proxy)
+        for session_tmp in ("proxy.mp4", "source_full.mp4"):
+            tf = sdir / session_tmp
+            if tf.is_file():
+                targets.append(tf)
         thumbs = sdir / "thumbs"
         if thumbs.is_dir():
             targets.extend(p for p in thumbs.rglob("*") if p.is_file())

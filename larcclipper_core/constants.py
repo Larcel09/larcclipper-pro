@@ -35,11 +35,11 @@ REFRAME_MODES = (
 )
 
 # Official dependency download URLs (all direct upstream, zero third-party proxies)
-# FFmpeg uses the stable n8.1 release branch (nv-codec-headers sdk/13.0, NVIDIA driver >= 570)
-# instead of nightly master (sdk/13.1, driver >= 610) so NVENC works across Pascal/Turing/Ampere/Ada/Blackwell GPUs.
+# Windows uses GyanD/codexffmpeg 8.1.2 full_build (GnuTLS TLS backend + stable 8.1 NVENC SDK 13.0)
+# rather than BtbN Schannel/nightly builds; Linux uses BtbN stable n8.1 (NVENC SDK 13.0, driver >= 570).
 DEPENDENCY_URLS_WIN64: Dict[str, str] = {
     "yt-dlp": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
-    "ffmpeg": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip",
+    "ffmpeg": "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-full_build.zip",
     "deno": "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
     "face_landmarker": (
         "https://storage.googleapis.com/mediapipe-models/"
@@ -59,8 +59,8 @@ MIN_FACE_LANDMARKER_BYTES = 100_000  # Official float16 model is ~3.7 MB
 
 DEFAULT_REPLIZ_BASE_URL = "https://api.repliz.com/public"
 
-DEFAULT_CLIP_PADDING_BEFORE = 1.0
-DEFAULT_CLIP_PADDING_AFTER = 1.0
+DEFAULT_CLIP_PADDING_BEFORE = 1.5
+DEFAULT_CLIP_PADDING_AFTER = 2.5
 
 
 def get_app_data_dir() -> Path:

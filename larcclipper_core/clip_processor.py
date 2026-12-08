@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
+import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -13,6 +16,7 @@ from .constants import (
     ASPECT_DIMENSIONS,
     DEFAULT_CLIP_PADDING_AFTER,
     DEFAULT_CLIP_PADDING_BEFORE,
+    SUBPROCESS_FLAGS,
 )
 from .gpu import detect_gpu
 from .helpers import (
@@ -64,17 +68,166 @@ def compute_padded_window(
     return round(s, 3), round(e, 3)
 
 
+_DOWNLOAD_HEARTBEAT_INTERVAL_SEC = 15.0
+_CACHED_FULL_VIDEO_MIN_BYTES = 10_000
+_PCT_RE = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
+_HTTP_403_RE = re.compile(
+    r"(?:http(?:\s+error)?\s+403|403\s*:?\s*forbidden|status\s+code\s+403)",
+    re.IGNORECASE,
+)
+_ONLINE_SEGMENT_FORMAT = (
+    "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[acodec^=mp4a]/"
+    "bestvideo[height<=1080][vcodec^=avc1]+bestaudio/"
+    "bestvideo[height<=1080]+bestaudio/"
+    "best[height<=1080]/best"
+)
+
+
+def _cut_local_segment(
+    ffmpeg: Path,
+    source_path: Path,
+    start_sec: float,
+    end_sec: float,
+    dest_path: Path,
+    *,
+    on_log: Optional[LogFn] = None,
+    source_label: str = "local source",
+) -> Path:
+    """Cut a time window from a local or cached MP4 file using FFmpeg."""
+    duration = max(1.0, end_sec - start_sec)
+    if on_log:
+        on_log(f"Cutting {source_label} [{start_sec:.1f}s -> {end_sec:.1f}s]...")
+    proc = run_hidden(
+        [
+            str(ffmpeg),
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            f"{start_sec:.3f}",
+            "-i",
+            str(source_path),
+            "-t",
+            f"{duration:.3f}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            str(dest_path),
+        ],
+        timeout=300.0,
+    )
+    if proc.returncode != 0 or not dest_path.is_file():
+        raise RuntimeError(
+            f"Failed cutting {source_label}: {(proc.stderr or proc.stdout or '')[:240]}"
+        )
+    return dest_path
+
+
+def _run_ytdlp_streaming(
+    cmd: List[str],
+    *,
+    bin_dir: Optional[str | Path] = None,
+    timeout: float = 600.0,
+    heartbeat_noun: str = "segment",
+    stage_label: str = "Downloading segment",
+    on_log: Optional[LogFn] = None,
+    on_progress: Optional[Callable[[float, str], None]] = None,
+) -> Tuple[int, List[str]]:
+    """Run yt-dlp via Popen, streaming [download] progress and emitting 15s heartbeats."""
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=build_ytdlp_base_env(bin_dir),
+        creationflags=SUBPROCESS_FLAGS,
+    )
+
+    lines: List[str] = []
+    last_pct = [0.0]
+    start_time = time.monotonic()
+    stop_event = threading.Event()
+
+    def _kill_proc() -> None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    def _heartbeat() -> None:
+        while not stop_event.wait(_DOWNLOAD_HEARTBEAT_INTERVAL_SEC):
+            elapsed = int(round(time.monotonic() - start_time))
+            msg = f"Still downloading {heartbeat_noun}... {elapsed}s elapsed"
+            if on_log:
+                on_log(msg)
+            if on_progress:
+                on_progress(last_pct[0], msg)
+
+    hb_thread = threading.Thread(target=_heartbeat, daemon=True)
+    hb_thread.start()
+    watchdog = threading.Timer(timeout, _kill_proc)
+    watchdog.daemon = True
+    watchdog.start()
+
+    try:
+        if proc.stdout is not None:
+            for line in proc.stdout:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                lines.append(stripped)
+                if len(lines) > 100:
+                    lines.pop(0)
+                match = _PCT_RE.search(stripped)
+                if match:
+                    pct = max(0.0, min(100.0, float(match.group(1))))
+                    last_pct[0] = pct
+                    if on_progress:
+                        on_progress(round(pct, 1), f"{stage_label} ({pct:.1f}%)...")
+        ret = proc.wait(timeout=timeout)
+    except Exception:
+        _kill_proc()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        raise
+    finally:
+        watchdog.cancel()
+        stop_event.set()
+        hb_thread.join(timeout=1.0)
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+    return ret, lines
+
+
 def _acquire_clip_segment(
     source_url: str,
     start_sec: float,
     end_sec: float,
     dest_path: Path,
     *,
+    session_dir: Optional[Path] = None,
     bin_dir: Optional[str | Path] = None,
     cookies_path: Optional[str | Path] = None,
     on_log: Optional[LogFn] = None,
+    on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> Path:
-    """Download a precise high-quality segment via yt-dlp or cut from a local source video."""
+    """Download a precise high-quality segment via yt-dlp (with cached fallback) or cut locally."""
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg = resolve_managed_binary("ffmpeg", bin_dir)
     if ffmpeg is None:
@@ -82,63 +235,62 @@ def _acquire_clip_segment(
 
     # Local video source -> direct fast FFmpeg cut
     if not source_url.startswith(("http://", "https://")) and Path(source_url).is_file():
-        duration = max(1.0, end_sec - start_sec)
-        if on_log:
-            on_log(f"Cutting local source [{start_sec:.1f}s -> {end_sec:.1f}s]...")
-        proc = run_hidden(
-            [
-                str(ffmpeg),
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-ss",
-                f"{start_sec:.3f}",
-                "-i",
-                str(source_url),
-                "-t",
-                f"{duration:.3f}",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "18",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                str(dest_path),
-            ],
-            timeout=300.0,
+        if on_progress:
+            on_progress(15.0, "Cutting local source segment...")
+        out = _cut_local_segment(
+            ffmpeg,
+            Path(source_url),
+            start_sec,
+            end_sec,
+            dest_path,
+            on_log=on_log,
+            source_label="local source",
         )
-        if proc.returncode != 0 or not dest_path.is_file():
-            raise RuntimeError(f"Failed cutting local segment: {(proc.stderr or '')[:240]}")
-        return dest_path
+        if on_progress:
+            on_progress(100.0, "Local segment ready")
+        return out
 
-    # Online source -> yt-dlp --download-sections
+    # Reuse cached full video if a prior fallback downloaded it in this session
+    sdir = Path(session_dir) if session_dir is not None else dest_path.parent
+    cached_full = sdir / "source_full.mp4"
+    if cached_full.is_file() and cached_full.stat().st_size > _CACHED_FULL_VIDEO_MIN_BYTES:
+        if on_progress:
+            on_progress(30.0, "Cutting segment from cached session video...")
+        out = _cut_local_segment(
+            ffmpeg,
+            cached_full,
+            start_sec,
+            end_sec,
+            dest_path,
+            on_log=on_log,
+            source_label="cached session video",
+        )
+        if on_progress:
+            on_progress(100.0, "Segment ready")
+        return out
+
+    # Online source -> yt-dlp --download-sections (preferring avc1 H.264)
     ytdlp = resolve_managed_binary("yt-dlp", bin_dir)
     if ytdlp is None:
         raise RuntimeError("yt-dlp is not installed. Download it in Settings -> Dependencies.")
 
     if on_log:
         on_log(f"Downloading HD segment [{start_sec:.1f}s -> {end_sec:.1f}s] via yt-dlp...")
+    if on_progress:
+        on_progress(5.0, "Starting segment download...")
 
+    common_args = build_ytdlp_common_args(bin_dir=bin_dir, cookies_path=cookies_path)
     section = f"*{start_sec:.2f}-{end_sec:.2f}"
-    fmt = (
-        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/"
-        "bestvideo[height<=1080]+bestaudio/"
-        "best[height<=1080]/best"
-    )
-    cmd = [
+    primary_cmd = [
         str(ytdlp),
-        *build_ytdlp_common_args(bin_dir=bin_dir, cookies_path=cookies_path),
+        *common_args,
         "--no-playlist",
+        "--newline",
         "--download-sections",
         section,
         "--force-keyframes-at-cuts",
         "-f",
-        fmt,
+        _ONLINE_SEGMENT_FORMAT,
         "--merge-output-format",
         "mp4",
         "-o",
@@ -146,11 +298,87 @@ def _acquire_clip_segment(
         "--",
         source_url,
     ]
-    proc = run_hidden(cmd, env=build_ytdlp_base_env(bin_dir), timeout=600.0)
-    if proc.returncode != 0 or not dest_path.is_file():
-        err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-        raise RuntimeError(f"Segment download failed: {err[:300]}")
-    return dest_path
+    ret, lines = _run_ytdlp_streaming(
+        primary_cmd,
+        bin_dir=bin_dir,
+        timeout=600.0,
+        heartbeat_noun="segment",
+        stage_label="Downloading segment",
+        on_log=on_log,
+        on_progress=on_progress,
+    )
+    if ret == 0 and dest_path.is_file() and dest_path.stat().st_size > 0:
+        if on_progress:
+            on_progress(100.0, "Segment downloaded")
+        return dest_path
+
+    combined_err = "\n".join(lines)
+    if _HTTP_403_RE.search(combined_err):
+        raise RuntimeError(
+            "Segment download failed with HTTP 403 (Forbidden). "
+            "Your YouTube cookies may be expired or blocked — refresh cookies.txt in Settings and try again."
+        )
+
+    # Non-403 failure on --download-sections -> retry once downloading full video to session cache
+    dest_path.unlink(missing_ok=True)
+    if cached_full.is_file() and cached_full.stat().st_size <= _CACHED_FULL_VIDEO_MIN_BYTES:
+        cached_full.unlink(missing_ok=True)
+
+    tail = " | ".join(lines[-4:]) if lines else f"exit {ret}"
+    if on_log:
+        on_log(
+            f"Segment download failed ({tail[:180]}); downloading full video to session cache for local cut..."
+        )
+    if on_progress:
+        on_progress(5.0, "Retrying with full-video session cache...")
+
+    cached_full.parent.mkdir(parents=True, exist_ok=True)
+    fallback_cmd = [
+        str(ytdlp),
+        *common_args,
+        "--no-playlist",
+        "--newline",
+        "-f",
+        _ONLINE_SEGMENT_FORMAT,
+        "--merge-output-format",
+        "mp4",
+        "-o",
+        str(cached_full),
+        "--",
+        source_url,
+    ]
+    fb_ret, fb_lines = _run_ytdlp_streaming(
+        fallback_cmd,
+        bin_dir=bin_dir,
+        timeout=900.0,
+        heartbeat_noun="full video",
+        stage_label="Downloading full video",
+        on_log=on_log,
+        on_progress=on_progress,
+    )
+    if fb_ret != 0 or not cached_full.is_file() or cached_full.stat().st_size == 0:
+        cached_full.unlink(missing_ok=True)
+        fb_combined = "\n".join(fb_lines)
+        if _HTTP_403_RE.search(fb_combined):
+            raise RuntimeError(
+                "Full video download failed with HTTP 403 (Forbidden). "
+                "Your YouTube cookies may be expired or blocked — refresh cookies.txt in Settings and try again."
+            )
+        fb_tail = " | ".join(fb_lines[-4:]) if fb_lines else f"exit {fb_ret}"
+        raise RuntimeError(f"Segment download failed: {fb_tail[:300]}")
+
+    out = _cut_local_segment(
+        ffmpeg,
+        cached_full,
+        start_sec,
+        end_sec,
+        dest_path,
+        on_log=on_log,
+        source_label="cached full video",
+    )
+    if on_progress:
+        on_progress(100.0, "Segment ready")
+    return out
 
 
 def process_selected_highlights(
@@ -292,14 +520,22 @@ def process_selected_highlights(
 
         try:
             raw_seg = clip_dir / "source_segment.mp4"
+
+            def _on_acquire_progress(dl_pct: float, dl_msg: str) -> None:
+                if on_progress:
+                    mapped = round(5.0 + max(0.0, min(100.0, float(dl_pct))) * 0.28, 1)
+                    on_progress(clip_id, idx, total, mapped, "downloading", f"[{idx}/{total}] {dl_msg}")
+
             _acquire_clip_segment(
                 source_url,
                 win_start,
                 win_end,
                 raw_seg,
+                session_dir=sdir,
                 bin_dir=bin_dir,
                 cookies_path=cookies_path,
                 on_log=on_log,
+                on_progress=_on_acquire_progress if on_progress else None,
             )
 
             if on_progress:

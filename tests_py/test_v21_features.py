@@ -180,13 +180,14 @@ def test_sidecar_self_check_verifies_mediapipe_and_core_modules():
 
 
 def test_ffmpeg_download_url_uses_stable_n81_for_nvenc_compatibility():
-    """Managed FFmpeg must use stable n8.1 (NVENC SDK 13.0) rather than nightly master (SDK 13.1/610+)."""
+    """Managed FFmpeg must use stable 8.1 (Windows GyanD GnuTLS 8.1.x / Linux BtbN n8.1) rather than nightly master."""
     from larcclipper_core import constants
 
     win_url = constants.DEPENDENCY_URLS_WIN64["ffmpeg"]
     linux_url = constants.DEPENDENCY_URLS_LINUX["ffmpeg"]
     assert "master" not in win_url.lower()
-    assert "n8.1" in win_url
+    assert "codexffmpeg" in win_url
+    assert "8.1." in win_url
     assert "master" not in linux_url.lower()
     assert "n8.1" in linux_url
 
