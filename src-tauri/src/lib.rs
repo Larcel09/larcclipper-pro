@@ -263,7 +263,7 @@ mod tauri_commands {
     use crate::config_store::{
         self, app_data_dir, app_exe_dir, config_file_path, default_binaries_dir,
         default_sessions_dir, load_config, patch_config_value, save_config, AppConfig,
-        SecretStatus,
+        BrandKitRecord, SecretStatus,
     };
     use crate::ipc_helpers::{
         inject_ai_secrets_with_stored, inject_repliz_secrets_with_stored, merge_common_paths,
@@ -292,7 +292,10 @@ mod tauri_commands {
     }
 
     #[tauri::command]
-    pub fn save_app_config(config: AppConfig) -> Result<AppConfig, String> {
+    pub fn save_app_config(mut config: AppConfig) -> Result<AppConfig, String> {
+        if config.schema_version == 0 {
+            config.schema_version = config_store::CONFIG_SCHEMA_VERSION;
+        }
         save_config(&config)?;
         Ok(config)
     }
@@ -387,6 +390,34 @@ mod tauri_commands {
     }
 
     #[tauri::command]
+    pub async fn save_session_highlights_fast(
+        session_dir: String,
+        highlights: Vec<Value>,
+    ) -> Result<Value, String> {
+        let root = load_config().effective_sessions_dir();
+        tokio::task::spawn_blocking(move || {
+            sessions::save_session_highlights_fast(&session_dir, highlights, &root)
+        })
+        .await
+        .map_err(|e| format!("Session save task failed: {e}"))?
+    }
+
+    #[tauri::command]
+    pub fn load_brand_kits() -> Result<Vec<BrandKitRecord>, String> {
+        Ok(config_store::load_brand_kits())
+    }
+
+    #[tauri::command]
+    pub fn save_brand_kit(kit: BrandKitRecord) -> Result<Vec<BrandKitRecord>, String> {
+        config_store::save_brand_kit(kit)
+    }
+
+    #[tauri::command]
+    pub fn delete_brand_kit(id: String) -> Result<Vec<BrandKitRecord>, String> {
+        config_store::delete_brand_kit(&id)
+    }
+
+    #[tauri::command]
     pub async fn list_clips_fast() -> Result<Value, String> {
         let root = load_config().effective_sessions_dir();
         tokio::task::spawn_blocking(move || sessions::list_clips_fast(&root))
@@ -444,7 +475,11 @@ mod tauri_commands {
                 open_path_in_explorer,
                 list_sessions_fast,
                 load_session_fast,
+                save_session_highlights_fast,
                 list_clips_fast,
+                load_brand_kits,
+                save_brand_kit,
+                delete_brand_kit,
                 reset_binaries_dir,
             ])
             .run(tauri::generate_context!());

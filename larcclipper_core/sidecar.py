@@ -275,10 +275,11 @@ def dispatch_command(
             on_progress=lambda pct, msg: progress(pct, msg, "proxy"),
             on_log=log,
         )
-        if sdata:
-            sdata["proxy_path"] = res["proxy_path"]
-            sdata["thumbs"] = res.get("thumbs") or []
-            session.save_session_data(sdir, sdata)
+        latest_sdata = session.load_session_data(sdir) or sdata
+        if latest_sdata:
+            latest_sdata["proxy_path"] = res["proxy_path"]
+            latest_sdata["thumbs"] = res.get("thumbs") or []
+            session.save_session_data(sdir, latest_sdata)
         return res
 
     if cmd == "process_selected_highlights":
@@ -396,6 +397,30 @@ def dispatch_command(
                 sessions_root=p.get("sessions_dir") or None,
             )
         }
+
+    if cmd == "save_session_highlights":
+        raw_sdir = str(p.get("session_dir") or "").strip()
+        if not raw_sdir:
+            raise ValueError("session_dir is required.")
+        highlights = p.get("highlights")
+        if not isinstance(highlights, list):
+            raise ValueError("highlights must be a list.")
+        updated = session.save_session_highlights(
+            raw_sdir,
+            highlights,
+            sessions_root=p.get("sessions_dir") or None,
+        )
+        return {
+            "saved": True,
+            "session_dir": updated.get("session_dir", raw_sdir),
+            "highlight_count": len(updated.get("highlights") or []),
+            "updated_at": updated.get("updated_at"),
+        }
+
+    if cmd == "list_fonts":
+        from . import fonts
+
+        return {"fonts": fonts.list_bundled_fonts()}
 
     if cmd == "list_clips":
         return {"clips": session.list_all_clips(p.get("sessions_dir") or None)}

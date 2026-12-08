@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_STYLE_GLOBAL, normalizeCaptionPresetId, normalizeHookStyleId } from '@/lib/defaults';
-import { mapStyleToPythonOptions } from '@/services/api';
+import { mapStyleToPythonOptions, studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 import type { CaptionPresetId, ClipItem, Highlight, HookStyleId, RenderJob } from '@/types/domain';
 
@@ -362,6 +362,187 @@ describe('useStudioStore — Clean Boot & Studio Workflows', () => {
       expect(styleCss).toMatch(/\.preview-video-main\.is-blur-fg\s*\{[^}]*object-fit:\s*contain;[^}]*background:\s*transparent;/);
       expect(styleScreenSrc).toContain("const isLetterbox = effectiveMode === 'center_black';");
       expect(styleScreenSrc).toContain("const isBlurFg = effectiveMode === 'center_blur';");
+    });
+
+    it('uses v0.4.0 default clip padding (1.5s before / 2.5s after)', () => {
+      const s = useStudioStore.getState();
+      expect(s.clipPaddingBefore).toBe(1.5);
+      expect(s.clipPaddingAfter).toBe(2.5);
+    });
+  });
+
+  describe('Task 8 persistence: saveSessionHighlights, debounced trim auto-save & AppData Brand Kits migration', () => {
+    const originalWindow = (globalThis as any).window;
+    const originalLocalStorage = (globalThis as any).localStorage;
+    let invokeMock: ReturnType<typeof vi.fn>;
+    let storageMap: Map<string, string>;
+
+    beforeEach(() => {
+      invokeMock = vi.fn();
+      storageMap = new Map<string, string>();
+      (globalThis as any).localStorage = {
+        getItem: (k: string) => storageMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storageMap.set(k, String(v));
+        },
+        removeItem: (k: string) => {
+          storageMap.delete(k);
+        },
+        clear: () => {
+          storageMap.clear();
+        }
+      };
+      (globalThis as any).window = {
+        ...(originalWindow || {}),
+        __TAURI_INTERNALS__: {
+          invoke: invokeMock,
+          convertFileSrc: (p: string) => `asset://localhost/${encodeURIComponent(p)}`
+        }
+      };
+    });
+
+    afterEach(() => {
+      if (originalWindow === undefined) {
+        delete (globalThis as any).window;
+      } else {
+        (globalThis as any).window = originalWindow;
+      }
+      if (originalLocalStorage === undefined) {
+        delete (globalThis as any).localStorage;
+      } else {
+        (globalThis as any).localStorage = originalLocalStorage;
+      }
+      vi.restoreAllMocks();
+    });
+
+    it('saveSessionHighlights invokes native save_session_highlights_fast with snake_case trim bounds and loadSession restores aiStartSec/aiEndSec', async () => {
+      invokeMock.mockResolvedValueOnce({ saved: true, highlight_count: 1 });
+
+      const edited: Highlight[] = [
+        {
+          ...TEST_HIGHLIGHTS[0],
+          startSec: 115,
+          endSec: 210,
+          aiStartSec: 120,
+          aiEndSec: 205,
+          selected: false
+        }
+      ];
+
+      await studioApi.saveSessionHighlights('C:/sessions/s1', edited);
+      expect(invokeMock).toHaveBeenCalledTimes(1);
+      expect(invokeMock.mock.calls[0][0]).toBe('save_session_highlights_fast');
+      expect(invokeMock.mock.calls[0][1]).toEqual({
+        sessionDir: 'C:/sessions/s1',
+        highlights: [
+          expect.objectContaining({
+            id: 'h1',
+            start_seconds: 115,
+            end_seconds: 210,
+            ai_start_seconds: 120,
+            ai_end_seconds: 205,
+            selected: false
+          })
+        ]
+      });
+
+      invokeMock.mockResolvedValueOnce({
+        session: {
+          session_id: 's1',
+          session_dir: 'C:/sessions/s1',
+          source_url: 'https://youtu.be/abc',
+          title: 'Demo',
+          duration: 300,
+          highlights: [
+            {
+              id: 'h1',
+              title: 'Sample Highlight One',
+              start_seconds: 115,
+              end_seconds: 210,
+              ai_start_seconds: 120,
+              ai_end_seconds: 205,
+              selected: false
+            }
+          ]
+        },
+        segments: [],
+        words: []
+      });
+      const loaded = await studioApi.loadSession('C:/sessions/s1');
+      expect(loaded.highlights[0].startSec).toBe(115);
+      expect(loaded.highlights[0].endSec).toBe(210);
+      expect(loaded.highlights[0].aiStartSec).toBe(120);
+      expect(loaded.highlights[0].aiEndSec).toBe(205);
+      expect(loaded.highlights[0].selected).toBe(false);
+    });
+
+    it('migrates legacy localStorage lc_brand_kits into AppData once via Rust commands and routes save/delete to AppData', async () => {
+      const legacyKit = {
+        id: 'bk_legacy',
+        name: 'Legacy Kit',
+        isDefault: true,
+        payloadJson: JSON.stringify({ id: 'bk_legacy', name: 'Legacy Kit', isDefault: true })
+      };
+      storageMap.set('lc_brand_kits', JSON.stringify([legacyKit]));
+
+      const diskState: typeof legacyKit[] = [];
+      invokeMock.mockImplementation(async (cmd: string, args?: any) => {
+        if (cmd === 'load_brand_kits') return [...diskState];
+        if (cmd === 'save_brand_kit') {
+          const idx = diskState.findIndex((k) => k.id === args.kit.id);
+          if (idx >= 0) diskState[idx] = args.kit;
+          else diskState.push(args.kit);
+          return [...diskState];
+        }
+        if (cmd === 'delete_brand_kit') {
+          const idx = diskState.findIndex((k) => k.id === args.id);
+          if (idx >= 0) diskState.splice(idx, 1);
+          return [...diskState];
+        }
+        return null;
+      });
+
+      const migrated = await studioApi.dbListBrandKits();
+      expect(migrated).toHaveLength(1);
+      expect(migrated[0].id).toBe('bk_legacy');
+      expect(invokeMock).toHaveBeenCalledWith('save_brand_kit', { kit: legacyKit }, undefined);
+
+      // Deleting migrated kit must NOT re-migrate it on subsequent load
+      await studioApi.dbDeleteBrandKit('bk_legacy');
+      expect(invokeMock).toHaveBeenCalledWith('delete_brand_kit', { id: 'bk_legacy' }, undefined);
+      const afterDelete = await studioApi.dbListBrandKits();
+      expect(afterDelete).toHaveLength(0);
+
+      // Saving a new kit routes directly to save_brand_kit
+      const newKit = {
+        id: 'bk_new',
+        name: 'Studio Kit',
+        isDefault: false,
+        payloadJson: JSON.stringify({ id: 'bk_new', name: 'Studio Kit', isDefault: false })
+      };
+      await studioApi.dbSaveBrandKit(newKit);
+      expect(invokeMock).toHaveBeenCalledWith('save_brand_kit', { kit: newKit }, undefined);
+      expect((await studioApi.dbListBrandKits()).map((k) => k.id)).toEqual(['bk_new']);
+    });
+
+    it('saveSessionHighlights rethrows root-escape errors without sidecar fallback', async () => {
+      invokeMock.mockRejectedValueOnce(
+        'Access denied: session_dir resolves outside configured sessions directory.'
+      );
+      await expect(
+        studioApi.saveSessionHighlights('C:/outside/evil', TEST_HIGHLIGHTS)
+      ).rejects.toContain('Access denied');
+      expect(invokeMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('wires 400ms debounced trim auto-save in HighlightsScreen with hydration/session-switch guard', () => {
+      const hlSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/screens/HighlightsScreen.tsx'),
+        'utf8'
+      );
+      expect(hlSrc).toContain('saveSessionHighlights');
+      expect(hlSrc).toContain('400');
+      expect(hlSrc).toContain('autoSaveSessionDirRef');
     });
   });
 });

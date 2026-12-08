@@ -3,9 +3,15 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::UNIX_EPOCH;
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
+
+fn session_write_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -734,6 +740,65 @@ pub fn load_session_fast(session_dir: &str, sessions_root: &Path) -> Result<Valu
     }))
 }
 
+pub fn save_session_highlights_fast(
+    session_dir: &str,
+    highlights: Vec<Value>,
+    sessions_root: &Path,
+) -> Result<Value, String> {
+    let _guard = session_write_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let (_canon_root, canon_session) = resolve_session_inside_root(session_dir, sessions_root)?;
+    let meta_path = canon_session.join("session_data.json");
+    if !meta_path.is_file() {
+        return Err(format!("Session not found: {session_dir}"));
+    }
+
+    let raw_meta = fs::read_to_string(&meta_path)
+        .map_err(|e| format!("Failed reading session_data.json: {e}"))?;
+    let mut data_map: Map<String, Value> = serde_json::from_str(&raw_meta)
+        .map_err(|e| format!("Invalid session_data.json: {e}"))?;
+    normalize_session_urls(&mut data_map);
+
+    if !data_map.contains_key("session_id") {
+        if let Some(name) = canon_session.file_name().and_then(|s| s.to_str()) {
+            data_map.insert("session_id".into(), Value::String(name.to_string()));
+        }
+    }
+    if !data_map.contains_key("session_dir") {
+        data_map.insert(
+            "session_dir".into(),
+            Value::String(session_dir.trim().to_string()),
+        );
+    }
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let highlight_count = highlights.len();
+    data_map.insert("highlights".into(), Value::Array(highlights));
+    data_map.insert("updated_at".into(), Value::Number(now_secs.into()));
+    if !data_map.contains_key("created_at") {
+        data_map.insert("created_at".into(), Value::Number(now_secs.into()));
+    }
+
+    let saved_dir = data_map
+        .get("session_dir")
+        .and_then(|v| v.as_str())
+        .unwrap_or(session_dir.trim())
+        .to_string();
+
+    let pretty = serde_json::to_string_pretty(&Value::Object(data_map))
+        .map_err(|e| format!("Failed serializing session_data.json: {e}"))?;
+    crate::config_store::atomic_write_text(&meta_path, &pretty)?;
+
+    Ok(json!({
+        "saved": true,
+        "session_dir": saved_dir,
+        "highlight_count": highlight_count,
+        "updated_at": now_secs,
+    }))
+}
+
 pub fn list_sessions_fast(sessions_root: &Path) -> Result<Value, String> {
     if !sessions_root.is_dir() {
         return Ok(json!({ "sessions": [] }));
@@ -1094,6 +1159,106 @@ mod tests {
         let listed_clips = list_clips_fast(&sessions_root).unwrap();
         assert_eq!(listed_clips["clips"].as_array().unwrap().len(), 1);
         assert_eq!(listed_clips["clips"][0]["reframe_mode"], "streamer_split");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn save_session_highlights_fast_updates_atomically_preserves_metadata_and_rejects_outside_root() {
+        let tmp = std::env::temp_dir().join(format!("larc_sess_save_{}", uuid::Uuid::new_v4()));
+        let sessions_root = tmp.join("sessions");
+        let sdir = sessions_root.join("20261208_trimfast");
+        let thumbs_dir = sdir.join("thumbs");
+        fs::create_dir_all(&thumbs_dir).unwrap();
+
+        let srt_path = sdir.join("subtitles.srt");
+        let json3_path = sdir.join("subtitles.json3");
+        let proxy_path = sdir.join("proxy.mp4");
+        let thumb_path = thumbs_dir.join("thumb_01.jpg");
+        fs::write(&srt_path, "1\n00:00:01,000 --> 00:00:03,000\nHi\n").unwrap();
+        fs::write(&json3_path, r#"{"events":[]}"#).unwrap();
+        fs::write(&proxy_path, b"proxy").unwrap();
+        fs::write(&thumb_path, b"jpg").unwrap();
+
+        let initial_session = serde_json::json!({
+            "session_id": "20261208_trimfast",
+            "session_dir": sdir.to_string_lossy(),
+            "video_id": "vid_fast_trim",
+            "source_url": "https://www.youtube.com/watch?v=vid_fast_trim",
+            "title": "Trim Fast Demo",
+            "srt_path": srt_path.to_string_lossy(),
+            "json3_path": json3_path.to_string_lossy(),
+            "proxy_path": proxy_path.to_string_lossy(),
+            "thumbs": [thumb_path.to_string_lossy()],
+            "highlights": [
+                {
+                    "id": "hl_1",
+                    "title": "Old",
+                    "start_seconds": 10.0,
+                    "end_seconds": 40.0
+                }
+            ]
+        });
+        fs::write(
+            sdir.join("session_data.json"),
+            serde_json::to_string_pretty(&initial_session).unwrap(),
+        )
+        .unwrap();
+
+        let updated = vec![serde_json::json!({
+            "id": "hl_1",
+            "title": "Trimmed Hook",
+            "start_seconds": 4.5,
+            "end_seconds": 44.5,
+            "ai_start_seconds": 10.0,
+            "ai_end_seconds": 40.0,
+            "selected": false
+        })];
+
+        let saved = save_session_highlights_fast(&sdir.to_string_lossy(), updated, &sessions_root)
+            .unwrap();
+        assert_eq!(saved["saved"], true);
+        assert_eq!(saved["highlight_count"], 1);
+
+        let reloaded = load_session_fast(&sdir.to_string_lossy(), &sessions_root).unwrap();
+        assert_eq!(reloaded["session"]["video_id"], "vid_fast_trim");
+        assert_eq!(reloaded["session"]["srt_path"], srt_path.to_string_lossy().as_ref());
+        assert_eq!(reloaded["session"]["json3_path"], json3_path.to_string_lossy().as_ref());
+        assert_eq!(reloaded["session"]["proxy_path"], proxy_path.to_string_lossy().as_ref());
+        assert_eq!(reloaded["session"]["thumbs"].as_array().unwrap().len(), 1);
+        assert_eq!(reloaded["session"]["highlights"][0]["title"], "Trimmed Hook");
+        assert_eq!(reloaded["session"]["highlights"][0]["start_seconds"], 4.5);
+        assert_eq!(reloaded["session"]["highlights"][0]["end_seconds"], 44.5);
+        assert_eq!(reloaded["session"]["highlights"][0]["selected"], false);
+
+        // No stray .tmp files left behind
+        let has_tmp = fs::read_dir(&sdir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().contains(".tmp"));
+        assert!(!has_tmp, "Stray temp file left in session directory");
+
+        // Outside sessions_root must be rejected
+        let outside = tmp.join("outside_write");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("session_data.json"), r#"{"video_id":"x","highlights":[]}"#).unwrap();
+        let err = save_session_highlights_fast(
+            &outside.to_string_lossy(),
+            vec![serde_json::json!({"id": "evil"})],
+            &sessions_root,
+        )
+        .unwrap_err();
+        assert!(err.to_lowercase().contains("access denied") || err.to_lowercase().contains("outside"));
+        let outside_raw = fs::read_to_string(outside.join("session_data.json")).unwrap();
+        assert!(outside_raw.contains(r#""highlights":[]"#));
+
+        // sessions_root itself must also be rejected
+        assert!(save_session_highlights_fast(
+            &sessions_root.to_string_lossy(),
+            vec![serde_json::json!({"id": "evil_root"})],
+            &sessions_root,
+        )
+        .is_err());
 
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -23,8 +23,9 @@ import { buildCaptionGroups, getActiveCaptionGroup } from '@/lib/captionEngine';
 import { buildTranscriptForHighlight } from '@/lib/defaults';
 import { copyOrDownloadExport, type ExportFormat } from '@/lib/exporters';
 import { fmtSec } from '@/lib/format';
-import { studioApi } from '@/services/api';
+import { serializeHighlightForSession, studioApi } from '@/services/api';
 import { useStudioStore, type StudioState } from '@/store/useStudioStore';
+import type { Highlight } from '@/types/domain';
 
 function DockHeatmapSvg({ points }: { points: number[] }) {
   const pathD = useMemo(() => {
@@ -78,8 +79,73 @@ export function HighlightsScreen() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const inFlightProxyDirRef = useRef<string | null>(null);
   const initialSeekKeyRef = useRef<string>('');
+  const autoSaveSessionDirRef = useRef<string>('');
+  const lastSavedHighlightsSigRef = useRef<string>('');
+  const pendingSaveRef = useRef<{ sessionDir: string; highlights: Highlight[] } | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [muted, setMuted] = useState(false);
+
+  // 400ms debounced auto-save for highlight trims/edits in desktop mode
+  // Skips initial mount hydration and session switches until the user actually edits highlights.
+  useEffect(() => {
+    if (!studioApi.isTauriRuntime()) return;
+    const targetDir = session.dir.trim();
+    if (!targetDir || highlights.length === 0) {
+      const pending = pendingSaveRef.current;
+      if (pending && pending.sessionDir !== targetDir) {
+        pendingSaveRef.current = null;
+        void studioApi.saveSessionHighlights(pending.sessionDir, pending.highlights).catch(() => {});
+      }
+      autoSaveSessionDirRef.current = targetDir;
+      lastSavedHighlightsSigRef.current = '';
+      pendingSaveRef.current = null;
+      return;
+    }
+
+    const sig = JSON.stringify(highlights.map(serializeHighlightForSession));
+    if (autoSaveSessionDirRef.current !== targetDir) {
+      const pending = pendingSaveRef.current;
+      if (pending && pending.sessionDir !== targetDir) {
+        pendingSaveRef.current = null;
+        void studioApi.saveSessionHighlights(pending.sessionDir, pending.highlights).catch(() => {});
+      }
+      autoSaveSessionDirRef.current = targetDir;
+      lastSavedHighlightsSigRef.current = sig;
+      pendingSaveRef.current = null;
+      return;
+    }
+
+    if (sig === lastSavedHighlightsSigRef.current) {
+      pendingSaveRef.current = null;
+      return;
+    }
+
+    pendingSaveRef.current = { sessionDir: targetDir, highlights };
+    const timer = window.setTimeout(() => {
+      pendingSaveRef.current = null;
+      lastSavedHighlightsSigRef.current = sig;
+      void studioApi.saveSessionHighlights(targetDir, highlights).catch(() => {
+        if (autoSaveSessionDirRef.current === targetDir && lastSavedHighlightsSigRef.current === sig) {
+          lastSavedHighlightsSigRef.current = '';
+        }
+      });
+    }, 400);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [session.dir, highlights]);
+
+  // Flush pending dirty highlight save if user navigates away before the 400ms debounce fires
+  useEffect(() => {
+    return () => {
+      const pending = pendingSaveRef.current;
+      pendingSaveRef.current = null;
+      if (pending && studioApi.isTauriRuntime()) {
+        void studioApi.saveSessionHighlights(pending.sessionDir, pending.highlights).catch(() => {});
+      }
+    };
+  }, []);
 
   // Auto-download lightweight 480p proxy video in desktop mode for real playable preview
   useEffect(() => {

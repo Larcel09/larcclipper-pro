@@ -200,7 +200,7 @@ export function App() {
             setSettingsPromptOverride(cfg.custom_highlight_prompt);
           }
           setGpuAccelerationEnabled(cfg.use_gpu !== false);
-          setClipPadding(cfg.clip_padding_before ?? 1.0, cfg.clip_padding_after ?? 1.0);
+          setClipPadding(cfg.clip_padding_before ?? 1.5, cfg.clip_padding_after ?? 2.5);
 
           const outFolder = cfg.sessions_dir?.trim() || runtimeInfo?.sessions_dir || '';
           if (outFolder) {

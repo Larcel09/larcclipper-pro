@@ -24,6 +24,7 @@ import { buildHighlightPrompt } from '@/lib/prompts';
  */
 
 export interface AppConfigDto {
+  schema_version?: number;
   onboarding_completed: boolean;
   language: string;
   theme: string;
@@ -341,8 +342,10 @@ function mapVideoMetadata(raw: Record<string, any>): VideoMetadataDto {
 }
 
 function mapHighlight(raw: Record<string, any>, idx: number): Highlight {
-  const startSec = Number(raw.start_seconds ?? 0);
-  const endSec = Number(raw.end_seconds ?? startSec + 60);
+  const startSec = Number(raw.start_seconds ?? raw.startSec ?? 0);
+  const endSec = Number(raw.end_seconds ?? raw.endSec ?? startSec + 60);
+  const aiStartSec = Number(raw.ai_start_seconds ?? raw.aiStartSec ?? startSec);
+  const aiEndSec = Number(raw.ai_end_seconds ?? raw.aiEndSec ?? endSec);
   const hook = String(raw.hook_text || raw.title || '');
   return {
     id: String(raw.id || `hl_${idx + 1}`),
@@ -350,14 +353,31 @@ function mapHighlight(raw: Record<string, any>, idx: number): Highlight {
     endSec,
     startTime: String(raw.start_time || fmtSec(Math.round(startSec))),
     endTime: String(raw.end_time || fmtSec(Math.round(endSec))),
-    aiStartSec: startSec,
-    aiEndSec: endSec,
+    aiStartSec,
+    aiEndSec,
     title: String(raw.title || `Clip ${idx + 1}`),
     description: String(raw.description || ''),
     virality_score: Number(raw.virality_score ?? 7),
     hook_text: hook,
     selected: raw.selected !== false,
     words: hook.split(/\s+/).filter(Boolean)
+  };
+}
+
+export function serializeHighlightForSession(h: Highlight): Record<string, unknown> {
+  return {
+    id: h.id,
+    title: h.title,
+    description: h.description,
+    hook_text: h.hook_text,
+    virality_score: h.virality_score,
+    start_seconds: h.startSec,
+    end_seconds: h.endSec,
+    start_time: h.startTime,
+    end_time: h.endTime,
+    ai_start_seconds: h.aiStartSec,
+    ai_end_seconds: h.aiEndSec,
+    selected: h.selected
   };
 }
 
@@ -914,8 +934,8 @@ export const studioApi = {
       encoder,
       mode: opts.mode ?? 'separate',
       quality: opts.quality ?? '1080p',
-      paddingBefore: opts.paddingBefore ?? 1.0,
-      paddingAfter: opts.paddingAfter ?? 1.0,
+      paddingBefore: opts.paddingBefore ?? 1.5,
+      paddingAfter: opts.paddingAfter ?? 2.5,
       filePrefix: opts.filePrefix ?? '',
       fileSuffix: opts.fileSuffix ?? '',
       outputFolder: opts.outputFolder ?? ''
@@ -1105,6 +1125,23 @@ export const studioApi = {
     };
   },
 
+  async saveSessionHighlights(sessionDir: string, highlights: Highlight[]): Promise<void> {
+    if (!hasTauri() || !sessionDir.trim()) return;
+    const payload = highlights.map(serializeHighlightForSession);
+    try {
+      await invoke('save_session_highlights_fast', { sessionDir, highlights: payload });
+    } catch (err) {
+      const msg = String(err).toLowerCase();
+      if (msg.includes('access denied') || msg.includes('outside')) {
+        throw err;
+      }
+      await sidecarCall('save_session_highlights', {
+        session_dir: sessionDir,
+        highlights: payload
+      });
+    }
+  },
+
   async listClips(): Promise<ClipItem[]> {
     if (!hasTauri()) return [];
     let raw: { clips?: any[] };
@@ -1214,22 +1251,78 @@ export const studioApi = {
   },
 
   async dbListBrandKits(): Promise<BrandKitRecordDto[]> {
+    const readLocalKits = (): BrandKitRecordDto[] => {
+      try {
+        const raw = safeLocalGet('lc_brand_kits');
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed)
+          ? parsed.filter(
+              (k): k is BrandKitRecordDto =>
+                Boolean(k) && typeof k.id === 'string' && k.id.trim().length > 0
+            )
+          : [];
+      } catch {
+        return [];
+      }
+    };
+
+    if (!hasTauri()) {
+      return readLocalKits();
+    }
+
     try {
-      const raw = safeLocalGet('lc_brand_kits');
-      return raw ? (JSON.parse(raw) as BrandKitRecordDto[]) : [];
+      let diskKits = await invoke<BrandKitRecordDto[]>('load_brand_kits');
+      if (!Array.isArray(diskKits)) diskKits = [];
+
+      // One-time auto-migration of legacy browser localStorage Brand Kits into AppData brand_kits.json
+      if (safeLocalGet('lc_brand_kits_migrated') !== 'true') {
+        const legacyKits = readLocalKits();
+        if (legacyKits.length > 0) {
+          const existingIds = new Set(diskKits.map((k) => k.id));
+          let hasDiskDefault = diskKits.some((k) => k.isDefault);
+          for (const legacy of legacyKits) {
+            if (!existingIds.has(legacy.id)) {
+              const kitToSave =
+                hasDiskDefault && legacy.isDefault ? { ...legacy, isDefault: false } : legacy;
+              const saved = await invoke<BrandKitRecordDto[]>('save_brand_kit', { kit: kitToSave });
+              if (Array.isArray(saved)) {
+                diskKits = saved;
+              } else {
+                diskKits = [...diskKits, kitToSave];
+              }
+              if (kitToSave.isDefault) hasDiskDefault = true;
+              existingIds.add(legacy.id);
+            }
+          }
+        }
+        safeLocalSet('lc_brand_kits_migrated', 'true');
+      }
+
+      return diskKits;
     } catch {
-      return [];
+      return readLocalKits();
     }
   },
 
   async dbSaveBrandKit(kit: BrandKitRecordDto): Promise<void> {
+    if (hasTauri()) {
+      await invoke<BrandKitRecordDto[]>('save_brand_kit', { kit });
+      return;
+    }
     const list = await this.dbListBrandKits();
     const exists = list.some((k) => k.id === kit.id);
-    const next = exists ? list.map((k) => (k.id === kit.id ? kit : k)) : [...list, kit];
+    const base = kit.isDefault
+      ? list.map((k) => (k.id === kit.id ? k : { ...k, isDefault: false }))
+      : list;
+    const next = exists ? base.map((k) => (k.id === kit.id ? kit : k)) : [...base, kit];
     safeLocalSet('lc_brand_kits', JSON.stringify(next));
   },
 
   async dbDeleteBrandKit(id: string): Promise<void> {
+    if (hasTauri()) {
+      await invoke<BrandKitRecordDto[]>('delete_brand_kit', { id });
+      return;
+    }
     const list = await this.dbListBrandKits();
     safeLocalSet('lc_brand_kits', JSON.stringify(list.filter((k) => k.id !== id)));
   },

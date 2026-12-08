@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -27,6 +29,25 @@ def create_session_dir(
     return sdir
 
 
+def _atomic_write_json(target: Path, payload: Dict[str, Any]) -> None:
+    """Atomically write JSON to ``target`` via a sibling temp file + fsync + ``os.replace``."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f".{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}"
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False)
+    try:
+        with tmp_path.open("w", encoding="utf-8") as fh:
+            fh.write(serialized)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def save_session_data(session_dir: str | Path, payload: Dict[str, Any]) -> Path:
     """Persist ``session_data.json`` inside a session directory."""
     sdir = Path(session_dir)
@@ -41,7 +62,7 @@ def save_session_data(session_dir: str | Path, payload: Dict[str, Any]) -> Path:
     data["updated_at"] = int(time.time())
     data.setdefault("created_at", data["updated_at"])
     target = sdir / "session_data.json"
-    target.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    _atomic_write_json(target, data)
     return target
 
 
@@ -138,9 +159,50 @@ def _is_within_root(target: Path, root: Optional[str | Path]) -> bool:
     if root is None:
         return True
     try:
-        return target.resolve().is_relative_to(Path(root).resolve())
+        resolved_target = target.resolve()
+        resolved_root = Path(root).resolve()
+        return resolved_target != resolved_root and resolved_target.is_relative_to(resolved_root)
     except (OSError, ValueError):
         return False
+
+
+def save_session_highlights(
+    session_dir: str | Path,
+    highlights: List[Dict[str, Any]],
+    sessions_root: Optional[str | Path] = None,
+) -> Dict[str, Any]:
+    """Atomically update ``highlights`` inside ``session_data.json`` while preserving all metadata."""
+    raw_dir = str(session_dir).strip()
+    if not raw_dir:
+        raise ValueError("session_dir is required.")
+    if not isinstance(highlights, list):
+        raise ValueError("highlights must be a list.")
+
+    target_dir = Path(raw_dir)
+    if not _is_within_root(target_dir, sessions_root):
+        raise PermissionError(
+            "Access denied: session_dir resolves outside configured sessions directory."
+        )
+    if not target_dir.is_dir():
+        raise FileNotFoundError(f"Session directory not found: {session_dir}")
+
+    existing = load_session_data(target_dir)
+    if not isinstance(existing, dict):
+        raise FileNotFoundError(f"Session not found: {session_dir}")
+
+    updated = dict(existing)
+    updated["highlights"] = list(highlights)
+    updated["updated_at"] = int(time.time())
+    updated.setdefault("session_id", target_dir.name)
+    updated.setdefault("session_dir", str(target_dir))
+    updated.setdefault("created_at", updated["updated_at"])
+    if updated.get("source_url") and not updated.get("url"):
+        updated["url"] = updated["source_url"]
+    elif updated.get("url") and not updated.get("source_url"):
+        updated["source_url"] = updated["url"]
+
+    _atomic_write_json(target_dir / "session_data.json", updated)
+    return updated
 
 
 def delete_clip(clip_dir: str | Path, sessions_root: Optional[str | Path] = None) -> bool:
