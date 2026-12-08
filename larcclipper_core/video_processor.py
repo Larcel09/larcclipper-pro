@@ -1,16 +1,16 @@
-"""FFmpeg video processing: all 5 reframe modes, compositing overlays/captions & GPU->CPU fallback."""
+"""FFmpeg video processing: all 6 reframe modes, compositing overlays/captions & GPU->CPU fallback."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .caption_generator import escape_ffmpeg_filter_path
 from .constants import ASPECT_DIMENSIONS
 from .gpu import get_video_encode_args
 from .helpers import resolve_managed_binary, run_hidden
-from .portrait import reframe_active_speaker
+from .portrait import detect_streamer_facecam, reframe_active_speaker
 from .watermark import overlay_xy_expr
 
 LogFn = Callable[[str], None]
@@ -116,45 +116,219 @@ def run_ffmpeg_with_fallback(
     raise RuntimeError(f"FFmpeg render failed: {last_err[:350]}")
 
 
-def _build_reframe_filter(reframe_mode: str, target_w: int, target_h: int) -> str:
-    """Build FFmpeg filter_complex string for non-MediaPipe reframe modes."""
+_CORNER_FACE_FALLBACK: Dict[str, Dict[str, float]] = {
+    "top-left": {"cx": 0.18, "cy": 0.24, "w": 0.14, "h": 0.22},
+    "top-right": {"cx": 0.82, "cy": 0.24, "w": 0.14, "h": 0.22},
+    "bottom-left": {"cx": 0.18, "cy": 0.76, "w": 0.14, "h": 0.22},
+    "bottom-right": {"cx": 0.82, "cy": 0.76, "w": 0.14, "h": 0.22},
+}
+
+
+def _fallback_facecam_box(facecam_corner: Optional[str]) -> Dict[str, float]:
+    key = (facecam_corner or "").strip().lower()
+    return _CORNER_FACE_FALLBACK.get(key, {"cx": 0.50, "cy": 0.36, "w": 0.18, "h": 0.28})
+
+
+def compute_facecam_crop_rect(
+    src_w: int,
+    src_h: int,
+    face: Dict[str, float],
+    target_aspect: float,
+) -> Tuple[int, int, int, int]:
+    """Compute clamped even ``(x, y, cw, ch)`` crop framing ``face`` with portrait headroom."""
+    sw = max(2, int(src_w))
+    sh = max(2, int(src_h))
+    aspect = max(0.1, float(target_aspect))
+
+    cx = max(0.0, min(1.0, float(face.get("cx", face.get("face_cx", 0.5)))))
+    cy = max(0.0, min(1.0, float(face.get("cy", face.get("face_cy", 0.45)))))
+    fw = max(0.04, min(0.95, float(face.get("w", face.get("face_w", 0.16)))))
+    fh = max(0.04, min(0.95, float(face.get("h", face.get("face_h", 0.24)))))
+
+    face_w_px = fw * sw
+    face_h_px = fh * sh
+    min_w = min(float(sw), max(64.0, sw * 0.20))
+
+    raw_w = max(face_w_px * 2.5, face_h_px * 2.0 * aspect, min_w)
+    raw_h = raw_w / aspect
+    if raw_w > sw:
+        raw_w = float(sw)
+        raw_h = raw_w / aspect
+    if raw_h > sh:
+        raw_h = float(sh)
+        raw_w = raw_h * aspect
+
+    max_even_w = max(2, sw & ~1)
+    max_even_h = max(2, sh & ~1)
+    cw = max(2, min(max_even_w, int(round(raw_w / 2.0)) * 2))
+    ch = max(2, min(max_even_h, int(round((cw / aspect) / 2.0)) * 2))
+    if ch == max_even_h and cw > int(round((ch * aspect) / 2.0)) * 2:
+        cw = max(2, min(max_even_w, int(round((ch * aspect) / 2.0)) * 2))
+
+    crop_cx = cx * sw
+    crop_cy = cy * sh - 0.08 * face_h_px
+    x = max(0, min(sw - cw, int(round(crop_cx - cw / 2.0))))
+    y = max(0, min(sh - ch, int(round(crop_cy - ch / 2.0))))
+    if sw - cw >= 2:
+        x = min(sw - cw, x & ~1)
+    if sh - ch >= 2:
+        y = min(sh - ch, y & ~1)
+    return x, y, cw, ch
+
+
+def compute_gameplay_crop_rect(
+    src_w: int,
+    src_h: int,
+    target_aspect: float,
+    *,
+    facecam_corner: Optional[str] = None,
+) -> Tuple[int, int, int, int]:
+    """Compute centered ``(x, y, cw, ch)`` gameplay crop with gentle edge bias away from facecam."""
+    sw = max(2, int(src_w))
+    sh = max(2, int(src_h))
+    aspect = max(0.1, float(target_aspect))
+    src_aspect = sw / sh
+    max_even_w = max(2, sw & ~1)
+    max_even_h = max(2, sh & ~1)
+
+    if src_aspect >= aspect:
+        ch = max_even_h
+        cw = max(2, min(max_even_w, int(round((ch * aspect) / 2.0)) * 2))
+    else:
+        cw = max_even_w
+        ch = max(2, min(max_even_h, int(round((cw / aspect) / 2.0)) * 2))
+
+    corner = (facecam_corner or "").strip().lower()
+    bias = 0.0
+    if "right" in corner:
+        bias = -0.06
+    elif "left" in corner:
+        bias = 0.06
+
+    cx_px = sw * (0.5 + bias)
+    x = max(0, min(sw - cw, int(round(cx_px - cw / 2.0))))
+    y = max(0, min(sh - ch, (sh - ch) // 2))
+    if sw - cw >= 2:
+        x = min(sw - cw, x & ~1)
+    if sh - ch >= 2:
+        y = min(sh - ch, y & ~1)
+    return x, y, cw, ch
+
+
+def _build_reframe_filter(
+    reframe_mode: str,
+    target_w: int,
+    target_h: int,
+    *,
+    src_w: int = 1920,
+    src_h: int = 1080,
+    facecam_corner: str = "bottom-right",
+    detected_layout: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Build FFmpeg filter_complex string for static/layout-aware reframe modes."""
+    tw = max(2, int(target_w) & ~1)
+    th = max(2, int(target_h) & ~1)
+    sw = max(2, int(src_w or 1920))
+    sh = max(2, int(src_h or 1080))
     mode = (reframe_mode or "center_blur").strip().lower()
+    if mode == "split_screen":
+        mode = "streamer_split"
+
+    if mode == "original":
+        ow = max(2, sw & ~1)
+        oh = max(2, sh & ~1)
+        return f"[0:v]scale={ow}:{oh},setsar=1[vout]"
+
+    if mode == "face_tracking":
+        return (
+            f"[0:v]scale={tw}:{th}:force_original_aspect_ratio=increase,"
+            f"crop={tw}:{th},setsar=1[vout]"
+        )
 
     if mode == "center_black":
         return (
-            f"[0:v]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
-            f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[vout]"
+            f"[0:v]scale={tw}:{th}:force_original_aspect_ratio=decrease,"
+            f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[vout]"
         )
 
-    if mode == "split_screen":
-        top_h = max(2, (target_h // 2) & ~1)
-        bot_h = max(2, (target_h - top_h) & ~1)
+    layout_info = detected_layout or {}
+    layout_kind = str(layout_info.get("layout") or "none").strip().lower()
+    corner = (facecam_corner or "bottom-right").strip().lower()
+
+    if mode == "streamer_split":
+        if layout_kind == "dual_host":
+            top_h = max(2, (th // 2) & ~1)
+            bot_h = max(2, (th - top_h) & ~1)
+            left_face = layout_info.get("left") or {"cx": 0.25, "cy": 0.42, "w": 0.16, "h": 0.25}
+            right_face = layout_info.get("right") or {"cx": 0.75, "cy": 0.42, "w": 0.16, "h": 0.25}
+            tx, ty, tcw, tch = compute_facecam_crop_rect(sw, sh, left_face, tw / top_h)
+            bx, by, bcw, bch = compute_facecam_crop_rect(sw, sh, right_face, tw / bot_h)
+        else:
+            top_h = max(2, int(th * 0.42) & ~1)
+            bot_h = max(2, (th - top_h) & ~1)
+            if layout_kind == "facecam":
+                detected_corner = str(layout_info.get("corner") or corner).strip().lower()
+                tx, ty, tcw, tch = compute_facecam_crop_rect(sw, sh, layout_info, tw / top_h)
+                bx, by, bcw, bch = compute_gameplay_crop_rect(
+                    sw, sh, tw / bot_h, facecam_corner=detected_corner
+                )
+            elif layout_kind == "center_single":
+                tx, ty, tcw, tch = compute_facecam_crop_rect(sw, sh, layout_info, tw / top_h)
+                bx, by, bcw, bch = compute_gameplay_crop_rect(sw, sh, tw / bot_h, facecam_corner=None)
+            else:
+                fallback_face = _fallback_facecam_box(corner)
+                tx, ty, tcw, tch = compute_facecam_crop_rect(sw, sh, fallback_face, tw / top_h)
+                bx, by, bcw, bch = compute_gameplay_crop_rect(sw, sh, tw / bot_h, facecam_corner=corner)
+
         return (
             f"[0:v]split=2[top_in][bot_in];"
-            f"[top_in]crop=iw/2:ih:0:0,scale={target_w}:{top_h}:force_original_aspect_ratio=increase,"
-            f"crop={target_w}:{top_h},setsar=1[top];"
-            f"[bot_in]crop=iw/2:ih:iw/2:0,scale={target_w}:{bot_h}:force_original_aspect_ratio=increase,"
-            f"crop={target_w}:{bot_h},setsar=1[bot];"
+            f"[top_in]crop={tcw}:{tch}:{tx}:{ty},scale={tw}:{top_h}:flags=lanczos,"
+            f"drawbox=x=0:y=ih-2:w=iw:h=2:color=0x111318@0.92:t=fill,setsar=1[top];"
+            f"[bot_in]crop={bcw}:{bch}:{bx}:{by},scale={tw}:{bot_h}:flags=lanczos,setsar=1[bot];"
             f"[top][bot]vstack=inputs=2[vout]"
         )
 
     if mode == "corner_pip":
-        pip_w = max(2, int(target_w * 0.34) & ~1)
-        pip_h = max(2, int(pip_w * 0.75) & ~1)
+        pip_w = max(2, int(tw * 0.32) & ~1)
+        pip_h = max(2, int(round(pip_w * 0.75)) & ~1)
+        if layout_kind in ("facecam", "center_single"):
+            pip_face = layout_info
+            gp_corner = str(layout_info.get("corner") or "").strip().lower() if layout_kind == "facecam" else None
+        elif layout_kind == "dual_host":
+            pip_face = layout_info.get("left") or _fallback_facecam_box(corner)
+            gp_corner = None
+        else:
+            pip_face = _fallback_facecam_box(corner)
+            gp_corner = None
+
+        gx, gy, gcw, gch = compute_gameplay_crop_rect(sw, sh, tw / th, facecam_corner=gp_corner)
+        px, py, pcw, pch = compute_facecam_crop_rect(sw, sh, pip_face, pip_w / pip_h)
+
+        top_y = "180" if th >= 900 else str(max(16, int(th * 0.12)))
+        bot_m = "340" if th >= 900 else str(max(16, int(th * 0.18)))
+        xy_map = {
+            "top-left": f"32:{top_y}",
+            "top-right": f"W-w-32:{top_y}",
+            "bottom-left": f"32:H-h-{bot_m}",
+            "bottom-right": f"W-w-32:H-h-{bot_m}",
+        }
+        overlay_xy = xy_map.get(corner, f"W-w-32:H-h-{bot_m}")
+
         return (
             f"[0:v]split=2[main_in][pip_in];"
-            f"[main_in]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-            f"crop={target_w}:{target_h},setsar=1[bg];"
-            f"[pip_in]crop=iw*0.42:ih*0.55:iw*0.56:ih*0.42,scale={pip_w}:{pip_h}[pip];"
-            f"[bg][pip]overlay=W-w-32:H-h-220[vout]"
+            f"[main_in]crop={gcw}:{gch}:{gx}:{gy},scale={tw}:{th}:flags=lanczos,setsar=1[bg];"
+            f"[pip_in]crop={pcw}:{pch}:{px}:{py},scale={pip_w}:{pip_h}:flags=lanczos,"
+            f"drawbox=x=0:y=0:w=iw:h=ih:color=0x111318@0.95:t=3,setsar=1[pip];"
+            f"[bg][pip]overlay={overlay_xy}[vout]"
         )
 
-    # Default: center_blur (blurred full-bleed background + crisp centered foreground)
+    # Default: center_blur (ambient darkened blur fill + crisp centered foreground)
+    blur_r = 24 if min(tw, th) >= 120 else max(2, min(tw, th) // 6)
     return (
         f"[0:v]split=2[bg_in][fg_in];"
-        f"[bg_in]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-        f"crop={target_w}:{target_h},boxblur=24:6,setsar=1[bg];"
-        f"[fg_in]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,setsar=1[fg];"
+        f"[bg_in]scale={tw}:{th}:force_original_aspect_ratio=increase,"
+        f"crop={tw}:{th},boxblur={blur_r}:6,eq=brightness=-0.10:saturation=0.90,setsar=1[bg];"
+        f"[fg_in]scale={tw}:{th}:force_original_aspect_ratio=decrease,setsar=1[fg];"
         f"[bg][fg]overlay=(W-w)/2:(H-h)/2[vout]"
     )
 
@@ -169,6 +343,9 @@ def reframe_video(
     encoder: str = "libx264",
     quality: str = "balanced",
     use_gpu: bool = True,
+    smoothing: float = 75.0,
+    auto_split_2: bool = False,
+    facecam_corner: str = "bottom-right",
     on_log: Optional[LogFn] = None,
     on_progress: Optional[ProgressFn] = None,
 ) -> Dict[str, Any]:
@@ -177,6 +354,19 @@ def reframe_video(
     dst = Path(output_path)
     info = probe_media_info(src, bin_dir=bin_dir)
     mode = (reframe_mode or "face_tracking").strip().lower()
+    if mode == "split_screen":
+        mode = "streamer_split"
+
+    if mode == "original":
+        if on_progress:
+            on_progress(100.0, "Preserving original 16:9 framing...")
+        return {
+            "output_path": str(src),
+            "encoder_used": "copy",
+            "tracker_engine": "original",
+            "width": int(info.get("width") or 1920),
+            "height": int(info.get("height") or 1080),
+        }
 
     if mode == "face_tracking":
         return reframe_active_speaker(
@@ -188,6 +378,8 @@ def reframe_video(
             encoder=encoder,
             quality=quality,
             use_gpu=use_gpu,
+            smoothing=smoothing,
+            auto_split_2=auto_split_2,
             on_log=on_log,
             on_progress=on_progress,
         )
@@ -196,11 +388,31 @@ def reframe_video(
     if ffmpeg is None:
         raise RuntimeError("FFmpeg is not installed. Download it in Settings -> Dependencies.")
 
+    detected_layout: Optional[Dict[str, Any]] = None
+    if mode in ("streamer_split", "corner_pip"):
+        if on_progress:
+            on_progress(15.0, "Detecting facecam and framing layout...")
+        detected_layout = detect_streamer_facecam(src, bin_dir=bin_dir)
+        if on_log and detected_layout:
+            corner_msg = f" ({detected_layout.get('corner')})" if detected_layout.get("corner") else ""
+            on_log(f"Auto layout detected ({mode}): {detected_layout.get('layout', 'none')}{corner_msg}")
+
     target_w, target_h = ASPECT_DIMENSIONS.get(aspect_ratio, (1080, 1920))
-    fgraph = _build_reframe_filter(mode, target_w, target_h)
+    fgraph = _build_reframe_filter(
+        mode,
+        target_w,
+        target_h,
+        src_w=int(info.get("width") or 1920),
+        src_h=int(info.get("height") or 1080),
+        facecam_corner=facecam_corner,
+        detected_layout=detected_layout,
+    )
     args = ["-i", str(src), "-filter_complex", fgraph, "-map", "[vout]"]
     if info["has_audio"]:
         args.extend(["-map", "0:a:0?"])
+
+    if on_progress:
+        on_progress(45.0, f"Encoding reframed video ({mode})...")
 
     enc_used = run_ffmpeg_with_fallback(
         ffmpeg,
@@ -212,6 +424,8 @@ def reframe_video(
         use_gpu=use_gpu,
         on_log=on_log,
     )
+    if on_progress:
+        on_progress(100.0, "Reframing complete.")
     return {
         "output_path": str(dst),
         "encoder_used": enc_used,

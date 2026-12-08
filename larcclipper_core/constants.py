@@ -30,8 +30,9 @@ REFRAME_MODES = (
     "face_tracking",
     "center_blur",
     "center_black",
-    "split_screen",
+    "streamer_split",
     "corner_pip",
+    "original",
 )
 
 # Official dependency download URLs (all direct upstream, zero third-party proxies)

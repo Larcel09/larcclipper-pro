@@ -20,7 +20,6 @@ import type {
   ReplizAccount,
   SettingsSection,
   SourceTab,
-  SpeakerPreset,
   StyleConfig,
   ThemeId,
   ToastItem,
@@ -201,7 +200,6 @@ export interface StudioState {
   setHighlightTime: (id: string, field: 'startSec' | 'endSec', valueSec: number) => void;
   applyTrimmerPreset: (id: string, preset: StudioState['hlFilter']['trimmerPreset']) => void;
   updateHighlightField: (id: string, field: 'title' | 'description' | 'hook_text', val: string) => void;
-  setHighlightSpeaker: (id: string, speaker: SpeakerPreset) => void;
 
   setStyleScope: (scope: 'all' | 'one') => void;
   setStyleTab: (tab: StudioState['styleTab']) => void;
@@ -641,11 +639,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   updateHighlightField: (id, field, val) =>
     set((s) => ({
       highlights: s.highlights.map((h) => (h.id === id ? { ...h, [field]: val } : h))
-    })),
-
-  setHighlightSpeaker: (id, speaker) =>
-    set((s) => ({
-      highlights: s.highlights.map((h) => (h.id === id ? { ...h, speakerPreset: speaker } : h))
     })),
 
   setStyleScope: (scope) => set({ styleScope: scope }),

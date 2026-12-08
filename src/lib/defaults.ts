@@ -38,7 +38,6 @@ export const DEFAULT_STYLE_GLOBAL: StyleConfig = {
   reframeMode: 'speaker',
   smoothing: 75,
   autoSplit2: true,
-  speakerKeyframes: [],
   facecamCorner: 'bottom-right',
   captionPreset: 'viral_pop',
   captionFont: 'Plus Jakarta Sans',

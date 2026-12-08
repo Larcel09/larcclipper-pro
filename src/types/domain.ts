@@ -31,8 +31,7 @@ export type RangeMode = 'full' | 'custom';
 export type OutputLang = 'auto' | 'id' | 'en';
 
 export type AspectRatio = '9:16' | '1:1' | '4:5' | '4:3' | '16:9-lb' | '16:9';
-export type ReframeMode = 'speaker' | 'center_blur' | 'center_black' | 'split' | 'pip';
-export type SpeakerPreset = 'a' | 'b' | 'dual';
+export type ReframeMode = 'speaker' | 'center_blur' | 'center_black' | 'split' | 'pip' | 'original';
 export type CaptionPresetId =
   | 'viral_pop'
   | 'beast_punch'
@@ -71,7 +70,6 @@ export interface Highlight {
   virality_score: number;
   hook_text: string;
   selected: boolean;
-  speakerPreset: SpeakerPreset;
   words: string[];
 }
 
@@ -91,17 +89,11 @@ export interface SubtitleTrack {
   hasJson3: boolean;
 }
 
-export interface SpeakerKeyframe {
-  t: string;
-  speaker: SpeakerPreset;
-}
-
 export interface StyleConfig {
   ratio: AspectRatio;
   reframeMode: ReframeMode;
   smoothing: number;
   autoSplit2: boolean;
-  speakerKeyframes: SpeakerKeyframe[];
   facecamCorner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
   captionPreset: CaptionPresetId;
   captionFont: string;

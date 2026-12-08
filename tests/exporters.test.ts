@@ -22,7 +22,6 @@ const SAMPLE: Highlight[] = [
     virality_score: 9,
     hook_text: "Nadia: 'Kalau lu pinjam di awal, lu kerja buat bank!'",
     selected: true,
-    speakerPreset: 'dual',
     words: ['Kalau', 'lu', 'pinjam']
   },
   {
@@ -38,7 +37,6 @@ const SAMPLE: Highlight[] = [
     virality_score: 9,
     hook_text: "Raka: 'Gue terlalu percaya diri'",
     selected: true,
-    speakerPreset: 'a',
     words: ['Gue', 'terlalu', 'percaya']
   }
 ];

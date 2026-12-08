@@ -75,7 +75,6 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
         virality_score: 9,
         hook_text: 'Hook 1',
         selected: true,
-        speakerPreset: 'a',
         words: ['Hook', '1']
       },
       {
@@ -91,7 +90,6 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
         virality_score: 8,
         hook_text: 'Hook 2',
         selected: true,
-        speakerPreset: 'b',
         words: ['Hook', '2']
       }
     ];
@@ -281,7 +279,6 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
           virality_score: 8,
           hook_text: 'Hook',
           selected: true,
-          speakerPreset: 'a',
           words: ['Hook']
         }
       ]
@@ -316,7 +313,6 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
       virality_score: 8,
       hook_text: 'Audio',
       selected: true,
-      speakerPreset: 'a',
       words: ['Audio']
     };
 
@@ -428,5 +424,79 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     const report = await studioApi.detectGpuReport();
     expect(report?.encoders.map((e) => e.id)).toEqual(['nvenc', 'cpu']);
     expect(report?.recommendedCodec).toBe('h264_nvenc');
+  });
+
+  it('maps all 6 reframe modes (original, streamer_split, corner_pip + facecamCorner) and removes manual speaker override', async () => {
+    invokeMock.mockResolvedValue({
+      session_dir: 'C:/sessions/s1',
+      rendered: [],
+      failed: [],
+      total_requested: 1,
+      total_completed: 0
+    });
+
+    const hl: Highlight = {
+      id: 'hl_reframe',
+      startSec: 0,
+      endSec: 25,
+      startTime: '00:00:00,000',
+      endTime: '00:00:25,000',
+      aiStartSec: 0,
+      aiEndSec: 25,
+      title: 'Reframe Test',
+      description: '',
+      virality_score: 8,
+      hook_text: 'Reframe',
+      selected: true,
+      words: ['Reframe']
+    };
+
+    await studioApi.startBatchRender([hl], 'cpu', {
+      sessionDir: 'C:/sessions/s1',
+      sourceUrlOrPath: 'C:/video.mp4',
+      styleGlobal: {
+        ...DEFAULT_STYLE_GLOBAL,
+        reframeMode: 'split',
+        smoothing: 60,
+        autoSplit2: true
+      }
+    });
+    expect(invokeMock.mock.calls[0][1].params.options.reframe_mode).toBe('streamer_split');
+    expect(invokeMock.mock.calls[0][1].params.options.smoothing).toBe(60);
+    expect(invokeMock.mock.calls[0][1].params.options.auto_split_2).toBe(true);
+
+    await studioApi.startBatchRender([hl], 'cpu', {
+      sessionDir: 'C:/sessions/s1',
+      sourceUrlOrPath: 'C:/video.mp4',
+      styleGlobal: {
+        ...DEFAULT_STYLE_GLOBAL,
+        reframeMode: 'pip',
+        facecamCorner: 'top-left'
+      }
+    });
+    expect(invokeMock.mock.calls[1][1].params.options.reframe_mode).toBe('corner_pip');
+    expect(invokeMock.mock.calls[1][1].params.options.facecam_corner).toBe('top-left');
+
+    await studioApi.startBatchRender([hl], 'cpu', {
+      sessionDir: 'C:/sessions/s1',
+      sourceUrlOrPath: 'C:/video.mp4',
+      styleGlobal: {
+        ...DEFAULT_STYLE_GLOBAL,
+        ratio: '9:16',
+        reframeMode: 'original' as any
+      }
+    });
+    expect(invokeMock.mock.calls[2][1].params.options.reframe_mode).toBe('original');
+    expect(invokeMock.mock.calls[2][1].params.options.aspect_ratio).toBe('16:9');
+
+    const styleSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/StyleScreen.tsx'),
+      'utf8'
+    );
+    expect(styleSrc).not.toContain('speakerOverride');
+    expect(styleSrc).not.toContain('setHighlightSpeaker');
+    expect(styleSrc).not.toContain('speakerPreset');
+    expect(styleSrc).toContain('facecamCorner');
+    expect(styleSrc).toContain('modeOriginal');
   });
 });

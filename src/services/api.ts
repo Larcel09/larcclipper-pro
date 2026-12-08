@@ -354,7 +354,6 @@ function mapHighlight(raw: Record<string, any>, idx: number): Highlight {
     virality_score: Number(raw.virality_score ?? 7),
     hook_text: hook,
     selected: raw.selected !== false,
-    speakerPreset: 'a',
     words: hook.split(/\s+/).filter(Boolean)
   };
 }
@@ -389,8 +388,9 @@ function mapStyleToPythonOptions(
     speaker: 'face_tracking',
     center_blur: 'center_blur',
     center_black: 'center_black',
-    split: 'split_screen',
-    pip: 'corner_pip'
+    split: 'streamer_split',
+    pip: 'corner_pip',
+    original: 'original'
   };
 
   const captionStyleMap: Record<StyleConfig['captionPreset'], string> = {
@@ -432,9 +432,18 @@ function mapStyleToPythonOptions(
   const effectiveCredit = creditOnly || wmOnly;
   const creditPos = creditOnly ? 'bottom-right' : style.watermarkPos || 'top-right';
 
+  const isOriginal = style.reframeMode === 'original';
+
   return {
-    aspect_ratio: aspectMap[style.ratio] || '9:16',
-    reframe_mode: style.ratio === '16:9-lb' ? 'center_black' : reframeMap[style.reframeMode] || 'face_tracking',
+    aspect_ratio: isOriginal ? '16:9' : aspectMap[style.ratio] || '9:16',
+    reframe_mode: isOriginal
+      ? 'original'
+      : style.ratio === '16:9-lb'
+      ? 'center_black'
+      : reframeMap[style.reframeMode] || 'face_tracking',
+    smoothing: style.smoothing,
+    auto_split_2: Boolean(style.autoSplit2),
+    facecam_corner: style.facecamCorner || 'bottom-right',
     quality: qualityTier,
     use_gpu: opts.useGpu,
     encoder: opts.encoder && opts.encoder !== 'auto' ? opts.encoder : undefined,

@@ -10,7 +10,7 @@ from unittest import mock
 
 import pytest
 
-from larcclipper_core import clip_processor, constants, helpers, session
+from larcclipper_core import clip_processor, constants, helpers, session, video_processor
 
 
 def _setup_fake_bin(tmp_path: Path) -> Path:
@@ -297,3 +297,270 @@ def test_session_storage_stats_and_clear_temp_cache_include_source_full(tmp_path
     assert not (sdir / "source_full.mp4").exists()
     assert not (sdir / "proxy.mp4").exists()
     assert master.is_file()
+
+
+def _parse_crop_nums(filter_str: str, prefix: str) -> tuple[int, int, int, int]:
+    import re
+
+    m = re.search(rf"{re.escape(prefix)}crop=(\d+):(\d+):(\d+):(\d+)", filter_str)
+    assert m is not None, f"Missing crop for {prefix!r} in filter: {filter_str}"
+    return int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+
+
+def test_streamer_split_crops_detected_corner_facecam_on_top_and_centered_gameplay_below() -> None:
+    # Review Focus #3: source 1920x1080 with streamer facecam detected at bottom-right
+    layout = {
+        "layout": "facecam",
+        "corner": "bottom-right",
+        "face_cx": 0.78,
+        "face_cy": 0.74,
+        "face_w": 0.14,
+        "face_h": 0.22,
+        "confidence": 0.92,
+    }
+    fgraph = video_processor._build_reframe_filter(
+        "streamer_split",
+        1080,
+        1920,
+        src_w=1920,
+        src_h=1080,
+        detected_layout=layout,
+    )
+    # Backward-compatible split_screen alias routes identically into streamer_split
+    alias_fgraph = video_processor._build_reframe_filter(
+        "split_screen",
+        1080,
+        1920,
+        src_w=1920,
+        src_h=1080,
+        detected_layout=layout,
+    )
+    assert fgraph == alias_fgraph
+    assert "crop=iw/2:ih:0:0" not in fgraph
+    assert "crop=iw/2:ih:iw/2:0" not in fgraph
+    assert "scale=1080:806" in fgraph
+    assert "scale=1080:1114" in fgraph
+    assert "drawbox=" in fgraph
+    assert "[top][bot]vstack=inputs=2[vout]" in fgraph
+
+    tw, th, tx, ty = _parse_crop_nums(fgraph, "[top_in]")
+    assert tw % 2 == 0 and th % 2 == 0
+    assert 0 <= tx and tx + tw <= 1920
+    assert 0 <= ty and ty + th <= 1080
+    assert abs((tw / th) - (1080 / 806)) < 0.03
+    face_center_x = 0.78 * 1920
+    face_center_y = 0.74 * 1080
+    assert tx < face_center_x < tx + tw
+    assert ty < face_center_y < ty + th
+
+    bw, bh, bx, by = _parse_crop_nums(fgraph, "[bot_in]")
+    assert bw % 2 == 0 and bh % 2 == 0
+    assert 0 <= bx and bx + bw <= 1920
+    assert 0 <= by and by + bh <= 1080
+    assert abs((bw / bh) - (1080 / 1114)) < 0.03
+    # Centered gameplay stays across source center (960), slightly biased away from right-side facecam
+    assert bx < 960 < bx + bw
+    assert (bx + bw / 2.0) < 960
+
+
+def test_streamer_split_adapts_to_dual_host_podcast_layout() -> None:
+    layout = {
+        "layout": "dual_host",
+        "left": {"cx": 0.24, "cy": 0.40, "w": 0.14, "h": 0.22},
+        "right": {"cx": 0.76, "cy": 0.42, "w": 0.14, "h": 0.22},
+        "confidence": 0.90,
+    }
+    fgraph = video_processor._build_reframe_filter(
+        "streamer_split",
+        1080,
+        1920,
+        src_w=1920,
+        src_h=1080,
+        detected_layout=layout,
+    )
+    assert "scale=1080:960" in fgraph
+    assert "[top][bot]vstack=inputs=2[vout]" in fgraph
+
+    tw, th, tx, ty = _parse_crop_nums(fgraph, "[top_in]")
+    bw, bh, bx, by = _parse_crop_nums(fgraph, "[bot_in]")
+    assert tx < 0.24 * 1920 < tx + tw
+    assert bx < 0.76 * 1920 < bx + bw
+    assert (tx + tw / 2.0) < (bx + bw / 2.0)
+    assert tw % 2 == 0 and th % 2 == 0 and bw % 2 == 0 and bh % 2 == 0
+
+
+def test_corner_pip_uses_detected_facecam_and_places_in_all_four_corners(tmp_path: Path) -> None:
+    layout = {
+        "layout": "facecam",
+        "corner": "bottom-right",
+        "face_cx": 0.80,
+        "face_cy": 0.75,
+        "face_w": 0.13,
+        "face_h": 0.21,
+        "confidence": 0.91,
+    }
+    expected_xy = {
+        "top-left": "overlay=32:180[vout]",
+        "top-right": "overlay=W-w-32:180[vout]",
+        "bottom-left": "overlay=32:H-h-340[vout]",
+        "bottom-right": "overlay=W-w-32:H-h-340[vout]",
+    }
+    for corner, expected_overlay in expected_xy.items():
+        fgraph = video_processor._build_reframe_filter(
+            "corner_pip",
+            1080,
+            1920,
+            src_w=1920,
+            src_h=1080,
+            facecam_corner=corner,
+            detected_layout=layout,
+        )
+        assert expected_overlay in fgraph
+        assert "scale=344:258" in fgraph
+        assert "drawbox=" in fgraph
+        pw, ph, px, py = _parse_crop_nums(fgraph, "[pip_in]")
+        assert px < 0.80 * 1920 < px + pw
+        assert py < 0.75 * 1080 < py + ph
+
+    # Verify reframe_video auto-runs detect_streamer_facecam for corner_pip and streamer_split
+    bin_dir = _setup_fake_bin(tmp_path)
+    src = tmp_path / "stream.mp4"
+    src.write_bytes(b"\x00" * 1024)
+    dst = tmp_path / "out.mp4"
+
+    captured_filters: list[str] = []
+
+    def fake_fallback(_ff, args, _dst, **_kw):
+        captured_filters.append(args[args.index("-filter_complex") + 1])
+        return "libx264"
+
+    with mock.patch.object(
+        video_processor,
+        "probe_media_info",
+        return_value={"width": 1920, "height": 1080, "duration": 20.0, "fps": 30.0, "has_audio": True},
+    ), mock.patch.object(
+        video_processor, "detect_streamer_facecam", return_value=layout
+    ) as mock_detect, mock.patch.object(
+        video_processor, "run_ffmpeg_with_fallback", side_effect=fake_fallback
+    ):
+        res_pip = video_processor.reframe_video(
+            src, dst, reframe_mode="corner_pip", facecam_corner="top-left", bin_dir=bin_dir
+        )
+        res_split = video_processor.reframe_video(
+            src, dst, reframe_mode="streamer_split", bin_dir=bin_dir
+        )
+
+    assert mock_detect.call_count == 2
+    assert "overlay=32:180[vout]" in captured_filters[0]
+    assert "scale=1080:806" in captured_filters[1]
+    assert res_pip["tracker_engine"] == "corner_pip"
+    assert res_split["tracker_engine"] == "streamer_split"
+
+
+def test_all_six_reframe_modes_produce_valid_even_dimensions_for_every_aspect_ratio() -> None:
+    import re
+
+    assert constants.REFRAME_MODES == (
+        "face_tracking",
+        "center_blur",
+        "center_black",
+        "streamer_split",
+        "corner_pip",
+        "original",
+    )
+    for mode in constants.REFRAME_MODES:
+        for ratio in ("9:16", "1:1", "4:3", "16:9"):
+            tw, th = constants.ASPECT_DIMENSIONS[ratio]
+            fgraph = video_processor._build_reframe_filter(mode, tw, th, src_w=1920, src_h=1080)
+            assert fgraph.endswith("[vout]")
+            for w_s, h_s in re.findall(r"(?:scale|pad|crop)=(\d+):(\d+)", fgraph):
+                assert int(w_s) % 2 == 0 and int(w_s) >= 2
+                assert int(h_s) % 2 == 0 and int(h_s) >= 2
+            if mode == "center_blur":
+                assert "boxblur=24:6,eq=brightness=-0.10:saturation=0.90" in fgraph
+                assert "setsar=1" in fgraph
+            elif mode == "center_black":
+                assert f"pad={tw}:{th}:" in fgraph and "color=black,setsar=1" in fgraph
+
+
+def test_original_reframe_mode_bypasses_reencode_and_preserves_source_resolution(tmp_path: Path) -> None:
+    bin_dir = _setup_fake_bin(tmp_path)
+    src = tmp_path / "source_16_9.mp4"
+    src.write_bytes(b"\x00" * 2048)
+    dst = tmp_path / "reframed.mp4"
+
+    with mock.patch.object(
+        video_processor,
+        "probe_media_info",
+        return_value={"width": 1920, "height": 1080, "duration": 25.0, "fps": 30.0, "has_audio": True},
+    ), mock.patch.object(video_processor, "run_ffmpeg_with_fallback") as mock_ffmpeg, mock.patch.object(
+        video_processor, "run_hidden"
+    ) as mock_run:
+        res = video_processor.reframe_video(
+            src,
+            dst,
+            reframe_mode="original",
+            aspect_ratio="9:16",
+            bin_dir=bin_dir,
+        )
+
+    mock_ffmpeg.assert_not_called()
+    mock_run.assert_not_called()
+    assert res["output_path"] == str(src)
+    assert res["encoder_used"] == "copy"
+    assert res["tracker_engine"] == "original"
+    assert res["width"] == 1920
+    assert res["height"] == 1080
+
+    # clip_processor must forward reframe_res['output_path'] and actual 1920x1080 dimensions into compositing/captions
+    sdir = tmp_path / "sess_orig"
+    sdir.mkdir()
+    comp_inputs: list[Path] = []
+    ass_dims: list[tuple[int, int]] = []
+
+    def fake_acquire(_url, _s, _e, dest_path, **_kw):
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_bytes(b"\x00" * 4096)
+        return dest_path
+
+    def fake_orig_reframe(in_path, _out_path, **_kw):
+        return {
+            "output_path": str(in_path),
+            "encoder_used": "copy",
+            "tracker_engine": "original",
+            "width": 1920,
+            "height": 1080,
+        }
+
+    def fake_ass(_words, out_ass, **kw):
+        ass_dims.append((kw["play_res_x"], kw["play_res_y"]))
+        Path(out_ass).write_text("[Script Info]\n", encoding="utf-8")
+        return Path(out_ass)
+
+    def fake_comp(in_path, out_path, **_kw):
+        comp_inputs.append(Path(in_path))
+        Path(out_path).write_bytes(b"\x00" * 4096)
+        return "libx264"
+
+    with mock.patch.object(clip_processor, "_acquire_clip_segment", side_effect=fake_acquire), \
+         mock.patch.object(clip_processor, "reframe_video", side_effect=fake_orig_reframe), \
+         mock.patch.object(clip_processor, "generate_ass_captions", side_effect=fake_ass), \
+         mock.patch.object(clip_processor, "composite_overlays_and_captions", side_effect=fake_comp), \
+         mock.patch.object(clip_processor, "generate_clip_thumbnail", return_value=None):
+        res_batch = clip_processor.process_selected_highlights(
+            session_dir=sdir,
+            source_url=str(src),
+            video_title="Orig Demo",
+            channel_name="Chan",
+            video_duration=120.0,
+            highlights=[{"id": "h1", "title": "Orig Clip", "start_seconds": 5, "end_seconds": 20}],
+            words=[{"word": "Hello", "start": 6.0, "end": 7.0}],
+            options={"reframe_mode": "original", "aspect_ratio": "9:16", "hook_enabled": False, "use_gpu": False},
+            bin_dir=bin_dir,
+        )
+
+    assert len(comp_inputs) == 1
+    assert comp_inputs[0].name == "source_segment.mp4"
+    assert ass_dims == [(1920, 1080)]
+    assert res_batch["rendered"][0]["tracker_engine"] == "original"
+

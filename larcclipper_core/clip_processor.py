@@ -459,6 +459,9 @@ def process_selected_highlights(
 
         aspect_ratio = str(hl_opts.get("aspect_ratio") or "9:16")
         reframe_mode = str(hl_opts.get("reframe_mode") or "face_tracking")
+        smoothing = float(hl_opts.get("smoothing", 75.0))
+        auto_split_2 = bool(hl_opts.get("auto_split_2", False))
+        facecam_corner = str(hl_opts.get("facecam_corner") or "bottom-right")
         target_w, target_h = ASPECT_DIMENSIONS.get(aspect_ratio, (1080, 1920))
 
         captions_enabled = bool(hl_opts.get("captions_enabled", True))
@@ -551,8 +554,14 @@ def process_selected_highlights(
                 encoder=encoder,
                 quality=quality,
                 use_gpu=use_gpu,
+                smoothing=smoothing,
+                auto_split_2=auto_split_2,
+                facecam_corner=facecam_corner,
                 on_log=on_log,
             )
+            comp_input_path = Path(reframe_res["output_path"])
+            target_w = int(reframe_res.get("width") or target_w)
+            target_h = int(reframe_res.get("height") or target_h)
 
             if on_progress:
                 on_progress(clip_id, idx, total, 72.0, "compositing", f"[{idx}/{total}] Burning captions & overlays...")
@@ -610,7 +619,7 @@ def process_selected_highlights(
 
             master_path = clip_dir / "master.mp4"
             comp_encoder = composite_overlays_and_captions(
-                reframed_path,
+                comp_input_path,
                 master_path,
                 bin_dir=bin_dir,
                 ass_path=ass_file,

@@ -5,6 +5,7 @@ import {
   Film,
   FolderOpen,
   Layers,
+  Maximize2,
   Monitor,
   Music,
   Smartphone,
@@ -41,7 +42,6 @@ export function StyleScreen() {
   const applyBrandKit = useStudioStore((s) => s.applyBrandKit);
   const createBrandKit = useStudioStore((s) => s.createBrandKit);
   const updateBrandKit = useStudioStore((s) => s.updateBrandKit);
-  const setHighlightSpeaker = useStudioStore((s) => s.setHighlightSpeaker);
   const updateHighlightField = useStudioStore((s) => s.updateHighlightField);
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
@@ -91,6 +91,13 @@ export function StyleScreen() {
       title: t('style.modePip'),
       speed: t('style.modePipSpeed'),
       desc: t('style.modePipDesc')
+    },
+    {
+      id: 'original',
+      icon: Maximize2,
+      title: t('style.modeOriginal'),
+      speed: t('style.modeOriginalSpeed'),
+      desc: t('style.modeOriginalDesc')
     }
   ];
 
@@ -105,19 +112,24 @@ export function StyleScreen() {
     autoEmoji: st.autoEmoji
   });
 
+  const effectiveRatio = st.reframeMode === 'original' ? '16:9' : st.ratio;
   const frameCls =
-    st.ratio === '1:1'
+    effectiveRatio === '1:1'
       ? ' ratio-1-1'
-      : st.ratio === '4:3'
+      : effectiveRatio === '4:3'
       ? ' ratio-4-3'
-      : st.ratio === '16:9'
+      : effectiveRatio === '16:9'
       ? ' ratio-16-9'
       : '';
-  const speakerPreset = activeClip?.speakerPreset ?? 'a';
-  const cropObjPos =
-    speakerPreset === 'b' ? '74% 38%' : speakerPreset === 'a' ? '26% 38%' : '50% 42%';
-  const isLetterbox =
-    st.ratio === '16:9-lb' || st.reframeMode === 'center_black' || st.reframeMode === 'center_blur';
+  const effectiveMode: ReframeMode =
+    st.reframeMode === 'original'
+      ? 'original'
+      : st.ratio === '16:9-lb'
+      ? 'center_black'
+      : st.reframeMode;
+  const isLetterbox = effectiveMode === 'center_black' || effectiveMode === 'center_blur';
+  const showAutoTrackingReticle =
+    showFaceBoxes && (effectiveMode === 'speaker' || effectiveMode === 'split');
 
   const rightSlot = (
     <>
@@ -324,27 +336,25 @@ export function StyleScreen() {
                   </label>
                 </div>
 
-                {activeClip && (
+                {st.reframeMode === 'pip' && (
                   <div className="card-sub flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
-                      <strong style={{ fontSize: 12 }}>{t('style.speakerOverrideTitle')}</strong>
-                      <span className="badge badge-accent">{t('style.speakerOverrideBadge')}</span>
-                    </div>
+                    <span className="field-label">{t('style.facecamCornerLabel')}</span>
                     <div className="chip-row">
                       {(
                         [
-                          { id: 'a', label: t('style.speakerA') },
-                          { id: 'b', label: t('style.speakerB') },
-                          { id: 'dual', label: t('style.speakerDual') }
+                          { id: 'top-left', label: t('style.cornerTopLeft') },
+                          { id: 'top-right', label: t('style.cornerTopRight') },
+                          { id: 'bottom-left', label: t('style.cornerBottomLeft') },
+                          { id: 'bottom-right', label: t('style.cornerBottomRight') }
                         ] as const
-                      ).map((sp) => (
+                      ).map((corner) => (
                         <button
-                          key={sp.id}
+                          key={corner.id}
                           type="button"
-                          className={`chip${activeClip.speakerPreset === sp.id ? ' is-active' : ''}`}
-                          onClick={() => setHighlightSpeaker(activeClip.id, sp.id)}
+                          className={`chip${st.facecamCorner === corner.id ? ' is-active' : ''}`}
+                          onClick={() => patchActiveStyle({ facecamCorner: corner.id })}
                         >
-                          {sp.label}
+                          {corner.label}
                         </button>
                       ))}
                     </div>
@@ -765,7 +775,7 @@ export function StyleScreen() {
         <aside className="style-preview-pane" aria-label="Live result preview">
           <div className="flex items-center justify-between w-full">
             <span className="font-bold" style={{ fontSize: 12.5 }}>
-              {t('style.previewTitle')} <span className="mono subtle">· {st.ratio}</span>
+              {t('style.previewTitle')} <span className="mono subtle">· {effectiveRatio}</span>
             </span>
             <label className="flex items-center gap-2 cursor-pointer muted" style={{ fontSize: 11.5 }}>
               <input
@@ -781,19 +791,19 @@ export function StyleScreen() {
           <div className={`preview-device-frame${frameCls}`}>
             {srcImg ? (
               <>
-                {st.reframeMode === 'center_blur' && (
+                {effectiveMode === 'center_blur' && (
                   <img className="preview-video-bg" src={srcImg} alt="" />
                 )}
-                {st.reframeMode === 'split' || (st.autoSplit2 && speakerPreset === 'dual') ? (
+                {effectiveMode === 'split' ? (
                   <div className="preview-split-stack">
-                    <img className="preview-split-top" src={srcImg} style={{ objectPosition: '26% 35%' }} alt="" />
-                    <img className="preview-split-bottom" src={srcImg} style={{ objectPosition: '74% 35%' }} alt="" />
+                    <img className="preview-split-top" src={srcImg} style={{ objectPosition: '78% 72%' }} alt="" />
+                    <img className="preview-split-bottom" src={srcImg} style={{ objectPosition: '50% 50%' }} alt="" />
                   </div>
                 ) : (
                   <img
                     className={`preview-video-main${isLetterbox ? ' is-letterbox' : ''}`}
                     src={srcImg}
-                    style={{ objectPosition: cropObjPos }}
+                    style={{ objectPosition: effectiveMode === 'speaker' ? '50% 38%' : '50% 50%' }}
                     alt=""
                   />
                 )}
@@ -807,8 +817,25 @@ export function StyleScreen() {
               >
                 <Film size={22} style={{ opacity: 0.45 }} />
                 <span className="mono" style={{ fontSize: 10.5, opacity: 0.65 }}>
-                  {st.ratio} · {st.reframeMode}
+                  {effectiveRatio} · {effectiveMode}
                 </span>
+              </div>
+            )}
+
+            {effectiveMode === 'pip' && (
+              <div className={`preview-pip-box corner-${st.facecamCorner}${showFaceBoxes ? ' is-tracked' : ''}`}>
+                {srcImg ? (
+                  <img src={srcImg} alt="" />
+                ) : (
+                  <div className="flex items-center justify-center w-full h-full muted" style={{ fontSize: 9.5 }}>
+                    CAM
+                  </div>
+                )}
+                {showFaceBoxes && (
+                  <span className="asd-pill" style={{ bottom: 4 }}>
+                    {t('style.autoTrackingBadge')}
+                  </span>
+                )}
               </div>
             )}
 
@@ -826,11 +853,16 @@ export function StyleScreen() {
               </div>
             )}
 
-            {showFaceBoxes && (
-              <div className="asd-reticle" style={{ top: '31%', left: '32%' }}>
-                <span className="asd-pill">
-                  {speakerPreset === 'b' ? 'Speaker B' : speakerPreset === 'dual' ? 'Dual' : 'Speaker A'}
-                </span>
+            {showAutoTrackingReticle && (
+              <div
+                className="asd-reticle"
+                style={
+                  effectiveMode === 'split'
+                    ? { top: '8%', left: '33%' }
+                    : { top: '31%', left: '32%' }
+                }
+              >
+                <span className="asd-pill">{t('style.autoTrackingBadge')}</span>
               </div>
             )}
 

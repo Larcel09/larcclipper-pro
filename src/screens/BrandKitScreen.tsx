@@ -224,6 +224,7 @@ export function BrandKitScreen() {
                   <option value="center_black">{t('style.modeCenterBlack')}</option>
                   <option value="split">{t('style.modeSplit')}</option>
                   <option value="pip">{t('style.modePip')}</option>
+                  <option value="original">{t('style.modeOriginal')}</option>
                 </select>
               </div>
               <div className="field">

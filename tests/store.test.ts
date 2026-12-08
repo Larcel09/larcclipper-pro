@@ -16,7 +16,6 @@ const TEST_HIGHLIGHTS: Highlight[] = [
     virality_score: 9,
     hook_text: 'Sample hook one',
     selected: true,
-    speakerPreset: 'a',
     words: ['Sample', 'hook', 'one']
   },
   {
@@ -32,7 +31,6 @@ const TEST_HIGHLIGHTS: Highlight[] = [
     virality_score: 8,
     hook_text: 'Sample hook two',
     selected: true,
-    speakerPreset: 'dual',
     words: ['Sample', 'hook', 'two']
   }
 ];
@@ -162,6 +160,12 @@ describe('useStudioStore — Clean Boot & Studio Workflows', () => {
       const s = useStudioStore.getState();
       expect(s.clips.find((c) => c.id === 'c1')?.status).toBe('scheduled');
       expect(s.calendarPosts.some((p) => p.day === 15 && p.time === '20:00')).toBe(true);
+    });
+
+    it('removes manual speaker override state/actions for 100% automatic framing', () => {
+      const s = useStudioStore.getState() as unknown as Record<string, unknown>;
+      expect(s.setHighlightSpeaker).toBeUndefined();
+      expect((s.styleGlobal as Record<string, unknown>).speakerKeyframes).toBeUndefined();
     });
   });
 });
