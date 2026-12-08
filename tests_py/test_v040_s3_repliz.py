@@ -326,3 +326,38 @@ def test_s3_disables_redirects_and_redacts_before_slicing_and_suppresses_cause(t
             assert exc.__suppress_context__ is True
             assert secret_val not in str(exc)
             assert secret_val not in tb
+
+
+def test_s3_redirect_3xx_responses_fail_instead_of_reporting_success(tmp_path: Path):
+    """With allow_redirects=False, 301/307 wrong-region redirects must raise, never return ok=True."""
+    clip = tmp_path / "redir.mp4"
+    clip.write_bytes(b"mp4")
+
+    resp_307 = mock.MagicMock(
+        status_code=307,
+        text="<Error><Code>TemporaryRedirect</Code></Error>",
+        headers={"Location": "https://s3.ap-southeast-1.amazonaws.com/b/key.mp4"},
+    )
+    with mock.patch.object(s3_uploader.requests, "put", return_value=resp_307):
+        with pytest.raises(RuntimeError, match="redirect.*HTTP 307"):
+            s3_uploader.upload_file_s3(
+                clip,
+                endpoint_url="https://s3.amazonaws.com",
+                bucket="b",
+                access_key_id="AK_1",
+                secret_access_key="SK_1",
+            )
+
+    resp_301 = mock.MagicMock(
+        status_code=301,
+        text="",
+        headers={"Location": "https://s3.ap-southeast-1.amazonaws.com/b"},
+    )
+    with mock.patch.object(s3_uploader.requests, "head", return_value=resp_301):
+        with pytest.raises(RuntimeError, match="redirect.*HTTP 301"):
+            s3_uploader.test_s3_connection(
+                endpoint_url="https://s3.amazonaws.com",
+                bucket="b",
+                access_key_id="AK_1",
+                secret_access_key="SK_1",
+            )

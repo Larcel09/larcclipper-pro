@@ -285,7 +285,14 @@ def upload_file_s3(
         safe_err = _redact_secrets(str(exc), sk)
         raise RuntimeError(f"S3/R2 upload request failed: {safe_err[:280]}") from None
 
-    if resp.status_code >= 400:
+    if not (200 <= resp.status_code < 300):
+        if 300 <= resp.status_code < 400:
+            loc = _redact_secrets(str((getattr(resp, "headers", None) or {}).get("Location") or ""), sk)[:200]
+            hint = f" -> {loc}" if loc else ""
+            raise RuntimeError(
+                f"S3/R2 upload received unexpected redirect (HTTP {resp.status_code}){hint}; "
+                "verify your bucket region and endpoint URL."
+            )
         safe_body = _redact_secrets(resp.text or "", sk)[:300]
         raise RuntimeError(f"S3/R2 upload failed (HTTP {resp.status_code}): {safe_body}")
 
@@ -374,7 +381,14 @@ def test_s3_connection(
         raise RuntimeError(f"S3/R2 connection test failed: {safe_err[:280]}") from None
 
     elapsed_ms = int(round((time.monotonic() - t0) * 1000))
-    if resp.status_code >= 400:
+    if not (200 <= resp.status_code < 300):
+        if 300 <= resp.status_code < 400:
+            loc = _redact_secrets(str((getattr(resp, "headers", None) or {}).get("Location") or ""), sk)[:200]
+            hint = f" -> {loc}" if loc else ""
+            raise RuntimeError(
+                f"S3/R2 connection test received unexpected redirect (HTTP {resp.status_code}){hint}; "
+                "verify your bucket region and endpoint URL."
+            )
         safe_body = _redact_secrets(resp.text or "", sk)[:240]
         detail = f": {safe_body}" if safe_body else ""
         raise RuntimeError(f"S3/R2 connection test failed (HTTP {resp.status_code}){detail}")
