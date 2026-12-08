@@ -22,6 +22,10 @@ import requests
 from .constants import (
     FACE_LANDMARKER_FILENAME,
     MIN_FACE_LANDMARKER_BYTES,
+    MIN_WHISPER_MODEL_BYTES,
+    WHISPER_CLI_NAME,
+    WHISPER_DIRNAME,
+    WHISPER_MODEL_FILENAME,
     get_dependency_urls,
 )
 from .helpers import (
@@ -29,6 +33,8 @@ from .helpers import (
     probe_all_dependencies,
     probe_binary_version,
     probe_face_landmarker,
+    probe_whisper_cli,
+    probe_whisper_model,
     resolve_binaries_dir,
 )
 
@@ -136,6 +142,37 @@ def _extract_from_tar_xz(archive: Path, targets: Dict[str, Path], tmp_dir: Path)
         raise RuntimeError(f"Archive {archive.name} missing expected files: {sorted(missing)}")
 
 
+def _extract_whisper_zip(archive: Path, whisper_dir: Path, tmp_dir: Path) -> None:
+    """Extract all whisper.cpp runtime executables and sibling DLLs safely into ``whisper_dir``."""
+    whisper_dir.mkdir(parents=True, exist_ok=True)
+    expected_cli = exe_name(WHISPER_CLI_NAME).lower()
+    allowed_suffixes = {".exe", ".dll", ".so", ".dylib"}
+    extracted_names: set[str] = set()
+
+    with zipfile.ZipFile(archive, "r") as zf:
+        for member in zf.infolist():
+            if member.is_dir():
+                continue
+            base = Path(member.filename).name
+            if not base or base in (".", ".."):
+                continue
+            low = base.lower()
+            suffix = Path(base).suffix.lower()
+            if suffix not in allowed_suffixes and low not in (expected_cli, WHISPER_CLI_NAME):
+                continue
+            staged = tmp_dir / f"staged_whisper_{base}"
+            with zf.open(member, "r") as src, staged.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            _make_executable(staged)
+            os.replace(staged, whisper_dir / base)
+            extracted_names.add(low)
+
+    if expected_cli not in extracted_names:
+        raise RuntimeError(
+            f"Archive {archive.name} missing expected Whisper executable: {exe_name(WHISPER_CLI_NAME)}"
+        )
+
+
 def download_dependency(
     dep_id: str,
     bin_dir: Optional[str | Path] = None,
@@ -148,6 +185,10 @@ def download_dependency(
         normalized = "yt-dlp"
     if normalized in ("face-landmarker", "mediapipe-model", "facelandmarker"):
         normalized = "face_landmarker"
+    if normalized in ("whisper-cli", "whispercli", "whisper-bin"):
+        normalized = "whisper_cli"
+    if normalized in ("whisper-model", "whispermodel", "ggml-base", "ggml-base.bin"):
+        normalized = "whisper_model"
 
     target_dir = resolve_binaries_dir(bin_dir)
 
@@ -159,6 +200,18 @@ def download_dependency(
             )
         return {
             "id": "all",
+            "results": results,
+            "dependencies": probe_all_dependencies(target_dir),
+        }
+
+    if normalized == "whisper":
+        results = {}
+        for item in ("whisper_cli", "whisper_model"):
+            results[item] = download_dependency(
+                item, target_dir, on_progress=on_progress, on_log=on_log
+            )
+        return {
+            "id": "whisper",
             "results": results,
             "dependencies": probe_all_dependencies(target_dir),
         }
@@ -235,6 +288,47 @@ def download_dependency(
             status = probe_face_landmarker(target_dir)
             if not status["installed"]:
                 raise RuntimeError("face_landmarker.task verification failed after download.")
+
+        elif normalized == "whisper_cli":
+            archive_path = tmp_dir / "whisper-bin-x64.zip"
+            _download_file(normalized, url, archive_path, on_progress=on_progress, on_log=on_log)
+            if on_progress:
+                on_progress(normalized, 90.0, "Extracting whisper-cli + runtime DLLs...", 0, 0)
+            if on_log:
+                on_log("[whisper_cli] Extracting whisper-cli and sibling DLLs into bin/whisper...")
+            whisper_dir = target_dir / WHISPER_DIRNAME
+            _extract_whisper_zip(archive_path, whisper_dir, tmp_dir)
+            if on_progress:
+                on_progress(normalized, 96.0, "Verifying whisper-cli...", 0, 0)
+            status = probe_whisper_cli(target_dir)
+            if not status["installed"]:
+                raise RuntimeError(
+                    f"Downloaded whisper-cli failed verification: {status.get('error')}"
+                )
+
+        elif normalized == "whisper_model":
+            staged = tmp_dir / WHISPER_MODEL_FILENAME
+            _download_file(
+                normalized,
+                url,
+                staged,
+                on_progress=on_progress,
+                on_log=on_log,
+                timeout=(20.0, 900.0),
+            )
+            if staged.stat().st_size < MIN_WHISPER_MODEL_BYTES:
+                raise RuntimeError(
+                    f"Downloaded {WHISPER_MODEL_FILENAME} looks incomplete ({staged.stat().st_size} bytes)."
+                )
+            whisper_dir = target_dir / WHISPER_DIRNAME
+            whisper_dir.mkdir(parents=True, exist_ok=True)
+            dest = whisper_dir / WHISPER_MODEL_FILENAME
+            os.replace(staged, dest)
+            if on_progress:
+                on_progress(normalized, 96.0, "Verifying ggml-base.bin model...", 0, 0)
+            status = probe_whisper_model(target_dir)
+            if not status["installed"]:
+                raise RuntimeError(f"{WHISPER_MODEL_FILENAME} verification failed after download.")
         else:
             raise ValueError(f"Unsupported dependency: {normalized}")
 

@@ -18,7 +18,11 @@ from typing import Any, Dict, List, Optional, Sequence
 from .constants import (
     FACE_LANDMARKER_FILENAME,
     MIN_FACE_LANDMARKER_BYTES,
+    MIN_WHISPER_MODEL_BYTES,
     SUBPROCESS_FLAGS,
+    WHISPER_CLI_NAME,
+    WHISPER_DIRNAME,
+    WHISPER_MODEL_FILENAME,
     get_default_binaries_dir,
 )
 
@@ -65,6 +69,32 @@ def resolve_face_landmarker_model(
     return None
 
 
+def resolve_whisper_cli(
+    bin_dir: Optional[str | Path] = None,
+) -> Optional[Path]:
+    """Locate optional ``whisper-cli`` strictly inside ``<bin_dir>/whisper/``."""
+    target_dir = resolve_binaries_dir(bin_dir)
+    candidate = target_dir / WHISPER_DIRNAME / exe_name(WHISPER_CLI_NAME)
+    if candidate.is_file():
+        return candidate
+    return None
+
+
+def resolve_whisper_model(
+    bin_dir: Optional[str | Path] = None,
+) -> Optional[Path]:
+    """Locate optional ``ggml-base.bin`` strictly inside ``<bin_dir>/whisper/``."""
+    target_dir = resolve_binaries_dir(bin_dir)
+    for candidate in (
+        target_dir / WHISPER_DIRNAME / WHISPER_MODEL_FILENAME,
+        target_dir / WHISPER_MODEL_FILENAME,
+        target_dir / "models" / WHISPER_MODEL_FILENAME,
+    ):
+        if candidate.is_file() and candidate.stat().st_size >= MIN_WHISPER_MODEL_BYTES:
+            return candidate
+    return None
+
+
 def run_hidden(
     cmd: Sequence[str],
     *,
@@ -104,6 +134,13 @@ def _extract_version_line(name: str, output: str) -> Optional[str]:
     if lower == "deno":
         m = re.search(r"deno\s+([^\s]+)", first, re.IGNORECASE)
         return m.group(1) if m else first[:80]
+    if lower in ("whisper_cli", "whisper-cli"):
+        m = re.search(r"whisper\.cpp\s*(?:version[:\s]+)?([^\s,]+)", output, re.IGNORECASE)
+        if m:
+            return m.group(1)[:80]
+        if "usage:" in output.lower():
+            return "whisper-cli"
+        return first[:80]
     return first[:80]
 
 
@@ -184,6 +221,91 @@ def probe_face_landmarker(bin_dir: Optional[str | Path] = None) -> Dict[str, Any
     }
 
 
+def probe_whisper_cli(
+    bin_dir: Optional[str | Path] = None,
+    timeout: float = 12.0,
+) -> Dict[str, Any]:
+    """Verify optional ``whisper-cli`` executes with sibling DLLs in ``bin/whisper``."""
+    target_dir = resolve_binaries_dir(bin_dir)
+    cli_path = resolve_whisper_cli(target_dir)
+    if cli_path is None:
+        return {
+            "id": "whisper_cli",
+            "installed": False,
+            "path": None,
+            "version": None,
+            "source": "missing",
+            "error": None,
+        }
+
+    whisper_dir = cli_path.parent
+    probe_env = os.environ.copy()
+    existing_path = probe_env.get("PATH", "")
+    probe_env["PATH"] = (
+        f"{whisper_dir}{os.pathsep}{existing_path}" if existing_path else str(whisper_dir)
+    )
+
+    last_err = "Failed to execute whisper-cli"
+    for flag in ("--version", "--help"):
+        try:
+            proc = run_hidden(
+                [str(cli_path), flag],
+                cwd=whisper_dir,
+                env=probe_env,
+                timeout=timeout,
+            )
+            combined = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip()
+            version = _extract_version_line("whisper_cli", combined)
+            if proc.returncode == 0 and version:
+                return {
+                    "id": "whisper_cli",
+                    "installed": True,
+                    "path": str(cli_path),
+                    "version": version,
+                    "source": "managed",
+                    "error": None,
+                }
+            last_err = combined[:200] if combined else f"Exited with code {proc.returncode}"
+        except Exception as exc:
+            last_err = str(exc)[:200]
+
+    return {
+        "id": "whisper_cli",
+        "installed": False,
+        "path": str(cli_path),
+        "version": None,
+        "source": "broken",
+        "error": last_err,
+    }
+
+
+def probe_whisper_model(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:
+    """Verify optional ``ggml-base.bin`` Whisper model exists and meets minimum size."""
+    target_dir = resolve_binaries_dir(bin_dir)
+    path = resolve_whisper_model(target_dir)
+    if path is None:
+        return {
+            "id": "whisper_model",
+            "installed": False,
+            "path": None,
+            "version": None,
+            "size_bytes": 0,
+            "source": "missing",
+            "error": None,
+        }
+    size = path.stat().st_size
+    size_mb = size / (1024 * 1024)
+    return {
+        "id": "whisper_model",
+        "installed": True,
+        "path": str(path),
+        "version": f"ggml-base ({size_mb:.1f} MB)",
+        "size_bytes": size,
+        "source": "managed",
+        "error": None,
+    }
+
+
 def probe_all_dependencies(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:
     """Probe all managed external dependencies strictly inside ``bin_dir``."""
     target_dir = resolve_binaries_dir(bin_dir)
@@ -201,7 +323,12 @@ def probe_all_dependencies(bin_dir: Optional[str | Path] = None) -> Dict[str, An
         "deno", resolve_managed_binary("deno", target_dir), ["--version"]
     )
     face_status = probe_face_landmarker(target_dir)
+    whisper_cli_status = probe_whisper_cli(target_dir)
+    whisper_model_status = probe_whisper_model(target_dir)
 
+    whisper_ready = bool(
+        whisper_cli_status["installed"] and whisper_model_status["installed"]
+    )
     ffmpeg_bundle_ready = bool(ffmpeg_status["installed"] and ffprobe_status["installed"])
     all_core_ready = bool(ytdlp_status["installed"] and ffmpeg_bundle_ready)
     all_ready = bool(all_core_ready and deno_status["installed"] and face_status["installed"])
@@ -213,6 +340,9 @@ def probe_all_dependencies(bin_dir: Optional[str | Path] = None) -> Dict[str, An
         "ffprobe": ffprobe_status,
         "deno": deno_status,
         "face_landmarker": face_status,
+        "whisper_cli": whisper_cli_status,
+        "whisper_model": whisper_model_status,
+        "whisper_ready": whisper_ready,
         "ffmpeg_bundle_ready": ffmpeg_bundle_ready,
         "all_core_ready": all_core_ready,
         "all_ready": all_ready,

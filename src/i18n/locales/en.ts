@@ -71,7 +71,8 @@ export const enLocale = {
     gdrivePlaceholder: 'Paste Google Drive share URL...',
     pasteBtn: 'Paste',
     dropTitle: 'Drop a video file here or click to browse',
-    dropSub: 'Supports MP4, MOV, MKV, WebM, AVI — auto-loads matching .srt/.vtt or upload subtitles below',
+    dropSub:
+      'Supports MP4, MOV, MKV, WebM, AVI — auto-loads matching .srt/.vtt, uses optional offline transcription, or upload subtitles below',
     cookiesReady: 'YouTube cookies active (1080p enabled)',
     cookiesMissing: 'No cookies configured (480p cap)',
     previewHeatmap: 'Most Replayed heatmap detected',
@@ -92,8 +93,12 @@ export const enLocale = {
     subGroupAuto: 'Auto-generated',
     transcriptSource: 'Transcript Source',
     trYoutube: 'YouTube Subtitles',
-    trWhisper: 'Auto .srt/.vtt',
+    trWhisper: 'Whisper (Offline)',
     trUpload: 'SRT',
+    whisperReadyHint: 'Offline Whisper (whisper-cli + ggml-base.bin) ready',
+    whisperMissingHint:
+      'Install optional Whisper CLI & ggml-base.bin (~148 MB) in Settings -> Dependencies for offline transcription.',
+    whisperInstallBtn: 'Open Dependencies',
     uploadSrtBtn: 'Choose .srt File',
     srtLoaded: 'Subtitle loaded: {{name}}',
     analysisRange: 'Analysis Range',
@@ -441,7 +446,9 @@ export const enLocale = {
       ffmpeg: 'Video reframing, ASS captions & GPU encoding',
       deno: 'JavaScript runtime for YouTube signature extraction',
       faceLandmarker: 'Google MediaPipe model for active-speaker face tracking',
-      whisper: 'Offline speech-to-text for local video files'
+      whisper: 'Offline speech-to-text for local video files',
+      whisperCli: 'Optional whisper.cpp binary + runtime DLLs for offline speech-to-text',
+      whisperModel: 'Optional multilingual Whisper base model (~148 MB) for offline transcription'
     },
     gpu: {
       title: 'GPU Acceleration',

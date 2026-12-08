@@ -164,12 +164,28 @@ def dispatch_command(
             sessions_root=p.get("sessions_dir") or None,
         )
 
-        progress(28.0, "Downloading subtitles & word timings...", "subtitles")
-        sub_lang = str(p.get("subtitle_lang") or video_meta.get("recommended_subtitle") or "id")
+        transcript_source = str(p.get("transcript_source") or "auto").strip().lower()
+        explicit_sub_lang = str(p.get("subtitle_lang") or "").strip()
+        is_local_source = str(video_meta.get("source_type") or "") == "local"
+        if explicit_sub_lang:
+            sub_lang = explicit_sub_lang
+        elif transcript_source == "whisper" or is_local_source:
+            sub_lang = "auto"
+        else:
+            sub_lang = str(video_meta.get("recommended_subtitle") or "id")
+
+        progress(
+            28.0,
+            "Running offline Whisper transcription..."
+            if transcript_source == "whisper"
+            else "Downloading subtitles & word timings...",
+            "subtitles",
+        )
         sub_res = subtitle_downloader.download_subtitles(
             url,
             sdir,
             subtitle_lang=sub_lang,
+            transcript_source=transcript_source,
             bin_dir=bin_dir,
             cookies_path=cookies_path,
             local_srt_path=p.get("local_srt_path") or None,
@@ -197,9 +213,12 @@ def dispatch_command(
             f"Channel: {video_meta.get('channel', '')}\n"
             f"Duration: {video_meta.get('duration', 0)}s"
         )
+        detected_sub_lang = str(sub_res.get("language") or sub_lang or "auto")
+        resolved_transcript_source = str(sub_res.get("transcript_source") or transcript_source)
         raw_out_lang = str(p.get("output_language") or "").strip()
         if not raw_out_lang or raw_out_lang.lower() == "auto":
-            output_lang = str(video_meta.get("language") or sub_lang or "English")
+            fallback_lang = "" if detected_sub_lang.lower() == "auto" else detected_sub_lang
+            output_lang = str(video_meta.get("language") or fallback_lang or "English")
         else:
             output_lang = raw_out_lang
         ai_res = highlight_finder.find_highlights(
@@ -230,7 +249,8 @@ def dispatch_command(
             "thumbnail": video_meta.get("thumbnail", ""),
             "duration": float(video_meta.get("duration") or 0.0),
             "heatmap": video_meta.get("heatmap") or [],
-            "subtitle_lang": sub_lang,
+            "subtitle_lang": detected_sub_lang,
+            "transcript_source": resolved_transcript_source,
             "output_language": output_lang,
             "srt_path": sub_res["srt_path"],
             "json3_path": sub_res["json3_path"],
@@ -253,6 +273,7 @@ def dispatch_command(
             "words_count": len(cleaned_words),
             "highlights": ai_res["highlights"],
             "model": ai_res["model"],
+            "transcript_source": resolved_transcript_source,
         }
 
     if cmd == "download_proxy":

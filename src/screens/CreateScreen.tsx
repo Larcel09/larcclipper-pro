@@ -62,6 +62,7 @@ export function CreateScreen() {
   const lang = useStudioStore((s) => s.lang);
   const c = useStudioStore((s) => s.create);
   const onboarding = useStudioStore((s) => s.onboarding);
+  const engines = useStudioStore((s) => s.runtime.engines);
   const fallbackChain = useStudioStore((s) => s.settingsUi.fallbackChain);
   const customPrompt = useStudioStore((s) => s.settingsPromptOverride);
   const projects = useStudioStore((s) => s.projects);
@@ -79,6 +80,12 @@ export function CreateScreen() {
   const [openingSessionId, setOpeningSessionId] = useState<string | null>(null);
 
   const meta = c.metadata;
+  const whisperReady = useMemo(
+    () =>
+      engines.some((e) => e.name === 'whisper_cli' && e.available) &&
+      engines.some((e) => e.name === 'whisper_model' && e.available),
+    [engines]
+  );
   const groupedSubtitles = useMemo(
     () => groupSubtitleTracks(meta?.subtitleTracks ?? []),
     [meta?.subtitleTracks]
@@ -212,6 +219,7 @@ export function CreateScreen() {
         numClips: c.clipCountMode === 'auto' ? 5 : c.clipCount,
         outputLanguage: outLang,
         subtitleLang: subLang || undefined,
+        transcriptSource: c.transcriptSource,
         durationPreset: c.durationPreset,
         userDirection: c.direction.trim() || null,
         customTemplate: customPrompt.trim() || null,
@@ -310,7 +318,11 @@ export function CreateScreen() {
               if (studioApi.isTauriRuntime()) {
                 const picked = await studioApi.pickVideoFile();
                 if (picked) {
-                  patchCreate({ localFileName: picked, url: picked, transcriptSource: 'upload' });
+                  patchCreate({
+                    localFileName: picked,
+                    url: picked,
+                    transcriptSource: c.transcriptSource === 'whisper' ? 'whisper' : 'upload'
+                  });
                   void handleFetchMetadata(picked);
                 }
                 return;
@@ -323,7 +335,11 @@ export function CreateScreen() {
               if (studioApi.isTauriRuntime()) {
                 const picked = await studioApi.pickVideoFile();
                 if (picked) {
-                  patchCreate({ localFileName: picked, url: picked, transcriptSource: 'upload' });
+                  patchCreate({
+                    localFileName: picked,
+                    url: picked,
+                    transcriptSource: c.transcriptSource === 'whisper' ? 'whisper' : 'upload'
+                  });
                   void handleFetchMetadata(picked);
                 }
                 return;
@@ -335,7 +351,10 @@ export function CreateScreen() {
               e.preventDefault();
               const f = e.dataTransfer.files?.[0];
               if (f) {
-                patchCreate({ localFileName: f.name, transcriptSource: 'upload' });
+                patchCreate({
+                  localFileName: f.name,
+                  transcriptSource: c.transcriptSource === 'whisper' ? 'whisper' : 'upload'
+                });
               }
             }}
           >
@@ -602,6 +621,7 @@ export function CreateScreen() {
                 {(
                   [
                     { id: 'youtube', label: t('create.trYoutube') },
+                    { id: 'whisper', label: t('create.trWhisper') },
                     { id: 'upload', label: t('create.trUpload') }
                   ] as { id: TranscriptSource; label: string }[]
                 ).map((tr) => (
@@ -615,6 +635,26 @@ export function CreateScreen() {
                   </button>
                 ))}
               </div>
+              {c.transcriptSource === 'whisper' && (
+                <div className="flex items-center justify-between gap-2 mt-1.5 flex-wrap">
+                  {whisperReady ? (
+                    <span className="badge badge-success">{t('create.whisperReadyHint')}</span>
+                  ) : (
+                    <>
+                      <span className="muted" style={{ fontSize: 11.5 }}>
+                        {t('create.whisperMissingHint')}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm btn-pill"
+                        onClick={() => navigate('settings', 'engine')}
+                      >
+                        {t('create.whisperInstallBtn')}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
               {c.transcriptSource === 'upload' && (
                 <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                   <input

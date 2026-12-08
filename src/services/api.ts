@@ -12,7 +12,8 @@ import type {
   StyleConfig,
   SubtitleTrack,
   TimedWord,
-  TranscriptLine
+  TranscriptLine,
+  TranscriptSource
 } from '@/types/domain';
 import { CAPTION_PRESETS, normalizeCaptionPresetId, normalizeHookStyleId } from '@/lib/defaults';
 import { fmtSec } from '@/lib/format';
@@ -179,6 +180,7 @@ export interface AnalyzeResponseDto {
   words: TimedWord[];
   highlights: Highlight[];
   modelUsed: string;
+  transcriptSource?: string;
 }
 
 export interface ProxyDownloadDto {
@@ -230,7 +232,9 @@ function mapDependenciesPayload(raw: Record<string, any>): BinaryStatusDto[] {
     { key: 'ffmpeg', name: 'ffmpeg' },
     { key: 'ffprobe', name: 'ffprobe' },
     { key: 'deno', name: 'deno' },
-    { key: 'face_landmarker', name: 'face_landmarker' }
+    { key: 'face_landmarker', name: 'face_landmarker' },
+    { key: 'whisper_cli', name: 'whisper_cli' },
+    { key: 'whisper_model', name: 'whisper_model' }
   ];
   return entries.map(({ key, name }) => {
     const item = raw?.[key] ?? {};
@@ -844,6 +848,7 @@ export const studioApi = {
     numClips: number;
     outputLanguage: string;
     subtitleLang?: string;
+    transcriptSource?: TranscriptSource;
     durationPreset: DurationPreset;
     userDirection?: string | null;
     customTemplate?: string | null;
@@ -861,6 +866,7 @@ export const studioApi = {
       num_clips: req.numClips,
       output_language: req.outputLanguage,
       subtitle_lang: req.subtitleLang ?? '',
+      transcript_source: req.transcriptSource ?? 'auto',
       duration_preset: mapDurationPresetToPython(req.durationPreset),
       user_direction: req.userDirection ?? '',
       custom_prompt: req.customTemplate ?? '',
@@ -884,7 +890,8 @@ export const studioApi = {
       segments,
       words,
       highlights,
-      modelUsed: String(raw.model || req.model)
+      modelUsed: String(raw.model || req.model),
+      transcriptSource: typeof raw.transcript_source === 'string' ? raw.transcript_source : undefined
     };
   },
 

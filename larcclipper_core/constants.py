@@ -46,6 +46,9 @@ DEPENDENCY_URLS_WIN64: Dict[str, str] = {
         "https://storage.googleapis.com/mediapipe-models/"
         "face_landmarker/face_landmarker/float16/1/face_landmarker.task"
     ),
+    # Optional on-demand offline transcription (excluded from core "all" onboarding)
+    "whisper_cli": "https://github.com/ggml-org/whisper.cpp/releases/latest/download/whisper-bin-x64.zip",
+    "whisper_model": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
 }
 
 DEPENDENCY_URLS_LINUX: Dict[str, str] = {
@@ -53,10 +56,17 @@ DEPENDENCY_URLS_LINUX: Dict[str, str] = {
     "ffmpeg": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz",
     "deno": "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip",
     "face_landmarker": DEPENDENCY_URLS_WIN64["face_landmarker"],
+    "whisper_cli": DEPENDENCY_URLS_WIN64["whisper_cli"],
+    "whisper_model": DEPENDENCY_URLS_WIN64["whisper_model"],
 }
 
 FACE_LANDMARKER_FILENAME = "face_landmarker.task"
 MIN_FACE_LANDMARKER_BYTES = 100_000  # Official float16 model is ~3.7 MB
+
+WHISPER_DIRNAME = "whisper"
+WHISPER_CLI_NAME = "whisper-cli"
+WHISPER_MODEL_FILENAME = "ggml-base.bin"
+MIN_WHISPER_MODEL_BYTES = 50_000_000  # Official ggml-base.bin is ~148 MB
 
 DEFAULT_REPLIZ_BASE_URL = "https://api.repliz.com/public"
 

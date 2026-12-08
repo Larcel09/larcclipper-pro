@@ -71,7 +71,8 @@ export const idLocale = {
     gdrivePlaceholder: 'Tempel link berbagi Google Drive...',
     pasteBtn: 'Tempel',
     dropTitle: 'Jatuhkan file video ke sini atau klik untuk memilih',
-    dropSub: 'Mendukung MP4, MOV, MKV, WebM, AVI — otomatis memuat .srt/.vtt serumpun atau unggah di bawah',
+    dropSub:
+      'Mendukung MP4, MOV, MKV, WebM, AVI — otomatis memuat .srt/.vtt serumpun, transkripsi offline opsional, atau unggah subtitle di bawah',
     cookiesReady: 'Cookies YouTube aktif (1080p siap)',
     cookiesMissing: 'Cookies belum diatur (maks 480p)',
     previewHeatmap: 'Heatmap Most Replayed terdeteksi',
@@ -92,8 +93,12 @@ export const idLocale = {
     subGroupAuto: 'Otomatis',
     transcriptSource: 'Sumber Transkrip',
     trYoutube: 'Subtitle YouTube',
-    trWhisper: 'Auto .srt/.vtt',
+    trWhisper: 'Whisper (Offline)',
     trUpload: 'SRT',
+    whisperReadyHint: 'Whisper Offline (whisper-cli + ggml-base.bin) siap digunakan',
+    whisperMissingHint:
+      'Pasang Whisper CLI & ggml-base.bin (~148 MB) opsional di Pengaturan -> Dependensi untuk transkripsi offline.',
+    whisperInstallBtn: 'Buka Dependensi',
     uploadSrtBtn: 'Pilih File .srt',
     srtLoaded: 'Subtitle dimuat: {{name}}',
     analysisRange: 'Rentang Analisa',
@@ -441,7 +446,9 @@ export const idLocale = {
       ffmpeg: 'Reframe video, burn-in caption ASS & encode GPU',
       deno: 'Runtime JavaScript untuk ekstraksi signature YouTube',
       faceLandmarker: 'Model Google MediaPipe untuk pelacakan wajah pembicara aktif',
-      whisper: 'Transkripsi suara offline untuk file video lokal'
+      whisper: 'Transkripsi suara offline untuk file video lokal',
+      whisperCli: 'Binary whisper.cpp + DLL opsional untuk transkripsi suara offline',
+      whisperModel: 'Model Whisper base multibahasa opsional (~148 MB) untuk transkripsi offline'
     },
     gpu: {
       title: 'Akselerasi GPU',

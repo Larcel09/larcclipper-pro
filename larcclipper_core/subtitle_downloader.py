@@ -11,10 +11,13 @@ from .helpers import (
     build_ytdlp_common_args,
     format_srt_timestamp,
     resolve_managed_binary,
+    resolve_whisper_cli,
+    resolve_whisper_model,
     run_hidden,
 )
 from .json3_parser import parse_json3_file, words_from_srt_segments
 from .srt_parser import parse_srt_file
+from . import transcriber
 
 LogFn = Callable[[str], None]
 
@@ -58,11 +61,89 @@ def _pick_best_subtitle_file(
     return candidates[0]
 
 
+def _is_whisper_ready(bin_dir: Optional[str | Path] = None) -> bool:
+    return (
+        resolve_whisper_cli(bin_dir) is not None
+        and resolve_whisper_model(bin_dir) is not None
+    )
+
+
+def _download_audio_for_whisper(
+    url: str,
+    session_dir: Path,
+    *,
+    bin_dir: Optional[str | Path] = None,
+    cookies_path: Optional[str | Path] = None,
+    on_log: Optional[LogFn] = None,
+) -> Path:
+    """Download lightweight audio-only stream via managed yt-dlp for Whisper transcription."""
+    ytdlp = resolve_managed_binary("yt-dlp", bin_dir)
+    if ytdlp is None:
+        raise RuntimeError("yt-dlp is not installed. Download it in Settings -> Dependencies.")
+    if on_log:
+        on_log("Downloading audio stream for offline Whisper transcription...")
+
+    audio_dir = session_dir / "whisper_audio_tmp"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    out_tmpl = str(audio_dir / "source_audio.%(ext)s")
+    cmd = [
+        str(ytdlp),
+        *build_ytdlp_common_args(bin_dir=bin_dir, cookies_path=cookies_path),
+        "--no-playlist",
+        "-f",
+        "bestaudio[ext=m4a]/bestaudio/best",
+        "-o",
+        out_tmpl,
+        "--",
+        url,
+    ]
+    proc = run_hidden(cmd, env=build_ytdlp_base_env(bin_dir), timeout=600.0)
+    files = sorted(
+        (p for p in audio_dir.iterdir() if p.is_file() and p.stat().st_size > 0),
+        key=lambda p: p.stat().st_size,
+        reverse=True,
+    )
+    if proc.returncode != 0 or not files:
+        err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        raise RuntimeError(f"Failed to download audio stream for Whisper transcription: {err[:300]}")
+    return files[0]
+
+
+def _transcribe_online_with_whisper(
+    url: str,
+    session_dir: Path,
+    *,
+    language: str = "auto",
+    bin_dir: Optional[str | Path] = None,
+    cookies_path: Optional[str | Path] = None,
+    on_log: Optional[LogFn] = None,
+) -> Dict[str, Any]:
+    audio_dir = session_dir / "whisper_audio_tmp"
+    try:
+        audio_file = _download_audio_for_whisper(
+            url,
+            session_dir,
+            bin_dir=bin_dir,
+            cookies_path=cookies_path,
+            on_log=on_log,
+        )
+        return transcriber.transcribe_media(
+            audio_file,
+            session_dir,
+            language=language,
+            bin_dir=bin_dir,
+            on_log=on_log,
+        )
+    finally:
+        shutil.rmtree(audio_dir, ignore_errors=True)
+
+
 def download_subtitles(
     url: str,
     session_dir: str | Path,
     *,
     subtitle_lang: str = "id",
+    transcript_source: str = "auto",
     bin_dir: Optional[str | Path] = None,
     cookies_path: Optional[str | Path] = None,
     local_srt_path: Optional[str | Path] = None,
@@ -74,11 +155,43 @@ def download_subtitles(
     subs_dir = sdir / "subtitles"
     subs_dir.mkdir(parents=True, exist_ok=True)
 
+    source_mode = (transcript_source or "auto").strip().lower()
+    is_local_video = not (url or "").strip().startswith(("http://", "https://")) and Path(str(url or "")).is_file()
+
+    # Explicit Whisper mode requested by user
+    if source_mode == "whisper":
+        if not _is_whisper_ready(bin_dir):
+            missing = []
+            if resolve_whisper_cli(bin_dir) is None:
+                missing.append("Whisper CLI (whisper-cli)")
+            if resolve_whisper_model(bin_dir) is None:
+                missing.append("Whisper Model (ggml-base.bin)")
+            raise RuntimeError(
+                f"Offline Whisper transcription requires {' and '.join(missing)}. "
+                "Download them in Settings -> Dependencies."
+            )
+        whisper_lang = (subtitle_lang or "auto").strip() or "auto"
+        if is_local_video:
+            return transcriber.transcribe_media(
+                Path(str(url)),
+                sdir,
+                language=whisper_lang,
+                bin_dir=bin_dir,
+                on_log=on_log,
+            )
+        return _transcribe_online_with_whisper(
+            url,
+            sdir,
+            language=whisper_lang,
+            bin_dir=bin_dir,
+            cookies_path=cookies_path,
+            on_log=on_log,
+        )
+
     # Local SRT file supplied directly (or sibling <video_stem>.srt/.vtt auto-discovered for local videos)
     resolved_local_srt: Optional[Path] = (
         Path(str(local_srt_path)) if (local_srt_path and Path(str(local_srt_path)).is_file()) else None
     )
-    is_local_video = not (url or "").strip().startswith(("http://", "https://")) and Path(str(url or "")).is_file()
     if resolved_local_srt is None and is_local_video:
         vid_path = Path(str(url))
         lang_clean = (subtitle_lang or "id").strip()
@@ -99,9 +212,24 @@ def download_subtitles(
                     on_log(f"Auto-loaded local subtitle file: {cand.name}")
                 break
         if resolved_local_srt is None:
+            if _is_whisper_ready(bin_dir):
+                if on_log:
+                    on_log(
+                        f"No sibling .srt/.vtt found for '{vid_path.name}' — "
+                        "using installed Whisper for offline transcription..."
+                    )
+                return transcriber.transcribe_media(
+                    vid_path,
+                    sdir,
+                    language="auto" if lang_clean in ("", "all", "auto") else lang_clean,
+                    bin_dir=bin_dir,
+                    on_log=on_log,
+                )
             raise RuntimeError(
-                f"Local video '{vid_path.name}' requires a subtitle file (.srt or .vtt). "
-                f"Place '{vid_path.stem}.srt' next to the video or upload an .srt/.vtt file in Subtitle Source."
+                f"Local video '{vid_path.name}' requires a subtitle file (.srt or .vtt), "
+                f"or install optional Whisper offline transcription (whisper-cli + ggml-base.bin) "
+                f"in Settings -> Dependencies. Place '{vid_path.stem}.srt' next to the video "
+                f"or upload an .srt/.vtt file in Subtitle Source."
             )
 
     if resolved_local_srt is not None:
@@ -115,6 +243,7 @@ def download_subtitles(
             "segments": segments,
             "words": words,
             "language": subtitle_lang,
+            "transcript_source": "upload",
         }
 
     ytdlp = resolve_managed_binary("yt-dlp", bin_dir)
@@ -210,10 +339,25 @@ def download_subtitles(
         words = words_from_srt_segments(segments)
 
     if not segments:
+        if _is_whisper_ready(bin_dir):
+            if on_log:
+                on_log(
+                    f"No online subtitles found for language '{lang}' — "
+                    "falling back to installed Whisper for offline transcription..."
+                )
+            return _transcribe_online_with_whisper(
+                url,
+                sdir,
+                language="auto",
+                bin_dir=bin_dir,
+                cookies_path=cookies_path,
+                on_log=on_log,
+            )
         err = (proc_srt.stderr or proc_srt.stdout or "").strip()
         raise RuntimeError(
             f"No subtitles could be downloaded for language '{lang}'. "
-            f"Try another subtitle language or configure YouTube cookies. {err[:240]}"
+            f"Install optional Whisper (whisper-cli + ggml-base.bin) in Settings -> Dependencies "
+            f"for offline transcription, try another subtitle language, or configure YouTube cookies. {err[:240]}"
         )
 
     if on_log:
@@ -227,4 +371,5 @@ def download_subtitles(
         "segments": segments,
         "words": words,
         "language": lang,
+        "transcript_source": "youtube",
     }

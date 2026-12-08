@@ -4,12 +4,33 @@ import { useTranslation } from 'react-i18next';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 
-const MANAGED_DEPS = [
+interface ManagedDepItem {
+  id: string;
+  label: string;
+  descKey: string;
+  optional?: boolean;
+}
+
+const MANAGED_DEPS: readonly ManagedDepItem[] = [
   { id: 'yt-dlp', label: 'yt-dlp', descKey: 'settings.deps.ytdlp' },
   { id: 'ffmpeg', label: 'ffmpeg + ffprobe', descKey: 'settings.deps.ffmpeg' },
   { id: 'deno', label: 'deno', descKey: 'settings.deps.deno' },
-  { id: 'face_landmarker', label: 'MediaPipe Face Landmarker', descKey: 'settings.deps.faceLandmarker' }
-] as const;
+  { id: 'face_landmarker', label: 'MediaPipe Face Landmarker', descKey: 'settings.deps.faceLandmarker' },
+  {
+    id: 'whisper_cli',
+    label: 'Whisper CLI (whisper.cpp)',
+    descKey: 'settings.deps.whisperCli',
+    optional: true
+  },
+  {
+    id: 'whisper_model',
+    label: 'Whisper Model (ggml-base.bin)',
+    descKey: 'settings.deps.whisperModel',
+    optional: true
+  }
+];
+
+const CORE_ENGINE_IDS = new Set(['yt-dlp', 'ffmpeg', 'ffprobe', 'deno', 'face_landmarker']);
 
 export function DependenciesManager({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation();
@@ -33,12 +54,13 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
       binariesDir
     });
     if (notify) {
-      const ready = engines.filter((e) => e.available).length;
+      const coreEngines = engines.filter((e) => CORE_ENGINE_IDS.has(e.name));
+      const ready = coreEngines.filter((e) => e.available).length;
       pushToast(
-        engines.length
-          ? t('settings.diagDoneToast', { ready, total: engines.length })
+        coreEngines.length
+          ? t('settings.diagDoneToast', { ready, total: coreEngines.length })
           : t('common.desktopRequired'),
-        engines.length ? 'success' : 'info'
+        coreEngines.length ? 'success' : 'info'
       );
     }
   };
@@ -139,14 +161,17 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
             </tr>
           </thead>
           <tbody>
-            {MANAGED_DEPS.map((dep) => {
+            {(compact ? MANAGED_DEPS.filter((dep) => !dep.optional) : MANAGED_DEPS).map((dep) => {
               const st = runtime.engines.find((e) => e.name === dep.id);
               const ffprobeSt =
                 dep.id === 'ffmpeg' ? runtime.engines.find((e) => e.name === 'ffprobe') : null;
               const prog = runtime.depProgress[dep.id];
               const isRunning =
                 busyDep === dep.id ||
-                (busyAll && prog && (prog.status === 'downloading' || prog.status === 'extracting'));
+                (!dep.optional &&
+                  busyAll &&
+                  prog &&
+                  (prog.status === 'downloading' || prog.status === 'extracting'));
               const available =
                 dep.id === 'ffmpeg'
                   ? Boolean(st?.available && (!ffprobeSt || ffprobeSt.available))
@@ -155,8 +180,15 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
               return (
                 <tr key={dep.id}>
                   <td>
-                    <div className="font-semibold" style={{ fontSize: 13 }}>
-                      {dep.label}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold" style={{ fontSize: 13 }}>
+                        {dep.label}
+                      </span>
+                      {dep.optional && (
+                        <span className="badge badge-info" style={{ fontSize: 10 }}>
+                          {t('common.optional')}
+                        </span>
+                      )}
                     </div>
                     <div className="muted" style={{ fontSize: 11 }}>
                       {t(dep.descKey)}
@@ -192,6 +224,8 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
                           ? 'badge-accent'
                           : available
                           ? 'badge-success'
+                          : dep.optional
+                          ? 'badge-info'
                           : 'badge-warning'
                       }`}
                     >
@@ -207,7 +241,9 @@ export function DependenciesManager({ compact = false }: { compact?: boolean }) 
                   <td>
                     <button
                       type="button"
-                      className={`btn btn-sm btn-pill ${available ? 'btn-secondary' : 'btn-primary'}`}
+                      className={`btn btn-sm btn-pill ${
+                        available || dep.optional ? 'btn-secondary' : 'btn-primary'
+                      }`}
                       disabled={busyAll || busyDep !== null}
                       onClick={() => void handleDownloadOne(dep.id)}
                     >
