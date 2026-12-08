@@ -1,18 +1,22 @@
-"""MediaPipe FaceLandmarker + OpenCV active-speaker portrait reframer.
+"""MediaPipe FaceLandmarker + OpenCV active-speaker portrait reframer (v2).
 
-Tracks up to 5 faces per frame using MediaPipe 1.1+ Tasks API (`FaceLandmarker`
-with `face_landmarker.task`), detects who is actively speaking via inner-lip
-opening & motion variance, smooths horizontal framing with scene-cut snapping,
-and pipes crisp cropped BGR frames directly to FFmpeg with GPU + CPU fallback.
-Falls back gracefully to OpenCV Haar face detection or centered crop if
-`face_landmarker.task` is not yet downloaded.
+100% automatic portrait reframing with:
+- MediaPipe 1.1+ FaceLandmarker `FaceBlendshapes` active-speaker scoring
+  (`jawOpen`, `mouthFunnel`, `mouthPucker`) with 24-landmark `LIP_INDICES` fallback
+- Speaker-hold hysteresis (`min_hold_frames`) + scene-cut instant snapping
+- Smooth linear sample interpolation across non-sampled frames + 1.5s no-face center drift
+- Dynamic `auto_split_2` top/bottom dual-speaker composition (filtering phantom faces)
+- Automatic spatial-cluster `detect_streamer_facecam` (corner facecam vs dual-host vs center)
+- Bounded-queue FFmpeg pipe writer with stall watchdog + OpenCV Haar / CPU libx264 fallbacks
 """
 
 from __future__ import annotations
 
+import math
+import queue
 import subprocess
 import threading
-from collections import deque
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -26,6 +30,151 @@ from .helpers import resolve_face_landmarker_model, resolve_managed_binary
 LogFn = Callable[[str], None]
 ProgressFn = Callable[[float, str], None]
 
+# 24 inner + key outer MediaPipe FaceMesh lip landmarks for span-ratio fallback
+LIP_INDICES: Tuple[int, ...] = (
+    78, 191, 80, 81, 82, 13, 312, 311, 310, 415,
+    308, 324, 318, 402, 317, 14, 87, 178, 88, 95,
+    61, 291, 0, 17,
+)
+
+
+def smoothing_to_alpha(smoothing: float) -> float:
+    """Map UI smoothing slider (0..100, 100 = smoothest) to EMA alpha in [0.04, 0.45]."""
+    val = max(0.0, min(100.0, float(75.0 if smoothing is None else smoothing)))
+    return 0.45 - (val / 100.0) * (0.45 - 0.04)
+
+
+def interpolate_sampled_centers(
+    sampled: List[Optional[float]],
+    scene_cuts: List[bool],
+) -> List[float]:
+    """Linearly interpolate ``None`` gaps between sampled centers, breaking at scene cuts."""
+    n = len(sampled)
+    if n == 0:
+        return []
+
+    cuts = [bool(scene_cuts[i]) if i < len(scene_cuts) else False for i in range(n)]
+    cut_indices = [i for i in range(1, n) if cuts[i]]
+    boundaries = [0, *cut_indices, n]
+
+    out = [0.5] * n
+    for seg_idx in range(len(boundaries) - 1):
+        start, end = boundaries[seg_idx], boundaries[seg_idx + 1]
+        known = [
+            (i, max(0.0, min(1.0, float(sampled[i]))))
+            for i in range(start, end)
+            if sampled[i] is not None
+        ]
+        if not known:
+            continue
+
+        first_idx, first_val = known[0]
+        for i in range(start, first_idx):
+            out[i] = first_val
+
+        for k in range(len(known) - 1):
+            idx_a, val_a = known[k]
+            idx_b, val_b = known[k + 1]
+            span = max(1, idx_b - idx_a)
+            for i in range(idx_a, idx_b + 1):
+                t = (i - idx_a) / span
+                out[i] = val_a + (val_b - val_a) * t
+
+        last_idx, last_val = known[-1]
+        for i in range(last_idx, end):
+            out[i] = last_val
+
+    return [max(0.0, min(1.0, v)) for v in out]
+
+
+def select_active_speaker(
+    faces: List[Dict[str, float]],
+    *,
+    current_cx: float,
+    hold_frames: int,
+    min_hold_frames: int,
+    is_cut: bool = False,
+) -> Tuple[float, int]:
+    """Automatically select active speaker center with hold hysteresis (zero manual override)."""
+    cur = max(0.0, min(1.0, float(current_cx)))
+    if not faces:
+        return cur, hold_frames + 1
+
+    same_face: Optional[Dict[str, float]] = None
+    best_dist = 0.15
+    for f in faces:
+        dist = abs(float(f["cx"]) - cur)
+        if dist < best_dist:
+            best_dist = dist
+            same_face = f
+
+    best_face = faces[0]
+    best_score = -1.0
+    for f in faces:
+        cx = float(f["cx"])
+        area = float(f.get("area", 0.04))
+        speak = float(f.get("speak_score", f.get("lip_open", 0.0)))
+        stickiness = 0.04 if abs(cx - cur) < 0.12 else 0.0
+        score = speak * 2.5 + min(0.30, area * 3.0) + stickiness
+        if score > best_score:
+            best_score = score
+            best_face = f
+
+    best_cx = max(0.0, min(1.0, float(best_face["cx"])))
+    if is_cut:
+        return best_cx, 0
+
+    is_same_speaker = abs(best_cx - cur) < 0.12
+    if is_same_speaker:
+        return best_cx, hold_frames + 1
+
+    if hold_frames < min_hold_frames:
+        stay_cx = max(0.0, min(1.0, float(same_face["cx"]))) if same_face is not None else cur
+        return stay_cx, hold_frames + 1
+
+    return best_cx, 0
+
+
+def detect_dual_speaker_frames(
+    per_frame_faces: List[List[Dict[str, float]]],
+    *,
+    min_consecutive: int = 8,
+) -> List[Optional[Tuple[float, float]]]:
+    """Identify sustained dual-speaker 2-shot frames, filtering brief phantom faces."""
+    n = len(per_frame_faces)
+    candidates: List[Optional[Tuple[float, float]]] = [None] * n
+
+    for idx, faces in enumerate(per_frame_faces):
+        prominent = [f for f in faces if float(f.get("area", 0.0)) >= 0.015]
+        if len(prominent) < 2:
+            continue
+        prominent.sort(key=lambda f: float(f.get("area", 0.0)), reverse=True)
+        for a_i in range(len(prominent)):
+            matched = False
+            for b_i in range(a_i + 1, len(prominent)):
+                c1 = max(0.0, min(1.0, float(prominent[a_i]["cx"])))
+                c2 = max(0.0, min(1.0, float(prominent[b_i]["cx"])))
+                if abs(c1 - c2) >= 0.28:
+                    candidates[idx] = (min(c1, c2), max(c1, c2))
+                    matched = True
+                    break
+            if matched:
+                break
+
+    req = max(1, int(min_consecutive))
+    result: List[Optional[Tuple[float, float]]] = [None] * n
+    run_start: Optional[int] = None
+    for idx in range(n + 1):
+        active = idx < n and candidates[idx] is not None
+        if active and run_start is None:
+            run_start = idx
+        elif not active and run_start is not None:
+            if (idx - run_start) >= req:
+                for k in range(run_start, idx):
+                    result[k] = candidates[k]
+            run_start = None
+    return result
+
 
 def smooth_camera_positions(
     raw_centers: List[float],
@@ -33,22 +182,48 @@ def smooth_camera_positions(
     *,
     alpha: float = 0.14,
     deadzone: float = 0.025,
+    snap_threshold: float = 0.35,
 ) -> List[float]:
-    """Smooth normalized horizontal camera centers [0..1] with deadzone and cut snapping."""
+    """Smooth normalized horizontal camera centers [0..1] with deadzone and cut/jump snapping."""
     if not raw_centers:
         return []
     cuts = scene_cuts or [False] * len(raw_centers)
-    smoothed: List[float] = [float(raw_centers[0])]
-    current = float(raw_centers[0])
+    current = max(0.0, min(1.0, float(raw_centers[0])))
+    smoothed: List[float] = [current]
 
     for i in range(1, len(raw_centers)):
-        target = float(raw_centers[i])
-        if i < len(cuts) and cuts[i]:
+        target = max(0.0, min(1.0, float(raw_centers[i])))
+        is_cut = i < len(cuts) and bool(cuts[i])
+        diff = abs(target - current)
+        if is_cut or diff >= snap_threshold:
             current = target
-        elif abs(target - current) > deadzone:
+        elif diff > deadzone:
             current = current + (target - current) * alpha
         smoothed.append(max(0.0, min(1.0, current)))
     return smoothed
+
+
+def _smooth_dual_tracks(
+    dual_centers: List[Optional[Tuple[float, float]]],
+    *,
+    alpha: float,
+) -> List[Optional[Tuple[float, float]]]:
+    """Apply EMA smoothing across contiguous dual-speaker runs without leaking across gaps."""
+    out: List[Optional[Tuple[float, float]]] = list(dual_centers)
+    n = len(out)
+    run_start: Optional[int] = None
+    for i in range(n + 1):
+        active = i < n and out[i] is not None
+        if active and run_start is None:
+            run_start = i
+        elif not active and run_start is not None:
+            if i - run_start > 1:
+                lefts = smooth_camera_positions([out[k][0] for k in range(run_start, i)], alpha=alpha)  # type: ignore[index]
+                rights = smooth_camera_positions([out[k][1] for k in range(run_start, i)], alpha=alpha)  # type: ignore[index]
+                for offset, k in enumerate(range(run_start, i)):
+                    out[k] = (lefts[offset], rights[offset])
+            run_start = None
+    return out
 
 
 def compute_crop_box(
@@ -81,34 +256,58 @@ def compute_crop_box(
 def _detect_faces_mediapipe(
     frame_rgb: np.ndarray,
     landmarker: Any,
-    timestamp_ms: int,
+    timestamp_ms: int = 0,
+    *,
+    is_video: bool = True,
 ) -> List[Dict[str, float]]:
-    """Run MediaPipe FaceLandmarker on an RGB frame and return face centers + lip openness."""
+    """Run MediaPipe FaceLandmarker and extract geometry + FaceBlendshapes speak_score."""
     import mediapipe as mp
 
     mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
-    result = landmarker.detect_for_video(mp_img, timestamp_ms)
+    result = landmarker.detect_for_video(mp_img, timestamp_ms) if is_video else landmarker.detect(mp_img)
     faces: List[Dict[str, float]] = []
     if not result or not result.face_landmarks:
         return faces
 
-    for lm_list in result.face_landmarks:
+    blendshape_lists = getattr(result, "face_blendshapes", None) or []
+    for idx, lm_list in enumerate(result.face_landmarks):
         if len(lm_list) < 200:
             continue
         xs = [p.x for p in lm_list]
         ys = [p.y for p in lm_list]
         min_x, max_x = min(xs), max(xs)
         min_y, max_y = min(ys), max(ys)
+        face_w = max(0.01, max_x - min_x)
         face_h = max(0.01, max_y - min_y)
-        face_area = max(0.0001, (max_x - min_x) * face_h)
-        # Inner upper lip (13) and inner lower lip (14)
+        face_area = max(0.0001, face_w * face_h)
         lip_open = abs(lm_list[14].y - lm_list[13].y) / face_h
-        cx = (min_x + max_x) * 0.5
+
+        lip_ys = [lm_list[i].y for i in LIP_INDICES if i < len(lm_list)]
+        lip_span_ratio = ((max(lip_ys) - min(lip_ys)) / face_h) if lip_ys else lip_open
+
+        speak_score = lip_span_ratio
+        if idx < len(blendshape_lists) and blendshape_lists[idx]:
+            bs = {
+                cat.category_name: float(cat.score or 0.0)
+                for cat in blendshape_lists[idx]
+                if getattr(cat, "category_name", None)
+            }
+            if bs:
+                speak_score = (
+                    bs.get("jawOpen", 0.0) * 1.4
+                    + bs.get("mouthFunnel", 0.0) * 0.6
+                    + bs.get("mouthPucker", 0.0) * 0.4
+                )
+
         faces.append(
             {
-                "cx": float(max(0.0, min(1.0, cx))),
+                "cx": float(max(0.0, min(1.0, (min_x + max_x) * 0.5))),
+                "cy": float(max(0.0, min(1.0, (min_y + max_y) * 0.5))),
+                "w": float(max(0.0, min(1.0, face_w))),
+                "h": float(max(0.0, min(1.0, face_h))),
                 "area": float(face_area),
                 "lip_open": float(lip_open),
+                "speak_score": float(speak_score),
             }
         )
     return faces
@@ -123,33 +322,26 @@ def _detect_faces_haar(frame_bgr: np.ndarray, cascade: Any) -> List[Dict[str, fl
     for (x, y, fw, fh) in rects:
         faces.append(
             {
-                "cx": float((x + fw * 0.5) / max(1, w)),
+                "cx": float(max(0.0, min(1.0, (x + fw * 0.5) / max(1, w)))),
+                "cy": float(max(0.0, min(1.0, (y + fh * 0.5) / max(1, h)))),
+                "w": float(max(0.0, min(1.0, fw / max(1, w)))),
+                "h": float(max(0.0, min(1.0, fh / max(1, h)))),
                 "area": float((fw * fh) / max(1, w * h)),
                 "lip_open": 0.0,
+                "speak_score": 0.0,
             }
         )
     return faces
 
 
-def _analyze_speaker_track(
-    input_path: Path,
+def _init_face_detector(
+    bin_dir: Optional[str | Path],
     *,
-    bin_dir: Optional[str | Path] = None,
-    sample_every: int = 3,
+    running_mode_name: str,
+    output_blendshapes: bool,
     on_log: Optional[LogFn] = None,
-) -> Tuple[List[float], List[bool], Dict[str, Any]]:
-    """Pass 1: Detect active speaker horizontal track & scene cuts across the clip."""
-    cap = cv2.VideoCapture(str(input_path))
-    if not cap.isOpened():
-        raise RuntimeError(f"OpenCV could not open video: {input_path}")
-
-    fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-    if fps <= 1.0 or fps > 120.0:
-        fps = 30.0
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
-    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-
+) -> Tuple[Any, Any, str]:
+    """Initialize MediaPipe FaceLandmarker (via Unicode-safe buffer) or OpenCV Haar fallback."""
     model_path = resolve_face_landmarker_model(bin_dir)
     landmarker = None
     haar = None
@@ -160,14 +352,15 @@ def _analyze_speaker_track(
             from mediapipe.tasks import python as mp_python
             from mediapipe.tasks.python import vision
 
+            mode = vision.RunningMode.VIDEO if running_mode_name == "VIDEO" else vision.RunningMode.IMAGE
             options = vision.FaceLandmarkerOptions(
                 base_options=mp_python.BaseOptions(model_asset_buffer=model_path.read_bytes()),
-                running_mode=vision.RunningMode.VIDEO,
+                running_mode=mode,
                 num_faces=5,
                 min_face_detection_confidence=0.45,
                 min_face_presence_confidence=0.45,
                 min_tracking_confidence=0.45,
-                output_face_blendshapes=False,
+                output_face_blendshapes=output_blendshapes,
             )
             landmarker = vision.FaceLandmarker.create_from_options(options)
             tracker_engine = "mediapipe_face_landmarker"
@@ -187,14 +380,267 @@ def _analyze_speaker_track(
                     "Portrait tracking: face_landmarker.task not installed — using OpenCV face tracking fallback."
                 )
 
-    raw_centers: List[float] = []
+    return landmarker, haar, tracker_engine
+
+
+def _cluster_face_observations(per_frame_faces: List[List[Dict[str, float]]]) -> List[Dict[str, Any]]:
+    """Group per-frame face detections into spatially consistent clusters."""
+    clusters: List[Dict[str, Any]] = []
+    total_frames = len(per_frame_faces)
+    if total_frames == 0:
+        return clusters
+
+    for frame_idx, faces in enumerate(per_frame_faces):
+        for f in faces:
+            cx = float(f.get("cx", 0.5))
+            cy = float(f.get("cy", 0.5))
+            best_cluster = None
+            best_dist = 0.12
+            for cl in clusters:
+                if frame_idx in cl["frames"]:
+                    continue
+                dist = math.hypot(cx - cl["mean_cx"], cy - cl["mean_cy"])
+                if dist <= best_dist:
+                    best_dist = dist
+                    best_cluster = cl
+
+            if best_cluster is None:
+                clusters.append(
+                    {
+                        "frames": {frame_idx},
+                        "samples": [f],
+                        "mean_cx": cx,
+                        "mean_cy": cy,
+                    }
+                )
+            else:
+                best_cluster["frames"].add(frame_idx)
+                best_cluster["samples"].append(f)
+                n_s = len(best_cluster["samples"])
+                best_cluster["mean_cx"] = sum(float(s["cx"]) for s in best_cluster["samples"]) / n_s
+                best_cluster["mean_cy"] = sum(float(s["cy"]) for s in best_cluster["samples"]) / n_s
+
+    min_frames = 1 if total_frames <= 1 else max(2, math.ceil(total_frames * 0.4))
+    valid: List[Dict[str, Any]] = []
+    for cl in clusters:
+        count = len(cl["frames"])
+        if count < min_frames:
+            continue
+        samples = cl["samples"]
+        cxs = [float(s["cx"]) for s in samples]
+        cys = [float(s["cy"]) for s in samples]
+        std_cx = float(np.std(cxs))
+        std_cy = float(np.std(cys))
+        if std_cx >= 0.08 or std_cy >= 0.08:
+            continue
+
+        ws = [float(s.get("w", 0.14)) for s in samples]
+        hs = [float(s.get("h", 0.20)) for s in samples]
+        persistence = count / total_frames
+        stability = 1.0 - min(1.0, (std_cx + std_cy) / 0.16)
+        confidence = min(1.0, persistence * (0.7 + 0.3 * stability))
+        valid.append(
+            {
+                "cx": float(np.median(cxs)),
+                "cy": float(np.median(cys)),
+                "w": float(np.median(ws)),
+                "h": float(np.median(hs)),
+                "count": count,
+                "persistence": persistence,
+                "confidence": confidence,
+            }
+        )
+
+    valid.sort(key=lambda c: (c["confidence"], c["w"] * c["h"]), reverse=True)
+    return valid
+
+
+def _is_corner_or_edge_facecam(cluster: Dict[str, Any]) -> bool:
+    """Return True if a stationary face cluster sits in a streamer webcam corner/edge."""
+    cx = cluster["cx"]
+    cy = cluster["cy"]
+    w = cluster["w"]
+    is_corner_x = cx <= 0.34 or cx >= 0.66
+    is_corner_y = cy <= 0.32 or cy >= 0.62
+    return (is_corner_x and is_corner_y) or cx <= 0.25 or cx >= 0.75 or (cy >= 0.68 and w <= 0.24)
+
+
+def _classify_facecam_samples(per_frame_faces: List[List[Dict[str, float]]]) -> Dict[str, Any]:
+    """Classify sampled per-frame detections into facecam, dual_host, center_single, or none."""
+    valid = _cluster_face_observations(per_frame_faces)
+    if not valid:
+        return {"layout": "none", "confidence": 0.0}
+
+    # Check side-by-side dual_host layout first so left/right hosts are not mistaken for corner facecam
+    if len(valid) >= 2:
+        for i in range(len(valid)):
+            for j in range(i + 1, len(valid)):
+                a, b = valid[i], valid[j]
+                left, right = (a, b) if a["cx"] <= b["cx"] else (b, a)
+                if (
+                    abs(right["cx"] - left["cx"]) >= 0.28
+                    and left["cx"] < 0.48
+                    and right["cx"] > 0.52
+                    and abs(left["cy"] - right["cy"]) < 0.25
+                ):
+                    return {
+                        "layout": "dual_host",
+                        "left": {
+                            "cx": round(left["cx"], 4),
+                            "cy": round(left["cy"], 4),
+                            "w": round(left["w"], 4),
+                            "h": round(left["h"], 4),
+                        },
+                        "right": {
+                            "cx": round(right["cx"], 4),
+                            "cy": round(right["cy"], 4),
+                            "w": round(right["w"], 4),
+                            "h": round(right["h"], 4),
+                        },
+                        "confidence": round((left["confidence"] + right["confidence"]) * 0.5, 4),
+                    }
+
+    corner_candidates = [c for c in valid if _is_corner_or_edge_facecam(c)]
+    if corner_candidates:
+        cam = corner_candidates[0]
+        vert = "bottom" if cam["cy"] >= 0.5 else "top"
+        horiz = "right" if cam["cx"] >= 0.5 else "left"
+        return {
+            "layout": "facecam",
+            "corner": f"{vert}-{horiz}",
+            "face_cx": round(cam["cx"], 4),
+            "face_cy": round(cam["cy"], 4),
+            "face_w": round(cam["w"], 4),
+            "face_h": round(cam["h"], 4),
+            "confidence": round(cam["confidence"], 4),
+        }
+
+    primary = valid[0]
+    return {
+        "layout": "center_single",
+        "face_cx": round(primary["cx"], 4),
+        "face_cy": round(primary["cy"], 4),
+        "face_w": round(primary["w"], 4),
+        "face_h": round(primary["h"], 4),
+        "confidence": round(primary["confidence"], 4),
+    }
+
+
+def _detect_frame_faces(
+    frame_bgr: np.ndarray,
+    *,
+    landmarker: Any,
+    haar: Any,
+    timestamp_ms: int = 0,
+    is_video: bool = True,
+) -> List[Dict[str, float]]:
+    """Run the active face detector (MediaPipe or Haar) on a single BGR frame."""
+    if landmarker is not None:
+        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        return _detect_faces_mediapipe(rgb, landmarker, timestamp_ms, is_video=is_video)
+    if haar is not None:
+        return _detect_faces_haar(frame_bgr, haar)
+    return []
+
+
+def detect_streamer_facecam(
+    input_path: str | Path,
+    *,
+    bin_dir: Optional[str | Path] = None,
+    sample_count: int = 14,
+) -> Dict[str, Any]:
+    """Sample frames across ``input_path`` and classify stationary facecam / dual-host layout."""
+    cap = cv2.VideoCapture(str(input_path))
+    if not cap.isOpened():
+        return {"layout": "none", "confidence": 0.0}
+
+    landmarker, haar, _ = _init_face_detector(
+        bin_dir, running_mode_name="IMAGE", output_blendshapes=False
+    )
+    if landmarker is None and haar is None:
+        cap.release()
+        return {"layout": "none", "confidence": 0.0}
+
+    per_frame_faces: List[List[Dict[str, float]]] = []
+    target_samples = max(1, int(sample_count))
+    try:
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total_frames > 0:
+            n_pick = min(target_samples, total_frames)
+            indices = sorted(
+                {int(round(i * (total_frames - 1) / max(1, n_pick - 1))) for i in range(n_pick)}
+            )
+            for idx in indices:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, float(idx))
+                ok, frame = cap.read()
+                if ok and frame is not None:
+                    per_frame_faces.append(
+                        _detect_frame_faces(frame, landmarker=landmarker, haar=haar, is_video=False)
+                    )
+        else:
+            while len(per_frame_faces) < target_samples:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    break
+                per_frame_faces.append(
+                    _detect_frame_faces(frame, landmarker=landmarker, haar=haar, is_video=False)
+                )
+    finally:
+        cap.release()
+        if landmarker is not None:
+            try:
+                landmarker.close()
+            except Exception:
+                pass
+
+    return _classify_facecam_samples(per_frame_faces)
+
+
+def _analyze_speaker_track(
+    input_path: Path,
+    *,
+    bin_dir: Optional[str | Path] = None,
+    sample_every: int = 3,
+    smoothing: float = 75.0,
+    auto_split_2: bool = False,
+    on_log: Optional[LogFn] = None,
+    on_progress: Optional[ProgressFn] = None,
+) -> Tuple[List[float], List[bool], Dict[str, Any]]:
+    """Pass 1: Detect active speaker track, scene cuts, and optional sustained 2-shot spans."""
+    cap = cv2.VideoCapture(str(input_path))
+    if not cap.isOpened():
+        raise RuntimeError(f"OpenCV could not open video: {input_path}")
+
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+    if fps <= 1.0 or fps > 120.0:
+        fps = 30.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+
+    landmarker, haar, tracker_engine = _init_face_detector(
+        bin_dir, running_mode_name="VIDEO", output_blendshapes=True, on_log=on_log
+    )
+
+    min_hold_frames = max(1, int(round(fps * 0.9)))
+    no_face_drift_frames = max(1, int(round(fps * 1.5)))
+    step = max(1, int(sample_every))
+
+    sampled: List[Optional[float]] = []
     scene_cuts: List[bool] = []
+    per_frame_faces: List[List[Dict[str, float]]] = []
     prev_small: Optional[np.ndarray] = None
     last_cx = 0.5
-    # Track recent lip openness per spatial bucket (left/center/right) for active speaker
-    bucket_lips: Dict[int, deque[float]] = {i: deque(maxlen=8) for i in range(5)}
+    has_locked_speaker = False
+    hold_frames = 0
+    no_face_frames = 0
+    drift_started = False
+    last_faces: List[Dict[str, float]] = []
+    last_eval_frame = -1
+    last_sample_frame = -1
     frame_idx = 0
     last_ts_ms = -1
+    progress_step = max(1, total_frames // 20) if total_frames > 0 else 30
 
     try:
         while True:
@@ -202,7 +648,6 @@ def _analyze_speaker_track(
             if not ok:
                 break
 
-            # Cheap scene-cut check on 64x36 grayscale thumbnail
             small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (64, 36))
             is_cut = False
             if prev_small is not None:
@@ -211,38 +656,67 @@ def _analyze_speaker_track(
                     is_cut = True
             prev_small = small
 
-            if frame_idx % max(1, sample_every) == 0 or is_cut:
+            if is_cut:
+                no_face_frames = 0
+                hold_frames = 0
+                drift_started = False
+                last_faces = []
+
+            if frame_idx % step == 0 or is_cut:
                 faces: List[Dict[str, float]] = []
                 if landmarker is not None:
                     ts_ms = max(last_ts_ms + 1, int(round((frame_idx / fps) * 1000.0)))
                     last_ts_ms = ts_ms
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    faces = _detect_faces_mediapipe(rgb, landmarker, ts_ms)
+                    faces = _detect_faces_mediapipe(rgb, landmarker, ts_ms, is_video=True)
                 elif haar is not None:
                     faces = _detect_faces_haar(frame, haar)
 
                 if faces:
-                    best_cx = last_cx
-                    best_score = -1.0
-                    for f in faces:
-                        bucket = min(4, max(0, int(f["cx"] * 5)))
-                        bucket_lips[bucket].append(f["lip_open"])
-                        hist = bucket_lips[bucket]
-                        lip_activity = (
-                            float(np.std(hist)) * 4.0 + f["lip_open"] * 2.5
-                            if len(hist) >= 2
-                            else f["lip_open"] * 2.5
-                        )
-                        # Weight active mouth movement + face prominence + slight stickiness
-                        stickiness = 0.08 if abs(f["cx"] - last_cx) < 0.15 else 0.0
-                        score = lip_activity * 2.0 + min(0.3, f["area"] * 4.0) + stickiness
-                        if score > best_score:
-                            best_score = score
-                            best_cx = f["cx"]
-                    last_cx = best_cx
+                    elapsed = max(1, frame_idx - last_eval_frame) if last_eval_frame >= 0 else 1
+                    chosen_cx, hold_frames = select_active_speaker(
+                        faces,
+                        current_cx=last_cx,
+                        hold_frames=hold_frames + elapsed - 1,
+                        min_hold_frames=min_hold_frames,
+                        is_cut=(is_cut or not has_locked_speaker),
+                    )
+                    has_locked_speaker = True
+                    last_eval_frame = frame_idx
+                    last_cx = chosen_cx
+                    no_face_frames = 0
+                    drift_started = False
+                    last_faces = faces
+                    sampled.append(chosen_cx)
+                else:
+                    last_faces = []
+                    inc = max(1, frame_idx - last_sample_frame) if last_sample_frame >= 0 else 1
+                    no_face_frames += inc
+                    if no_face_frames >= no_face_drift_frames:
+                        has_locked_speaker = False
+                        if not drift_started:
+                            drift_started = True
+                            sampled.append(last_cx)
+                        else:
+                            last_cx = last_cx + (0.5 - last_cx) * 0.2
+                            if abs(0.5 - last_cx) < 0.01:
+                                last_cx = 0.5
+                            sampled.append(last_cx)
+                    else:
+                        sampled.append(None)
+                last_sample_frame = frame_idx
+            else:
+                sampled.append(None)
+                if not last_faces:
+                    no_face_frames += 1
 
-            raw_centers.append(last_cx)
             scene_cuts.append(is_cut)
+            per_frame_faces.append(last_faces)
+
+            if on_progress and total_frames > 0 and (frame_idx % progress_step == 0 or frame_idx + 1 == total_frames):
+                pct = 15.0 + min(1.0, (frame_idx + 1) / total_frames) * 33.0
+                on_progress(pct, "Tracking active speaker faces...")
+
             frame_idx += 1
     finally:
         cap.release()
@@ -252,15 +726,52 @@ def _analyze_speaker_track(
             except Exception:
                 pass
 
-    smoothed = smooth_camera_positions(raw_centers, scene_cuts)
-    meta = {
+    if on_progress and frame_idx > 0:
+        on_progress(48.0, "Smoothing speaker camera path...")
+
+    alpha = smoothing_to_alpha(smoothing)
+    interpolated = interpolate_sampled_centers(sampled, scene_cuts)
+    smoothed = smooth_camera_positions(interpolated, scene_cuts, alpha=alpha, snap_threshold=0.35)
+
+    dual_centers: List[Optional[Tuple[float, float]]] = [None] * len(smoothed)
+    if auto_split_2 and per_frame_faces:
+        raw_dual = detect_dual_speaker_frames(per_frame_faces, min_consecutive=8)
+        dual_centers = _smooth_dual_tracks(raw_dual, alpha=alpha)
+
+    meta: Dict[str, Any] = {
         "fps": fps,
         "width": width,
         "height": height,
         "frame_count": len(smoothed) or total_frames,
         "tracker_engine": tracker_engine,
+        "dual_centers": dual_centers,
     }
     return smoothed, scene_cuts, meta
+
+
+def _compose_reframed_frame(
+    frame: np.ndarray,
+    *,
+    cx: float,
+    dual_pair: Optional[Tuple[float, float]],
+    target_w: int,
+    target_h: int,
+) -> np.ndarray:
+    """Compose either a single full-height crop or a 2-speaker top/bottom split crop."""
+    src_h, src_w = frame.shape[:2]
+    if dual_pair is not None:
+        left_cx, right_cx = dual_pair
+        top_h = max(2, (target_h // 2) & ~1)
+        bot_h = max(2, target_h - top_h)
+        lx, ly, lcw, lch = compute_crop_box(src_w, src_h, target_w, top_h, left_cx)
+        rx, ry, rcw, rch = compute_crop_box(src_w, src_h, target_w, bot_h, right_cx)
+        top_img = cv2.resize(frame[ly : ly + lch, lx : lx + lcw], (target_w, top_h), interpolation=cv2.INTER_AREA)
+        bot_img = cv2.resize(frame[ry : ry + rch, rx : rx + rcw], (target_w, bot_h), interpolation=cv2.INTER_AREA)
+        return np.vstack((top_img, bot_img))
+
+    x, y, cw, ch = compute_crop_box(src_w, src_h, target_w, target_h, cx)
+    cropped = frame[y : y + ch, x : x + cw]
+    return cv2.resize(cropped, (target_w, target_h), interpolation=cv2.INTER_AREA)
 
 
 def _pipe_cropped_frames(
@@ -276,8 +787,11 @@ def _pipe_cropped_frames(
     encoder: str,
     quality: str,
     use_gpu: bool,
+    dual_centers: Optional[List[Optional[Tuple[float, float]]]] = None,
+    stall_timeout_sec: float = 300.0,
+    on_progress: Optional[ProgressFn] = None,
 ) -> Tuple[bool, str]:
-    """Stream cropped & resized BGR frames to FFmpeg stdin and mux original audio."""
+    """Stream cropped & resized BGR frames to FFmpeg stdin with stall watchdog and audio mux."""
     encode_args = get_video_encode_args(encoder=encoder, quality=quality, use_gpu=use_gpu)
     cmd = [
         str(ffmpeg_path),
@@ -339,35 +853,130 @@ def _pipe_cropped_frames(
     stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
     stderr_thread.start()
 
+    timeout_sec = max(0.05, float(stall_timeout_sec))
+    poll_sec = min(1.0, max(0.02, timeout_sec / 4.0))
+    frame_queue: queue.Queue[Optional[bytes]] = queue.Queue(maxsize=2)
+    activity_lock = threading.Lock()
+    write_started_at: List[Optional[float]] = [None]
+    last_progress_at: List[float] = [time.monotonic()]
+    stalled = threading.Event()
+    pipe_broken = threading.Event()
+    stop_watchdog = threading.Event()
+    writer_done = threading.Event()
+    writer_error: List[BaseException] = []
+
+    def _write_frames() -> None:
+        try:
+            assert proc.stdin is not None
+            while not stalled.is_set() and not pipe_broken.is_set():
+                try:
+                    payload = frame_queue.get(timeout=0.05)
+                except queue.Empty:
+                    continue
+                if payload is None:
+                    break
+                with activity_lock:
+                    write_started_at[0] = time.monotonic()
+                try:
+                    proc.stdin.write(payload)
+                except BrokenPipeError:
+                    pipe_broken.set()
+                    break
+                except OSError:
+                    if not stalled.is_set():
+                        pipe_broken.set()
+                    break
+                finally:
+                    with activity_lock:
+                        write_started_at[0] = None
+                        last_progress_at[0] = time.monotonic()
+        except BaseException as exc:
+            writer_error.append(exc)
+        finally:
+            writer_done.set()
+
+    def _watchdog() -> None:
+        while not stop_watchdog.wait(timeout=poll_sec):
+            now = time.monotonic()
+            with activity_lock:
+                started = write_started_at[0]
+                last_prog = last_progress_at[0]
+            ref = started if started is not None else last_prog
+            if (now - ref) >= timeout_sec:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                stalled.set()
+                break
+
+    writer_thread = threading.Thread(target=_write_frames, daemon=True)
+    watchdog_thread = threading.Thread(target=_watchdog, daemon=True)
+    writer_thread.start()
+    watchdog_thread.start()
+
     cap = cv2.VideoCapture(str(input_path))
+    total_est = len(centers) or max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0))
+    progress_step = max(1, total_est // 20)
     idx = 0
     write_failed = False
+
     try:
-        assert proc.stdin is not None
-        while True:
+        while not stalled.is_set() and not pipe_broken.is_set():
             ok, frame = cap.read()
             if not ok:
                 break
-            src_h, src_w = frame.shape[:2]
+            with activity_lock:
+                last_progress_at[0] = time.monotonic()
+
             cx = centers[idx] if idx < len(centers) else (centers[-1] if centers else 0.5)
-            x, y, cw, ch = compute_crop_box(src_w, src_h, target_w, target_h, cx)
-            cropped = frame[y : y + ch, x : x + cw]
-            resized = cv2.resize(cropped, (target_w, target_h), interpolation=cv2.INTER_AREA)
-            try:
-                proc.stdin.write(resized.tobytes())
-            except BrokenPipeError:
+            dual_pair = dual_centers[idx] if (dual_centers and idx < len(dual_centers)) else None
+            composed = _compose_reframed_frame(
+                frame, cx=cx, dual_pair=dual_pair, target_w=target_w, target_h=target_h
+            )
+            data = composed.tobytes()
+
+            while not stalled.is_set() and not pipe_broken.is_set():
+                try:
+                    frame_queue.put(data, timeout=poll_sec)
+                    break
+                except queue.Full:
+                    continue
+
+            if stalled.is_set() or pipe_broken.is_set():
                 break
+
+            if on_progress and (idx % progress_step == 0 or idx + 1 >= total_est):
+                pct = 50.0 + min(1.0, (idx + 1) / max(1, total_est)) * 45.0
+                on_progress(pct, f"Encoding reframed video ({encoder})...")
+
             idx += 1
+
+        if not stalled.is_set() and not pipe_broken.is_set():
+            while not stalled.is_set() and not pipe_broken.is_set():
+                try:
+                    frame_queue.put(None, timeout=poll_sec)
+                    break
+                except queue.Full:
+                    continue
+            while not writer_done.wait(timeout=poll_sec):
+                if stalled.is_set() or pipe_broken.is_set():
+                    break
     except Exception:
         write_failed = True
+        pipe_broken.set()
+        stop_watchdog.set()
         try:
             proc.kill()
         except OSError:
             pass
         raise
     finally:
+        stop_watchdog.set()
+        watchdog_thread.join(timeout=1.0)
         cap.release()
-        if proc.stdin:
+        writer_thread.join(timeout=0.05 if stalled.is_set() else 5.0)
+        if proc.stdin and not writer_thread.is_alive():
             try:
                 proc.stdin.close()
             except OSError:
@@ -378,6 +987,17 @@ def _pipe_cropped_frames(
             except Exception:
                 pass
             stderr_thread.join(timeout=2)
+
+    if writer_error and not stalled.is_set():
+        raise writer_error[0]
+
+    if stalled.is_set():
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            pass
+        stderr_thread.join(timeout=1)
+        return False, f"FFmpeg frame pipe stalled after {timeout_sec:.1f}s without progress."
 
     try:
         proc.wait(timeout=600)
@@ -406,10 +1026,13 @@ def reframe_active_speaker(
     encoder: str = "libx264",
     quality: str = "balanced",
     use_gpu: bool = True,
+    smoothing: float = 75.0,
+    auto_split_2: bool = False,
+    stall_timeout_sec: float = 300.0,
     on_log: Optional[LogFn] = None,
     on_progress: Optional[ProgressFn] = None,
 ) -> Dict[str, Any]:
-    """Reframe a clip using MediaPipe active-speaker tracking with automatic CPU fallback."""
+    """Reframe a clip using 100% automatic FaceBlendshapes tracking with CPU fallback."""
     src = Path(input_path)
     dst = Path(output_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -422,33 +1045,29 @@ def reframe_active_speaker(
 
     if on_progress:
         on_progress(15.0, "Tracking active speaker faces...")
-    centers, _, meta = _analyze_speaker_track(src, bin_dir=bin_dir, on_log=on_log)
-
-    if on_progress:
-        on_progress(50.0, f"Encoding reframed video ({encoder if use_gpu else 'libx264'})...")
+    centers, _, meta = _analyze_speaker_track(
+        src,
+        bin_dir=bin_dir,
+        smoothing=smoothing,
+        auto_split_2=auto_split_2,
+        on_log=on_log,
+        on_progress=on_progress,
+    )
+    dual_centers: Optional[List[Optional[Tuple[float, float]]]] = meta.get("dual_centers") if auto_split_2 else None
 
     actual_encoder = encoder if (use_gpu and encoder != "libx264") else "libx264"
-    ok, err = _pipe_cropped_frames(
-        src,
-        dst,
-        ffmpeg,
-        centers,
-        fps=meta["fps"],
-        target_w=target_w,
-        target_h=target_h,
-        has_audio=has_audio,
-        encoder=actual_encoder,
-        quality=quality,
-        use_gpu=(actual_encoder != "libx264"),
-    )
-
-    if not ok and actual_encoder != "libx264":
-        if on_log:
-            on_log(
-                f"GPU encoder '{actual_encoder}' failed during reframing ({err[:160]}); "
-                "retrying automatically on CPU (libx264)..."
+    attempts = [actual_encoder] if actual_encoder == "libx264" else [actual_encoder, "libx264"]
+    ok = False
+    err = ""
+    for attempt_idx, enc in enumerate(attempts):
+        actual_encoder = enc
+        if on_progress:
+            msg = (
+                f"Encoding reframed video ({enc})..."
+                if attempt_idx == 0
+                else "Retrying portrait encode on CPU (libx264)..."
             )
-        actual_encoder = "libx264"
+            on_progress(50.0, msg)
         ok, err = _pipe_cropped_frames(
             src,
             dst,
@@ -458,10 +1077,20 @@ def reframe_active_speaker(
             target_w=target_w,
             target_h=target_h,
             has_audio=has_audio,
-            encoder="libx264",
+            encoder=enc,
             quality=quality,
-            use_gpu=False,
+            use_gpu=(enc != "libx264"),
+            dual_centers=dual_centers,
+            stall_timeout_sec=stall_timeout_sec,
+            on_progress=on_progress,
         )
+        if ok:
+            break
+        if enc != "libx264" and on_log:
+            on_log(
+                f"GPU encoder '{enc}' failed during reframing ({err[:160]}); "
+                "retrying automatically on CPU (libx264)..."
+            )
 
     if not ok:
         raise RuntimeError(f"Active-speaker portrait render failed: {err[:300]}")
@@ -472,4 +1101,5 @@ def reframe_active_speaker(
         "tracker_engine": meta["tracker_engine"],
         "width": target_w,
         "height": target_h,
+        "dual_split_frames": sum(1 for item in (dual_centers or []) if item is not None),
     }
