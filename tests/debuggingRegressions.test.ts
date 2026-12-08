@@ -838,4 +838,14 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     // Simplified card must not render redundant multi-badge encoder chips strip
     expect(gpuSrc).not.toContain('gpuReport.encoders.map');
   });
+
+  it('keeps frameless window controls at identical vertical position between onboarding wizard and main window', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/studio.css'), 'utf8');
+    // .pill-header hides .pill-nav during onboarding; without min-height it collapses to padding-only (22px)
+    // and shifts .corner-window-controls upward relative to the main window (72px / 64px <=1080px).
+    expect(css).toMatch(/--pill-header-height:\s*72px;/);
+    expect(css).toMatch(/\.pill-header\s*\{[^}]*min-height:\s*var\(--pill-header-height\);/s);
+    expect(css).toMatch(/@media\s*\(max-width:\s*1080px\)\s*\{[^}]*--pill-header-height:\s*64px;/s);
+    expect(css).toMatch(/\.onboarding-wrap\s*\{[^}]*calc\(100vh\s*-\s*var\(--pill-header-height\)\s*-\s*52px\)/);
+  });
 });

@@ -136,6 +136,7 @@ html.theme-transitioning *::after {
 
   /* App Shell */
   .app-shell {
+    --pill-header-height: 72px;
     display: flex;
     flex-direction: column;
     height: 100vh;
@@ -155,6 +156,7 @@ html.theme-transitioning *::after {
     display: flex;
     align-items: center;
     justify-content: center;
+    min-height: var(--pill-header-height);
     padding: 14px 20px 8px;
     user-select: none;
   }
@@ -968,7 +970,7 @@ html.theme-transitioning *::after {
   .theme-mini-mock { height: 76px; border-radius: var(--radius-md); padding: 10px; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid rgba(128,128,128,0.2); }
   .locked-prompt-box { font-family: var(--font-mono); font-size: 12px; line-height: 1.55; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; max-height: 250px; overflow-y: auto; white-space: pre-wrap; color: var(--text-muted); }
 
-  .onboarding-wrap { min-height: calc(100vh - 96px); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .onboarding-wrap { min-height: calc(100vh - var(--pill-header-height) - 52px); display: flex; align-items: center; justify-content: center; padding: 16px; }
   .onboarding-card { width: 720px; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg); overflow: hidden; display: flex; flex-direction: column; }
   .onboarding-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 24px; border-bottom: 1px solid var(--border-subtle); }
   .onboarding-dots { display: flex; align-items: center; gap: 6px; }
@@ -1019,6 +1021,7 @@ html.theme-transitioning *::after {
   .inline-step { padding: 0 8px; font-size: 11.5px; }
 }
 @media (max-width: 1080px) {
+  .app-shell { --pill-header-height: 64px; }
   .pill-header { padding: 10px 12px 6px; }
   .pill-nav { gap: 4px; padding: 4px 6px 4px 8px; }
   .wordmark { gap: 6px; padding: 0 4px 0 2px; font-size: 13.5px; }
