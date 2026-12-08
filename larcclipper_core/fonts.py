@@ -11,7 +11,7 @@ BUNDLED_FONT_SPECS: Tuple[Dict[str, str], ...] = (
     {
         "id": "plus_jakarta_sans",
         "family": "Plus Jakarta Sans",
-        "ass_name": "Plus Jakarta Sans",
+        "ass_name": "Plus Jakarta Sans ExtraBold",
         "style": "ExtraBold",
         "filename": "PlusJakartaSans-ExtraBold.ttf",
         "license": "SIL OFL 1.1",
@@ -19,7 +19,7 @@ BUNDLED_FONT_SPECS: Tuple[Dict[str, str], ...] = (
     {
         "id": "montserrat",
         "family": "Montserrat",
-        "ass_name": "Montserrat",
+        "ass_name": "Montserrat Black",
         "style": "Black",
         "filename": "Montserrat-Black.ttf",
         "license": "SIL OFL 1.1",
@@ -174,11 +174,9 @@ def resolve_font_path(font_name: Optional[str] = None) -> Optional[Path]:
     return None
 
 
-def resolve_ass_font_name(font_name: Optional[str], default: str = "Plus Jakarta Sans") -> str:
+def resolve_ass_font_name(font_name: Optional[str], default: str = "Plus Jakarta Sans ExtraBold") -> str:
     """Resolve a UI/preset font name to its bundled ASS family name when available."""
-    raw = (font_name or "").strip()
-    if not raw:
-        return default
+    raw = (font_name or "").strip() or default
     key = _norm_key(raw)
     if key in _ASS_NAME_BY_ALIAS:
         return _ASS_NAME_BY_ALIAS[key]

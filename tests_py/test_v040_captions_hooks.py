@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from PIL import Image, ImageFont
+from PIL import Image, ImageChops, ImageFont
 
 from larcclipper_core import (
     caption_generator,
@@ -186,11 +186,32 @@ def test_ass_presets_emit_distinct_animations_and_dual_layer_effects(tmp_path: P
     assert _extract_style_field(box_txt, "PillBox", "BorderStyle") == "3"
     assert "Dialogue: 0," in box_txt and ",PillBox," in box_txt
     assert "Dialogue: 1," in box_txt and ",Default," in box_txt
+    box_l0 = next(ln for ln in box_txt.splitlines() if ln.startswith("Dialogue: 0,"))
+    assert "{\\r}" in box_l0
+    assert "{\\1a&HFF&\\3a&HFF&\\4a&HFF&\\bord0\\shad0\\fscx100\\fscy100} {\\r}" in box_l0
 
     neon_txt = (tmp_path / "neon_glow.ass").read_text(encoding="utf-8")
     assert "Style: GlowBloom," in neon_txt
     assert "Dialogue: 0," in neon_txt and "\\blur" in neon_txt
     assert "Dialogue: 1," in neon_txt and ",Default," in neon_txt
+    neon_l0 = next(ln for ln in neon_txt.splitlines() if ln.startswith("Dialogue: 0,"))
+    assert "THIS{\\r} " in neon_l0
+
+    # Verify Layer 0 resets scale after ultra-long fitted tokens & auto_emoji, and highlight_keywords works on neon_glow
+    kw_neon_txt = caption_generator.generate_ass_captions(
+        [
+            {"word": "big", "start": 0.1, "end": 0.4},
+            {"word": "investment", "start": 0.45, "end": 0.9},
+            {"word": "SUPERCALIFRAGILISTICEXPIALIDOCIOUS", "start": 1.0, "end": 1.6},
+        ],
+        tmp_path / "neon_kw.ass",
+        style_name="neon_glow",
+        highlight_keywords=True,
+        auto_emoji=True,
+    ).read_text(encoding="utf-8")
+    kw_l1_first = next(ln for ln in kw_neon_txt.splitlines() if ln.startswith("Dialogue: 1,"))
+    assert "\\c&H008AE6FD" in kw_l1_first and "INVESTMENT" in kw_l1_first
+    assert any("{\\r}" in ln for ln in kw_neon_txt.splitlines() if ln.startswith("Dialogue: 0,") and "SUPERCALIFRAGILISTICEXPIALIDOCIOUS" in ln)
 
     viral_txt = (tmp_path / "viral_pop.ass").read_text(encoding="utf-8")
     beast_txt = (tmp_path / "beast_punch.ass").read_text(encoding="utf-8")
@@ -252,6 +273,45 @@ def test_all_six_redesigned_hook_styles_render_within_safe_bounds(tmp_path: Path
     # Every redesigned hook style must look visually distinct
     assert len(raw_signatures) == len(styles)
 
+    # Regression for breaking_banner on narrow canvas + font_scale=0.6 (fs_1x <= 20) + custom text_color / light bg
+    narrow_w = 480
+    long_narrow = "This extremely long narrow-canvas breaking banner test must never clip bottom!"
+    narrow_default = hook_generator.generate_hook_overlay(
+        long_narrow,
+        tmp_path / "narrow_default.png",
+        canvas_width=narrow_w,
+        style="breaking_banner",
+        font_scale=0.6,
+    )
+    narrow_yellow = hook_generator.generate_hook_overlay(
+        long_narrow,
+        tmp_path / "narrow_yellow.png",
+        canvas_width=narrow_w,
+        style="breaking_banner",
+        font_scale=0.6,
+        text_color="#FACC15",
+    )
+    narrow_light_bg = hook_generator.generate_hook_overlay(
+        long_narrow,
+        tmp_path / "narrow_light.png",
+        canvas_width=narrow_w,
+        style="breaking_banner",
+        font_scale=0.6,
+        bg_color="#F8FAFC",
+    )
+    assert narrow_default and narrow_yellow and narrow_light_bg
+    im_def = Image.open(narrow_default)
+    im_yel = Image.open(narrow_yellow)
+    im_lgt = Image.open(narrow_light_bg)
+    assert im_def.width == narrow_w
+    # Verify bottom card border and drop-shadow margin remain cleanly intact below text
+    assert im_def.getchannel("A").crop((0, im_def.height - 2, narrow_w, im_def.height)).getextrema()[1] == 0
+    # Verify rendered glyph bounding box fits strictly inside card body without clipping bottom
+    glyph_diff = ImageChops.difference(im_def.convert("RGB"), im_yel.convert("RGB")).getbbox()
+    assert glyph_diff is not None
+    assert glyph_diff[3] <= im_def.height - 34
+    assert im_def.tobytes() != im_lgt.tobytes()
+
 
 def test_composite_escapes_ass_and_fontsdir_with_windows_apostrophes_and_fades_hook(
     tmp_path: Path,
@@ -311,6 +371,42 @@ def test_composite_escapes_ass_and_fontsdir_with_windows_apostrophes_and_fades_h
     assert f"ass='{expected_ass}':fontsdir='{expected_fonts}'" in fgraph
     assert expected_ass.count(r"'\\\''") == 2
     assert expected_fonts.count(r"'\\\''") == 2
+
+    # Pure FFmpeg two-pass av_get_token parity check (graphparser -> av_opt_set_from_string)
+    def _av_get_token(buf: str, term: str) -> tuple[str, str]:
+        out: list[str] = []
+        i = 0
+        n = len(buf)
+        while i < n and buf[i] not in term:
+            c = buf[i]
+            i += 1
+            if c == "\\" and i < n:
+                out.append(buf[i])
+                i += 1
+            elif c == "'":
+                while i < n and buf[i] != "'":
+                    out.append(buf[i])
+                    i += 1
+                if i < n:
+                    i += 1
+            else:
+                out.append(c)
+        return "".join(out), buf[i:]
+
+    ass_segment = fgraph[fgraph.index("ass=") :]
+    filt_name, after_eq = _av_get_token(ass_segment, "=,;[\n")
+    assert filt_name == "ass" and after_eq.startswith("=")
+    pass1_opts, pass1_tail = _av_get_token(after_eq[1:], "[],;\n")
+    assert pass1_tail == "[vsub]"
+
+    parsed_ass_val, after_ass = _av_get_token(pass1_opts, ":")
+    assert after_ass.startswith(":")
+    opt_key, after_opt_eq = _av_get_token(after_ass[1:], "=")
+    assert opt_key == "fontsdir" and after_opt_eq.startswith("=")
+    parsed_fonts_val, rem = _av_get_token(after_opt_eq[1:], ":")
+    assert rem == ""
+    assert parsed_ass_val == ass_path.resolve().as_posix()
+    assert parsed_fonts_val == tricky_fonts.resolve().as_posix()
 
 
 def test_credit_template_substitutes_channel_and_title() -> None:

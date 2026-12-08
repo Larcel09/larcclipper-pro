@@ -119,7 +119,7 @@ def test_escape_ffmpeg_filter_path_handles_apostrophes_and_invalid_hex_colors(tm
     ass_path.write_text("", encoding="utf-8")
 
     escaped = caption_generator.escape_ffmpeg_filter_path(ass_path)
-    # Inside FFmpeg single-quoted ass='...', raw \' fails av_get_token; quote breakout '\\'' is required.
+    # Inside FFmpeg single-quoted ass='...', raw \' fails av_get_token; quote breakout '\\\'' is required.
     assert r"'\\\''" in escaped
     assert "O\\'Connor" not in escaped
 

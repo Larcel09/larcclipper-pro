@@ -126,19 +126,19 @@ def _fit_wrapped_lines(
         Tuple[ImageFont.FreeTypeFont | ImageFont.ImageFont, int, List[str], List[Tuple[int, int, int, int]]]
     ] = None
 
-    for fs_1x in range(max(20, base_size_1x), 17, -2):
+    for fs_1x in range(max(12, base_size_1x), 11, -2):
         fs_2x = fs_1x * scale
         stroke_w = max(4, int(round(fs_2x * stroke_ratio))) if stroke_ratio > 0 else 0
         font = load_bold_font(fs_2x, font_name=font_name)
 
         try:
             sample = probe_draw.textbbox((0, 0), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", font=font)
-            avg_char_w = max(8.0, (sample[2] - sample[0]) / 26.0)
+            avg_char_w = max(6.0, (sample[2] - sample[0]) / 26.0)
         except Exception:
             avg_char_w = fs_2x * 0.58
 
-        base_chars = max(10, int(max_text_w_2x / avg_char_w))
-        for width_try in (base_chars, max(9, base_chars - 2), max(8, base_chars - 4), base_chars + 2):
+        base_chars = max(8, int(max_text_w_2x / avg_char_w))
+        for width_try in (base_chars, max(8, base_chars - 2), max(6, base_chars - 4), base_chars + 2):
             wrapped = textwrap.wrap(
                 text,
                 width=width_try,
@@ -153,10 +153,10 @@ def _fit_wrapped_lines(
                 return font, fs_2x, wrapped, boxes
 
         # Fallback candidate at smallest tested font size
-        if fs_1x <= 20:
+        if fs_1x <= 12:
             wrapped = textwrap.wrap(
                 text,
-                width=max(10, base_chars),
+                width=max(8, base_chars),
                 break_long_words=True,
                 break_on_hyphens=True,
             )[:3]
@@ -167,9 +167,9 @@ def _fit_wrapped_lines(
     if best_result is not None:
         return best_result
 
-    fs_2x = 20 * scale
+    fs_2x = 12 * scale
     font = load_bold_font(fs_2x, font_name=font_name)
-    wrapped = [text[:36]]
+    wrapped = [text[:32]]
     boxes = [probe_draw.textbbox((0, 0), ln, font=font) for ln in wrapped]
     return font, fs_2x, wrapped, boxes
 
@@ -268,7 +268,7 @@ def generate_hook_overlay(
     )
     max_text_w_2x = max(160, max_card_w_2x - pad_x_2x * 2)
 
-    base_fs_1x = max(24, int(round(canvas_width * 0.044 * max(0.6, min(1.6, float(font_scale or 1.0))))))
+    base_fs_1x = max(14, int(round(canvas_width * 0.044 * max(0.6, min(1.6, float(font_scale or 1.0))))))
     stroke_ratio = 0.09 if canonical == "clean_outline" else 0.0
     font, fs_2x, lines, boxes = _fit_wrapped_lines(
         render_text,
@@ -285,14 +285,28 @@ def generate_hook_overlay(
     text_block_w_2x = max(line_widths)
     text_block_h_2x = sum(line_heights) + line_gap_2x * max(0, len(lines) - 1)
 
-    pad_y_2x = int(round(fs_2x * 0.48))
-    eyebrow_extra_2x = int(round(fs_2x * 0.28)) if canonical in ("bold_headline", "breaking_banner") else 0
+    pad_y_2x = max(16, int(round(fs_2x * 0.48)))
+    header_h_2x = 0
+    if canonical == "breaking_banner":
+        header_h_2x = max(32, int(round(fs_2x * 0.35)))
+        top_inner_pad_2x = header_h_2x + 6 + max(16, int(round(pad_y_2x * 0.72)))
+        bot_inner_pad_2x = max(18, pad_y_2x)
+    elif canonical == "bold_headline":
+        eyebrow_extra_2x = max(18, int(round(fs_2x * 0.28)))
+        top_inner_pad_2x = pad_y_2x + eyebrow_extra_2x + 4
+        bot_inner_pad_2x = pad_y_2x
+    elif canonical == "glass_dark":
+        top_inner_pad_2x = pad_y_2x + 12
+        bot_inner_pad_2x = pad_y_2x
+    else:
+        top_inner_pad_2x = pad_y_2x
+        bot_inner_pad_2x = pad_y_2x
 
     box_w_2x = min(max_card_w_2x, text_block_w_2x + pad_x_2x * 2)
-    box_h_2x = text_block_h_2x + pad_y_2x * 2 + eyebrow_extra_2x
+    box_h_2x = top_inner_pad_2x + text_block_h_2x + bot_inner_pad_2x
 
     top_pad_2x = effect_pad_1x * scale + (24 if canonical == "neon_pill" else 0)
-    bot_pad_2x = (effect_pad_1x + 8) * scale + (20 if canonical == "neon_pill" else 0)
+    bot_pad_2x = (effect_pad_1x + 22) * scale + (20 if canonical == "neon_pill" else 0)
     img_h_2x = box_h_2x + top_pad_2x + bot_pad_2x
     # Ensure even height so 1x height is integer without rounding distortion
     if img_h_2x % 2 != 0:
@@ -307,7 +321,7 @@ def generate_hook_overlay(
     accent_rgba = _parse_hex_rgba(accent_color, 255)
     txt_rgba = _parse_hex_rgba(text_color, 255)
     bg_rgba = _parse_hex_rgba(bg_color, 224)
-    text_start_y = box_y0 + pad_y_2x + eyebrow_extra_2x
+    text_start_y = box_y0 + top_inner_pad_2x
 
     if canonical == "bold_headline":
         shadow = _drop_shadow_from_shape(
@@ -346,7 +360,7 @@ def generate_hook_overlay(
             line_widths,
             line_heights,
             canvas_w=w2,
-            start_y=text_start_y + 4,
+            start_y=text_start_y,
             line_gap=line_gap_2x,
             font=font,
             fill=render_ink,
@@ -443,7 +457,7 @@ def generate_hook_overlay(
             line_widths,
             line_heights,
             canvas_w=w2,
-            start_y=box_y0 + pad_y_2x + 10,
+            start_y=text_start_y,
             line_gap=line_gap_2x,
             font=font,
             fill=txt_rgba,
@@ -466,10 +480,9 @@ def generate_hook_overlay(
 
         card_layer = Image.new("RGBA", (w2, img_h_2x), (0, 0, 0, 0))
         cdraw = ImageDraw.Draw(card_layer)
-        header_h = max(32, int(round(eyebrow_extra_2x * 1.25)))
         cdraw.rectangle((box_x0, box_y0, box_x1, box_y1), fill=(bg_rgba[0], bg_rgba[1], bg_rgba[2], 242))
-        cdraw.rectangle((box_x0, box_y0, box_x1, box_y0 + header_h), fill=(220, 38, 38, 252))
-        cdraw.rectangle((box_x0, box_y0 + header_h, box_x1, box_y0 + header_h + 6), fill=accent_rgba)
+        cdraw.rectangle((box_x0, box_y0, box_x1, box_y0 + header_h_2x), fill=(220, 38, 38, 252))
+        cdraw.rectangle((box_x0, box_y0 + header_h_2x, box_x1, box_y0 + header_h_2x + 6), fill=accent_rgba)
 
         mask = Image.new("L", (w2, img_h_2x), 0)
         mdraw = ImageDraw.Draw(mask)
@@ -484,6 +497,12 @@ def generate_hook_overlay(
             outline=(255, 255, 255, 36),
             width=2,
         )
+        banner_ink = (
+            _contrast_ink(bg_rgba)
+            if (text_color or "#FFFFFF").strip().upper() in ("#FFFFFF", "#FFF")
+            and _contrast_ink(bg_rgba) != (248, 250, 252, 255)
+            else txt_rgba
+        )
         _draw_centered_lines(
             draw,
             lines,
@@ -491,11 +510,11 @@ def generate_hook_overlay(
             line_widths,
             line_heights,
             canvas_w=w2,
-            start_y=box_y0 + header_h + 6 + int(round(pad_y_2x * 0.72)),
+            start_y=text_start_y,
             line_gap=line_gap_2x,
             font=font,
-            fill=(255, 255, 255, 255),
-            shadow_fill=(0, 0, 0, 165),
+            fill=banner_ink,
+            shadow_fill=(0, 0, 0, 165) if banner_ink[0] > 128 else None,
         )
 
     elif canonical == "neon_pill":

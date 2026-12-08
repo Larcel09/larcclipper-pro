@@ -18,7 +18,9 @@ _FONT_CHAR_FACTORS: Dict[str, Tuple[float, float]] = {
     "anton": (0.45, 0.40),
     "bebas neue": (0.44, 0.40),
     "montserrat": (0.62, 0.54),
+    "montserrat black": (0.62, 0.54),
     "plus jakarta sans": (0.60, 0.53),
+    "plus jakarta sans extrabold": (0.60, 0.53),
     "inter": (0.55, 0.48),
 }
 
@@ -231,7 +233,8 @@ def escape_ffmpeg_filter_path(path: str | Path) -> str:
     """Escape a filesystem path for FFmpeg libass ``ass='...'`` filter on Windows & POSIX."""
     posix = Path(path).resolve().as_posix()
     # Inside FFmpeg single-quoted ass='...', escape backslashes & colons for libass option parsing,
-    # and break out of single quotes using '\\'' so apostrophes survive both graphparser and av_opt.
+    # and break out of single quotes using '\\\'' (close ', \\ -> \, \' -> ', reopen ') so
+    # Pass 1 (graphparser) outputs \' and Pass 2 (av_opt) unescapes cleanly to '.
     escaped = posix.replace("\\", r"\\").replace(":", r"\:").replace("'", r"'\\\''")
     return escaped
 
@@ -565,7 +568,7 @@ def generate_ass_captions(
                     if j == active_idx:
                         pop_tags = _build_pop_tags(pop_peak, pop_settle, fit_pct=fit_pct, t1=80, t2=160)
                         layer0_tokens.append(
-                            f"{{\\1a&HFF&\\3c{hi_ass}\\3a&H00&\\4a&H70&\\bord{pill_pad}\\shad2{pop_tags}}}{txt}"
+                            f"{{\\1a&HFF&\\3c{hi_ass}\\3a&H00&\\4a&H70&\\bord{pill_pad}\\shad2{pop_tags}}}{txt}{{\\r}}"
                         )
                         layer1_tokens.append(
                             f"{{\\c{pill_ink_ass}\\bord0\\shad0{pop_tags}}}{txt}{{\\r}}"
@@ -575,20 +578,23 @@ def generate_ass_captions(
                             f"\\fscx{fit_pct}\\fscy{min(100, fit_pct + 10)}" if fit_pct is not None else "\\fscx100\\fscy100"
                         )
                         layer0_tokens.append(
-                            f"{{\\1a&HFF&\\3a&HFF&\\4a&HFF&\\bord0\\shad0{inactive_scale}}}{txt}"
+                            f"{{\\1a&HFF&\\3a&HFF&\\4a&HFF&\\bord0\\shad0{inactive_scale}}}{txt}{{\\r}}"
                         )
                         if highlight_keywords and tok["is_keyword"]:
-                            layer1_tokens.append(f"{{\\c{kw_tint_ass}{inactive_scale}}}{txt}{{\\r}}")
+                            kw_scale = f"\\fscx{fit_pct}\\fscy{min(100, fit_pct + 10)}" if fit_pct is not None else ""
+                            layer1_tokens.append(f"{{\\c{kw_tint_ass}{kw_scale}}}{txt}{{\\r}}")
                         elif fit_pct is not None:
                             layer1_tokens.append(f"{{{inactive_scale}}}{txt}{{\\r}}")
                         else:
                             layer1_tokens.append(txt)
 
                 if group_emoji:
-                    layer0_tokens.append(f"{{\\1a&HFF&\\3a&HFF&\\4a&HFF&\\bord0\\shad0}}{group_emoji}")
+                    layer0_tokens.append(
+                        f"{{\\1a&HFF&\\3a&HFF&\\4a&HFF&\\bord0\\shad0\\fscx100\\fscy100}}{group_emoji}{{\\r}}"
+                    )
                     layer1_tokens.append(group_emoji)
 
-                sep0 = "{\\1a&HFF&\\3a&HFF&\\4a&HFF&\\bord0\\shad0} "
+                sep0 = "{\\1a&HFF&\\3a&HFF&\\4a&HFF&\\bord0\\shad0\\fscx100\\fscy100} {\\r}"
                 events.append(f"Dialogue: 0,{ts_start},{ts_end},PillBox,,0,0,0,,{sep0.join(layer0_tokens)}")
                 events.append(f"Dialogue: 1,{ts_start},{ts_end},Default,,0,0,0,,{' '.join(layer1_tokens)}")
                 continue
@@ -608,7 +614,7 @@ def generate_ass_captions(
                     if j == active_idx:
                         pop_tags = _build_pop_tags(pop_peak, pop_settle, fit_pct=fit_pct, t1=85, t2=170)
                         layer0_tokens.append(
-                            f"{{\\1c{hi_ass}\\3c{glow_ass_rgb}\\1a&H28&\\3a&H38&\\blur6\\bord{bloom_bord}{pop_tags}}}{txt}"
+                            f"{{\\1c{hi_ass}\\3c{glow_ass_rgb}\\1a&H28&\\3a&H38&\\blur6\\bord{bloom_bord}{pop_tags}}}{txt}{{\\r}}"
                         )
                         layer1_tokens.append(
                             f"{{\\c{hi_ass}\\bord{sharp_bord}\\blur0{pop_tags}}}{txt}{{\\r}}"
@@ -618,15 +624,20 @@ def generate_ass_captions(
                             f"\\fscx{fit_pct}\\fscy{min(100, fit_pct + 10)}" if fit_pct is not None else "\\fscx100\\fscy100"
                         )
                         layer0_tokens.append(
-                            f"{{\\1c{prim_ass}\\3c{hi_ass}\\1a&H85&\\3a&H88&\\blur4\\bord{soft_bord}{inactive_scale}}}{txt}"
+                            f"{{\\1c{prim_ass}\\3c{hi_ass}\\1a&H85&\\3a&H88&\\blur4\\bord{soft_bord}{inactive_scale}}}{txt}{{\\r}}"
                         )
-                        if fit_pct is not None:
+                        if highlight_keywords and tok["is_keyword"]:
+                            kw_scale = f"\\fscx{fit_pct}\\fscy{min(100, fit_pct + 10)}" if fit_pct is not None else ""
+                            layer1_tokens.append(f"{{\\c{kw_tint_ass}{kw_scale}\\blur0}}{txt}{{\\r}}")
+                        elif fit_pct is not None:
                             layer1_tokens.append(f"{{{inactive_scale}\\blur0}}{txt}{{\\r}}")
                         else:
                             layer1_tokens.append(f"{{\\blur0}}{txt}{{\\r}}")
 
                 if group_emoji:
-                    layer0_tokens.append(f"{{\\1a&HFF&\\3a&HFF&\\bord0}}{group_emoji}")
+                    layer0_tokens.append(
+                        f"{{\\1a&HFF&\\3a&HFF&\\bord0\\fscx100\\fscy100}}{group_emoji}{{\\r}}"
+                    )
                     layer1_tokens.append(group_emoji)
 
                 events.append(f"Dialogue: 0,{ts_start},{ts_end},GlowBloom,,0,0,0,,{' '.join(layer0_tokens)}")
