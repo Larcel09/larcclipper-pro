@@ -1,9 +1,14 @@
 import { Check, Plus, Save, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { CAPTION_PRESETS } from '@/lib/defaults';
+import {
+  CAPTION_PRESETS,
+  HOOK_STYLE_PRESETS,
+  normalizeCaptionPresetId,
+  normalizeHookStyleId
+} from '@/lib/defaults';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
-import type { AspectRatio, BrandKit, CaptionPresetId, ReframeMode } from '@/types/domain';
+import type { AspectRatio, BrandKit, CaptionPresetId, HookStyleId, ReframeMode } from '@/types/domain';
 
 export function BrandKitScreen() {
   const { t } = useTranslation();
@@ -18,7 +23,9 @@ export function BrandKitScreen() {
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const active = brandKits.find((k) => k.id === activeId) ?? brandKits[0];
-  const preset = CAPTION_PRESETS.find((p) => p.id === active.captionPreset) ?? CAPTION_PRESETS[0];
+  const normalizedCaptionId = normalizeCaptionPresetId(active.captionPreset);
+  const normalizedHookId = normalizeHookStyleId(active.hookStyle);
+  const preset = CAPTION_PRESETS.find((p) => p.id === normalizedCaptionId) ?? CAPTION_PRESETS[0];
 
   const persistKit = (kit: BrandKit) => {
     void studioApi.dbSaveBrandKit({
@@ -55,7 +62,8 @@ export function BrandKitScreen() {
         <div className="brand-workspace">
           <div className="flex flex-col gap-3">
             {brandKits.map((bk) => {
-              const pObj = CAPTION_PRESETS.find((p) => p.id === bk.captionPreset) ?? CAPTION_PRESETS[0];
+              const bkPresetId = normalizeCaptionPresetId(bk.captionPreset);
+              const pObj = CAPTION_PRESETS.find((p) => p.id === bkPresetId) ?? CAPTION_PRESETS[0];
               const isAct = bk.id === active.id;
               return (
                 <button
@@ -178,7 +186,7 @@ export function BrandKitScreen() {
                 <span className="field-label">{t('brand.fieldPreset')}</span>
                 <select
                   className="select"
-                  value={active.captionPreset}
+                  value={normalizedCaptionId}
                   onChange={(e) =>
                     updateBrandKit(active.id, { captionPreset: e.target.value as CaptionPresetId })
                   }
@@ -186,6 +194,22 @@ export function BrandKitScreen() {
                   {CAPTION_PRESETS.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <span className="field-label">{t('brand.fieldHookStyle')}</span>
+                <select
+                  className="select"
+                  value={normalizedHookId}
+                  onChange={(e) =>
+                    updateBrandKit(active.id, { hookStyle: e.target.value as HookStyleId })
+                  }
+                >
+                  {HOOK_STYLE_PRESETS.map((hs) => (
+                    <option key={hs.id} value={hs.id}>
+                      {hs.name}
                     </option>
                   ))}
                 </select>

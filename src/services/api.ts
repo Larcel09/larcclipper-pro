@@ -14,6 +14,7 @@ import type {
   TimedWord,
   TranscriptLine
 } from '@/types/domain';
+import { CAPTION_PRESETS, normalizeCaptionPresetId, normalizeHookStyleId } from '@/lib/defaults';
 import { fmtSec } from '@/lib/format';
 import { buildHighlightPrompt } from '@/lib/prompts';
 
@@ -383,7 +384,7 @@ function mapWords(rawWords: any[]): TimedWord[] {
     .filter((w) => w.word.length > 0);
 }
 
-function mapStyleToPythonOptions(
+export function mapStyleToPythonOptions(
   style: StyleConfig,
   opts: {
     useGpu: boolean;
@@ -406,28 +407,6 @@ function mapStyleToPythonOptions(
     original: 'original'
   };
 
-  const captionStyleMap: Record<StyleConfig['captionPreset'], string> = {
-    viral_pop: 'hormozi',
-    beast_punch: 'mrbeast',
-    cyber_violet: 'karaoke',
-    fire_crimson: 'hormozi',
-    electric_cyan: 'neon',
-    golden_aura: 'hormozi',
-    clean_minimal: 'minimal',
-    none: 'classic'
-  };
-
-  const captionHighlightMap: Record<StyleConfig['captionPreset'], string> = {
-    viral_pop: '#FACC15',
-    beast_punch: '#4ADE80',
-    cyber_violet: '#A78BFA',
-    fire_crimson: '#F87171',
-    electric_cyan: '#38BDF8',
-    golden_aura: '#FBBF24',
-    clean_minimal: '#FFFFFF',
-    none: '#FFFFFF'
-  };
-
   const aspectMap: Record<string, string> = {
     '9:16': '9:16',
     '1:1': '1:1',
@@ -437,6 +416,9 @@ function mapStyleToPythonOptions(
     '16:9-lb': '9:16'
   };
 
+  const presetId = normalizeCaptionPresetId(style.captionPreset);
+  const presetObj = CAPTION_PRESETS.find((p) => p.id === presetId) ?? CAPTION_PRESETS[0];
+  const hookStyleId = normalizeHookStyleId(style.hookStyle);
   const position = style.captionPosY < 35 ? 'top' : style.captionPosY < 62 ? 'center' : 'bottom';
   const hookDuration = style.hookDuration === '10s' ? 10.0 : style.hookDuration === '5s' ? 5.0 : 0;
   const qualityTier = opts.quality === '4k' ? 'high' : opts.quality === '720p' ? 'fast' : 'balanced';
@@ -466,19 +448,32 @@ function mapStyleToPythonOptions(
     file_prefix: opts.filePrefix ?? '',
     file_suffix: opts.fileSuffix ?? '',
     output_dir: opts.outputFolder ?? '',
-    captions_enabled: style.captionPreset !== 'none',
-    caption_style: captionStyleMap[style.captionPreset] || 'hormozi',
-    caption_highlight_color: captionHighlightMap[style.captionPreset] || '#FACC15',
+    captions_enabled: presetId !== 'none',
+    caption_style: presetId,
+    caption_font: style.captionFont || presetObj.fontFamily,
+    caption_primary_color: presetObj.primaryColor,
+    caption_highlight_color: presetObj.color,
     caption_case: style.captionCase,
     caption_position: position,
+    caption_pos_y: Number(style.captionPosY),
     caption_font_size: style.captionSize !== 64 ? style.captionSize : undefined,
-    caption_words_per_line: style.oneLineStrict ? 3 : 4,
-    hook_enabled: true,
-    hook_style: 'viral_box',
+    caption_words_per_line: style.oneLineStrict
+      ? Math.min(3, presetObj.wordsPerLine)
+      : presetObj.wordsPerLine,
+    one_line_strict: Boolean(style.oneLineStrict),
+    sync_offset: Number(style.syncOffset || 0),
+    auto_emoji: Boolean(style.autoEmoji),
+    highlight_keywords: Boolean(style.highlightKeywords),
+    translate_lang: style.translateLang || 'none',
+    hook_enabled: hookStyleId !== 'none',
+    hook_style: hookStyleId,
+    hook_accent_color: style.hookAccentColor || '#FACC15',
     hook_duration: hookDuration,
     logo_path: style.watermarkLogoPath || '',
     logo_position: style.watermarkPos || 'top-right',
     logo_opacity: Math.max(0.1, Math.min(1, style.watermarkOpacity / 100)),
+    watermark_text: wmOnly,
+    watermark_position: style.watermarkPos || 'top-right',
     credit_enabled: Boolean(effectiveCredit),
     credit_text: effectiveCredit,
     credit_position: creditPos,

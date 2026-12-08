@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_STYLE_GLOBAL, normalizeCaptionPresetId, normalizeHookStyleId } from '@/lib/defaults';
+import { mapStyleToPythonOptions } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
-import type { ClipItem, Highlight, RenderJob } from '@/types/domain';
+import type { CaptionPresetId, ClipItem, Highlight, HookStyleId, RenderJob } from '@/types/domain';
 
 const TEST_HIGHLIGHTS: Highlight[] = [
   {
@@ -111,11 +113,11 @@ describe('useStudioStore — Clean Boot & Studio Workflows', () => {
     it('isolates per-clip style overrides without mutating global style', () => {
       const beforeGlobal = useStudioStore.getState().styleGlobal.captionPreset;
       useStudioStore.getState().setStyleScope('one');
-      useStudioStore.getState().patchActiveStyle({ captionPreset: 'cyber_violet' });
+      useStudioStore.getState().patchActiveStyle({ captionPreset: 'neon_glow' });
 
       const s = useStudioStore.getState();
       expect(s.styleGlobal.captionPreset).toBe(beforeGlobal);
-      expect(s.styleOverrides.h1?.captionPreset).toBe('cyber_violet');
+      expect(s.styleOverrides.h1?.captionPreset).toBe('neon_glow');
     });
 
     it('clamps startSec and endSec so a clip never collapses below 10 seconds', () => {
@@ -166,6 +168,134 @@ describe('useStudioStore — Clean Boot & Studio Workflows', () => {
       const s = useStudioStore.getState() as unknown as Record<string, unknown>;
       expect(s.setHighlightSpeaker).toBeUndefined();
       expect((s.styleGlobal as Record<string, unknown>).speakerKeyframes).toBeUndefined();
+    });
+
+    it('mapStyleToPythonOptions forwards every StyleConfig control, exact caption_pos_y, 8 caption presets, 6 hook styles, and normalizes legacy IDs', () => {
+      const allCaptionPresets: Exclude<CaptionPresetId, 'none'>[] = [
+        'viral_pop',
+        'box_highlight',
+        'beast_punch',
+        'neon_glow',
+        'fire_karaoke',
+        'golden_luxury',
+        'clean_minimal',
+        'gaming_arcade'
+      ];
+      for (const preset of allCaptionPresets) {
+        const mapped = mapStyleToPythonOptions(
+          { ...DEFAULT_STYLE_GLOBAL, captionPreset: preset },
+          { useGpu: false, quality: '1080p', paddingBefore: 1.5, paddingAfter: 2.5 }
+        );
+        expect(mapped.captions_enabled).toBe(true);
+        expect(mapped.caption_style).toBe(preset);
+      }
+
+      const noneMapped = mapStyleToPythonOptions(
+        { ...DEFAULT_STYLE_GLOBAL, captionPreset: 'none' },
+        { useGpu: false, quality: '1080p', paddingBefore: 1.5, paddingAfter: 2.5 }
+      );
+      expect(noneMapped.captions_enabled).toBe(false);
+
+      const allHookStyles: Exclude<HookStyleId, 'none'>[] = [
+        'bold_headline',
+        'highlight_tape',
+        'glass_dark',
+        'breaking_banner',
+        'neon_pill',
+        'clean_outline'
+      ];
+      for (const hs of allHookStyles) {
+        const mapped = mapStyleToPythonOptions(
+          { ...DEFAULT_STYLE_GLOBAL, hookStyle: hs, hookAccentColor: '#38BDF8' },
+          { useGpu: false, quality: '1080p', paddingBefore: 1.5, paddingAfter: 2.5 }
+        );
+        expect(mapped.hook_enabled).toBe(true);
+        expect(mapped.hook_style).toBe(hs);
+        expect(mapped.hook_accent_color).toBe('#38BDF8');
+      }
+
+      const fullMapped = mapStyleToPythonOptions(
+        {
+          ...DEFAULT_STYLE_GLOBAL,
+          ratio: '4:5',
+          reframeMode: 'split',
+          smoothing: 58,
+          autoSplit2: false,
+          facecamCorner: 'top-left',
+          captionPreset: 'box_highlight',
+          captionFont: 'Anton',
+          captionSize: 72,
+          captionCase: 'title',
+          oneLineStrict: true,
+          captionPosY: 68,
+          syncOffset: -0.35,
+          autoEmoji: false,
+          highlightKeywords: true,
+          translateLang: 'id',
+          hookStyle: 'neon_pill',
+          hookAccentColor: '#C084FC',
+          hookDuration: '10s',
+          watermarkText: '@larc',
+          watermarkOpacity: 75,
+          watermarkPos: 'top-left',
+          creditText: 'Source: {channel}',
+          bgmName: 'D:/bgm.mp3',
+          bgmVolume: 22,
+          bgmStart: 6,
+          bgmFade: false,
+          sfxName: 'D:/sfx.wav',
+          sfxVolume: 80,
+          voiceBoost: 140
+        },
+        {
+          useGpu: true,
+          encoder: 'nvenc',
+          mode: 'merge',
+          quality: '4k',
+          paddingBefore: 1.5,
+          paddingAfter: 2.5,
+          filePrefix: 'Pre_',
+          fileSuffix: '_Fin',
+          outputFolder: 'D:/Out'
+        }
+      );
+
+      expect(fullMapped.aspect_ratio).toBe('4:5');
+      expect(fullMapped.reframe_mode).toBe('streamer_split');
+      expect(fullMapped.smoothing).toBe(58);
+      expect(fullMapped.auto_split_2).toBe(false);
+      expect(fullMapped.facecam_corner).toBe('top-left');
+      expect(fullMapped.caption_pos_y).toBe(68);
+      expect(fullMapped.caption_font).toBe('Anton');
+      expect(fullMapped.caption_font_size).toBe(72);
+      expect(fullMapped.caption_case).toBe('title');
+      expect(fullMapped.one_line_strict).toBe(true);
+      expect(fullMapped.sync_offset).toBeCloseTo(-0.35);
+      expect(fullMapped.auto_emoji).toBe(false);
+      expect(fullMapped.highlight_keywords).toBe(true);
+      expect(fullMapped.translate_lang).toBe('id');
+      expect(fullMapped.hook_style).toBe('neon_pill');
+      expect(fullMapped.hook_accent_color).toBe('#C084FC');
+      expect(fullMapped.hook_duration).toBe(10.0);
+      expect(fullMapped.credit_text).toBe('Source: {channel}');
+      expect(fullMapped.watermark_text).toBe('@larc');
+      expect(fullMapped.voice_boost).toBeCloseTo(1.4);
+
+      const origMapped = mapStyleToPythonOptions(
+        { ...DEFAULT_STYLE_GLOBAL, ratio: '9:16', reframeMode: 'original' },
+        { useGpu: false, quality: '1080p', paddingBefore: 1.5, paddingAfter: 2.5 }
+      );
+      expect(origMapped.reframe_mode).toBe('original');
+      expect(origMapped.aspect_ratio).toBe('16:9');
+
+      // Legacy persisted preset IDs normalize cleanly
+      expect(normalizeCaptionPresetId('cyber_violet')).toBe('neon_glow');
+      expect(normalizeCaptionPresetId('fire_crimson')).toBe('fire_karaoke');
+      expect(normalizeCaptionPresetId('electric_cyan')).toBe('box_highlight');
+      expect(normalizeCaptionPresetId('golden_aura')).toBe('golden_luxury');
+      expect(normalizeHookStyleId('viral_box')).toBe('highlight_tape');
+      expect(normalizeHookStyleId('clean_card')).toBe('bold_headline');
+      expect(normalizeHookStyleId('minimal_bold')).toBe('glass_dark');
     });
   });
 });

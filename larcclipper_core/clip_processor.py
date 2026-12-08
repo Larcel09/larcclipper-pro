@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -36,10 +37,82 @@ from .video_processor import (
     merge_clips,
     reframe_video,
 )
-from .watermark import generate_credit_watermark, prepare_logo_watermark
+from .watermark import generate_credit_watermark, prepare_logo_watermark, resolve_credit_text
 
 LogFn = Callable[[str], None]
 ClipProgressFn = Callable[[str, int, int, float, str, str], None]
+
+
+def compute_render_fingerprint(
+    start_sec: float,
+    end_sec: float,
+    opts: Dict[str, Any],
+    hook_text: str = "",
+) -> str:
+    """Return deterministic SHA-256 hex digest covering clip bounds, hook text, and all Style Studio options."""
+    raw_size = opts.get("caption_font_size")
+    if raw_size is None:
+        raw_size = opts.get("caption_size")
+    raw_pos_y = opts.get("caption_pos_y")
+    raw_hook_dur = opts.get("hook_duration")
+    raw_logo_scale = opts.get("logo_scale")
+    raw_logo_op = opts.get("logo_opacity")
+    raw_credit_op = opts.get("credit_opacity")
+    raw_smoothing = opts.get("smoothing")
+    raw_voice_boost = opts.get("voice_boost")
+
+    payload = {
+        "win_start": round(float(start_sec), 3),
+        "win_end": round(float(end_sec), 3),
+        "hook_text": str(hook_text if hook_text else opts.get("hook_text") or "").strip(),
+        "aspect_ratio": str(opts.get("aspect_ratio") or "9:16").strip(),
+        "reframe_mode": str(opts.get("reframe_mode") or "face_tracking").strip().lower(),
+        "smoothing": round(float(75.0 if raw_smoothing is None else raw_smoothing), 3),
+        "auto_split_2": bool(opts.get("auto_split_2", False)),
+        "facecam_corner": str(opts.get("facecam_corner") or "bottom-right").strip().lower(),
+        "quality": str(opts.get("quality") or "balanced").strip().lower(),
+        "captions_enabled": bool(opts.get("captions_enabled", True)),
+        "caption_style": str(opts.get("caption_style") or "viral_pop").strip().lower(),
+        "caption_font": str(opts.get("caption_font") or "").strip(),
+        "caption_size": int(raw_size) if raw_size is not None else None,
+        "caption_pos_y": round(float(raw_pos_y), 3) if raw_pos_y is not None else None,
+        "caption_position": str(opts.get("caption_position") or "bottom").strip().lower(),
+        "caption_primary_color": str(opts.get("caption_primary_color") or "").strip().upper(),
+        "caption_highlight_color": str(opts.get("caption_highlight_color") or "").strip().upper(),
+        "caption_outline_color": str(opts.get("caption_outline_color") or "").strip().upper(),
+        "caption_case": str(opts.get("caption_case") or "").strip().lower(),
+        "caption_uppercase": opts.get("caption_uppercase"),
+        "caption_words_per_line": opts.get("caption_words_per_line"),
+        "one_line_strict": bool(opts.get("one_line_strict", False)),
+        "sync_offset": round(float(opts.get("sync_offset", 0.0) or 0.0), 3),
+        "auto_emoji": bool(opts.get("auto_emoji", False)),
+        "highlight_keywords": bool(opts.get("highlight_keywords", False)),
+        "translate_lang": str(opts.get("translate_lang") or "none").strip().lower(),
+        "hook_enabled": bool(opts.get("hook_enabled", True)),
+        "hook_style": str(opts.get("hook_style") or "bold_headline").strip().lower(),
+        "hook_duration": round(float(3.5 if raw_hook_dur is None else raw_hook_dur), 3),
+        "hook_accent_color": str(opts.get("hook_accent_color") or "#FACC15").strip().upper(),
+        "logo_path": str(opts.get("logo_path") or "").strip(),
+        "logo_position": str(opts.get("logo_position") or "top-right").strip().lower(),
+        "logo_scale": round(float(14.0 if raw_logo_scale is None else raw_logo_scale), 3),
+        "logo_opacity": round(float(0.85 if raw_logo_op is None else raw_logo_op), 3),
+        "watermark_text": str(opts.get("watermark_text") or "").strip(),
+        "watermark_position": str(opts.get("watermark_position") or opts.get("logo_position") or "top-right").strip().lower(),
+        "credit_enabled": bool(opts.get("credit_enabled", False)),
+        "credit_text": str(opts.get("credit_text") or "").strip(),
+        "credit_prefix": str(opts.get("credit_prefix") or "Source: "),
+        "credit_position": str(opts.get("credit_position") or "bottom-right").strip().lower(),
+        "credit_opacity": round(float(0.72 if raw_credit_op is None else raw_credit_op), 3),
+        "bgm_path": str(opts.get("bgm_path") or "").strip(),
+        "bgm_volume": round(float(opts.get("bgm_volume", 0.0) or 0.0), 4),
+        "bgm_start": round(float(opts.get("bgm_start", 0.0) or 0.0), 3),
+        "bgm_fade": bool(opts.get("bgm_fade", True)),
+        "sfx_path": str(opts.get("sfx_path") or "").strip(),
+        "sfx_volume": round(float(opts.get("sfx_volume", 0.0) or 0.0), 4),
+        "voice_boost": round(float(1.0 if raw_voice_boost is None else raw_voice_boost), 3),
+    }
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def compute_padded_window(
@@ -465,24 +538,40 @@ def process_selected_highlights(
         target_w, target_h = ASPECT_DIMENSIONS.get(aspect_ratio, (1080, 1920))
 
         captions_enabled = bool(hl_opts.get("captions_enabled", True))
-        caption_style = str(hl_opts.get("caption_style") or "hormozi")
+        caption_style = str(hl_opts.get("caption_style") or "viral_pop")
+        if caption_style.strip().lower() == "none":
+            captions_enabled = False
+        caption_font = str(hl_opts.get("caption_font") or "").strip() or None
         caption_position = str(hl_opts.get("caption_position") or "bottom")
-        caption_font_size = hl_opts.get("caption_font_size")
+        raw_pos_y = hl_opts.get("caption_pos_y")
+        caption_pos_y = float(raw_pos_y) if raw_pos_y is not None else None
+        raw_font_size = hl_opts.get("caption_font_size")
+        if raw_font_size is None:
+            raw_font_size = hl_opts.get("caption_size")
+        caption_font_size = int(raw_font_size) if raw_font_size is not None else None
         caption_primary = hl_opts.get("caption_primary_color")
         caption_highlight = hl_opts.get("caption_highlight_color")
+        caption_outline = hl_opts.get("caption_outline_color")
         caption_words_per_line = hl_opts.get("caption_words_per_line")
         caption_case = str(hl_opts.get("caption_case") or "").strip().lower()
         caption_uppercase = True if caption_case == "caps" else (False if caption_case in ("lower", "title") else hl_opts.get("caption_uppercase"))
+        one_line_strict = bool(hl_opts.get("one_line_strict", False))
+        sync_offset = float(hl_opts.get("sync_offset", 0.0) or 0.0)
+        auto_emoji = bool(hl_opts.get("auto_emoji", False))
+        highlight_keywords = bool(hl_opts.get("highlight_keywords", False))
 
         hook_enabled = bool(hl_opts.get("hook_enabled", True))
-        hook_style = str(hl_opts.get("hook_style") or "viral_box")
-        hook_duration = float(hl_opts.get("hook_duration", 3.5))
+        hook_style = str(hl_opts.get("hook_style") or "bold_headline")
+        raw_hook_dur = hl_opts.get("hook_duration")
+        hook_duration = 3.5 if raw_hook_dur is None else float(raw_hook_dur)
         hook_accent = str(hl_opts.get("hook_accent_color") or "#FACC15")
 
         logo_path = hl_opts.get("logo_path") or ""
         logo_position = str(hl_opts.get("logo_position") or "top-right")
         logo_scale = float(hl_opts.get("logo_scale", 14.0))
         logo_opacity = float(hl_opts.get("logo_opacity", 0.85))
+        watermark_text = str(hl_opts.get("watermark_text") or "").strip()
+        watermark_position = str(hl_opts.get("watermark_position") or logo_position or "top-right")
 
         credit_enabled = bool(hl_opts.get("credit_enabled", False))
         credit_prefix = str(hl_opts.get("credit_prefix") or "Source: ")
@@ -500,6 +589,7 @@ def process_selected_highlights(
 
         clip_id = str(hl.get("id") or f"clip_{idx}")
         title = str(hl.get("title") or f"Clip {idx}")
+        hook_txt = str(hl.get("hook_text") or title).strip()
         slug = sanitize_filename(title, max_len=48)
         clip_dir = clips_root / f"clip_{idx:02d}_{slug}"
         clip_dir.mkdir(parents=True, exist_ok=True)
@@ -515,6 +605,46 @@ def process_selected_highlights(
             padding_after=padding_after,
             video_duration=video_duration,
         )
+
+        fingerprint = compute_render_fingerprint(win_start, win_end, hl_opts, hook_text=hook_txt)
+        master_path = clip_dir / "master.mp4"
+        data_path = clip_dir / "data.json"
+        force_rerender = bool(hl_opts.get("force_rerender", False))
+
+        if (
+            not force_rerender
+            and master_path.is_file()
+            and master_path.stat().st_size > 0
+            and data_path.is_file()
+        ):
+            try:
+                existing_meta = json.loads(data_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                existing_meta = None
+            if isinstance(existing_meta, dict) and existing_meta.get("render_fingerprint") == fingerprint:
+                cached_meta = dict(existing_meta)
+                cached_meta["skipped"] = True
+                if output_dir is not None:
+                    try:
+                        resolved_out = output_dir.resolve()
+                        if resolved_out != sdir.resolve() and resolved_out != clips_root.resolve():
+                            resolved_out.mkdir(parents=True, exist_ok=True)
+                            export_stem = sanitize_filename(f"{file_prefix}{title}{file_suffix}", max_len=80)
+                            exported_path = resolved_out / f"{export_stem}.mp4"
+                            if (
+                                not exported_path.is_file()
+                                or exported_path.stat().st_size != master_path.stat().st_size
+                            ):
+                                shutil.copy2(str(master_path), str(exported_path))
+                            cached_meta["exported_path"] = str(exported_path)
+                    except OSError:
+                        pass
+                rendered_clips.append(cached_meta)
+                if on_progress:
+                    on_progress(clip_id, idx, total, 100.0, "completed", f"[{idx}/{total}] Cached {title}")
+                if on_log:
+                    on_log(f"Clip {idx}/{total} unchanged (fingerprint match) — skipping re-render: {title}")
+                continue
 
         if on_progress:
             on_progress(clip_id, idx, total, 5.0, "downloading", f"[{idx}/{total}] Downloading {title}...")
@@ -544,6 +674,11 @@ def process_selected_highlights(
             if on_progress:
                 on_progress(clip_id, idx, total, 35.0, "reframing", f"[{idx}/{total}] Reframing ({reframe_mode})...")
 
+            def _on_reframe_progress(rf_pct: float, rf_msg: str) -> None:
+                if on_progress:
+                    mapped = round(35.0 + max(0.0, min(100.0, float(rf_pct))) * 0.35, 1)
+                    on_progress(clip_id, idx, total, mapped, "reframing", f"[{idx}/{total}] {rf_msg}")
+
             reframed_path = clip_dir / "reframed.mp4"
             reframe_res = reframe_video(
                 raw_seg,
@@ -558,6 +693,7 @@ def process_selected_highlights(
                 auto_split_2=auto_split_2,
                 facecam_corner=facecam_corner,
                 on_log=on_log,
+                on_progress=_on_reframe_progress if on_progress else None,
             )
             comp_input_path = Path(reframe_res["output_path"])
             target_w = int(reframe_res.get("width") or target_w)
@@ -577,17 +713,26 @@ def process_selected_highlights(
                     play_res_x=target_w,
                     play_res_y=target_h,
                     style_name=caption_style,
+                    font_name=caption_font,
                     font_size=caption_font_size,
                     primary_color=caption_primary,
                     highlight_color=caption_highlight,
+                    outline_color=caption_outline,
                     position=caption_position,
+                    caption_pos_y=caption_pos_y,
                     words_per_line=caption_words_per_line,
                     uppercase=caption_uppercase,
+                    caption_case=caption_case or None,
+                    sync_offset=sync_offset,
+                    auto_emoji=auto_emoji,
+                    highlight_keywords=highlight_keywords,
+                    one_line_strict=one_line_strict,
                 )
+            else:
+                (clip_dir / "captions.ass").unlink(missing_ok=True)
 
             hook_png: Optional[Path] = None
-            if hook_enabled and hook_style != "none":
-                hook_txt = str(hl.get("hook_text") or title).strip()
+            if hook_enabled and hook_style.strip().lower() != "none":
                 hook_png = generate_hook_overlay(
                     hook_txt,
                     clip_dir / "hook.png",
@@ -595,8 +740,26 @@ def process_selected_highlights(
                     style=hook_style,
                     accent_color=hook_accent,
                 )
+            else:
+                (clip_dir / "hook.png").unlink(missing_ok=True)
+
+            ctext = ""
+            credit_png: Optional[Path] = None
+            if credit_enabled:
+                raw_credit = credit_text_override or (f"{credit_prefix}{{channel}}" if credit_prefix else "")
+                ctext = resolve_credit_text(raw_credit, channel_name=channel_name, video_title=video_title)
+                if ctext:
+                    credit_png = generate_credit_watermark(
+                        ctext,
+                        clip_dir / "credit.png",
+                        canvas_width=target_w,
+                        opacity=credit_opacity,
+                    )
+            if credit_png is None:
+                (clip_dir / "credit.png").unlink(missing_ok=True)
 
             logo_png: Optional[Path] = None
+            effective_logo_pos = logo_position
             if logo_path:
                 logo_png = prepare_logo_watermark(
                     logo_path,
@@ -605,19 +768,19 @@ def process_selected_highlights(
                     scale_percent=logo_scale,
                     opacity=logo_opacity,
                 )
-
-            credit_png: Optional[Path] = None
-            if credit_enabled:
-                ctext = credit_text_override or (f"{credit_prefix}{channel_name}".strip() if channel_name else "")
-                if ctext:
-                    credit_png = generate_credit_watermark(
-                        ctext,
-                        clip_dir / "credit.png",
+            elif watermark_text:
+                resolved_wm = resolve_credit_text(
+                    watermark_text, channel_name=channel_name, video_title=video_title
+                )
+                if resolved_wm and (not credit_png or resolved_wm != ctext):
+                    logo_png = generate_credit_watermark(
+                        resolved_wm,
+                        clip_dir / "watermark.png",
                         canvas_width=target_w,
-                        opacity=credit_opacity,
+                        opacity=logo_opacity,
                     )
+                    effective_logo_pos = watermark_position
 
-            master_path = clip_dir / "master.mp4"
             comp_encoder = composite_overlays_and_captions(
                 comp_input_path,
                 master_path,
@@ -626,7 +789,7 @@ def process_selected_highlights(
                 hook_png=hook_png,
                 hook_duration=hook_duration,
                 logo_png=logo_png,
-                logo_position=logo_position,
+                logo_position=effective_logo_pos,
                 credit_png=credit_png,
                 credit_position=credit_position,
                 bgm_path=bgm_path,
@@ -690,6 +853,7 @@ def process_selected_highlights(
                 "source_url": source_url,
                 "transcript_excerpt": " ".join(s["text"] for s in clip_segs)[:2000],
                 "file_size_bytes": master_path.stat().st_size,
+                "render_fingerprint": fingerprint,
                 "created_at": int(time.time()),
                 "status": "completed",
             }

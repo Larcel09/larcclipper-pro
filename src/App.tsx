@@ -4,7 +4,12 @@ import { FloatingPillNav } from '@/components/layout/FloatingPillNav';
 import { GlobalModal } from '@/components/layout/GlobalModal';
 import { QueueDrawer } from '@/components/layout/QueueDrawer';
 import { ToastStack } from '@/components/layout/ToastStack';
-import { AI_PROVIDER_BASE_URLS } from '@/lib/defaults';
+import {
+  AI_PROVIDER_BASE_URLS,
+  DEFAULT_BRAND_KIT,
+  normalizeCaptionPresetId,
+  normalizeHookStyleId
+} from '@/lib/defaults';
 import { AnalyzingScreen } from '@/screens/AnalyzingScreen';
 import { BrandKitScreen } from '@/screens/BrandKitScreen';
 import { CalendarScreen } from '@/screens/CalendarScreen';
@@ -210,7 +215,16 @@ export function App() {
           const parsed: BrandKit[] = dbKits
             .map((k) => {
               try {
-                return { ...JSON.parse(k.payloadJson), id: k.id, name: k.name, isDefault: k.isDefault } as BrandKit;
+                const raw = JSON.parse(k.payloadJson);
+                return {
+                  ...DEFAULT_BRAND_KIT,
+                  ...raw,
+                  id: k.id,
+                  name: k.name,
+                  isDefault: k.isDefault,
+                  captionPreset: normalizeCaptionPresetId(raw?.captionPreset),
+                  hookStyle: normalizeHookStyleId(raw?.hookStyle)
+                } as BrandKit;
               } catch {
                 return null;
               }

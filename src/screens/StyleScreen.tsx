@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowRight,
   Check,
@@ -8,23 +9,342 @@ import {
   Maximize2,
   Monitor,
   Music,
+  Pause,
+  Play,
   Smartphone,
   Type,
-  User
+  User,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { WizardHeader } from '@/components/layout/WizardHeader';
-import { buildCaptionLine } from '@/lib/captionEngine';
-import { CAPTION_PRESETS } from '@/lib/defaults';
-import { shortWords } from '@/lib/format';
+import {
+  buildCaptionGroups,
+  buildCaptionLine,
+  formatWordCase,
+  getActiveCaptionGroup
+} from '@/lib/captionEngine';
+import {
+  CAPTION_PRESETS,
+  HOOK_ACCENT_SWATCHES,
+  HOOK_STYLE_PRESETS,
+  captionFontFamilyCss,
+  normalizeCaptionPresetId,
+  normalizeHookStyleId
+} from '@/lib/defaults';
+import { fmtSec, shortWords } from '@/lib/format';
 import { studioApi } from '@/services/api';
 import { useStudioStore, type StudioState } from '@/store/useStudioStore';
-import type { AspectRatio, CaptionCase, HookDuration, ReframeMode } from '@/types/domain';
+import type {
+  AspectRatio,
+  CaptionCase,
+  CaptionPreset,
+  HookDuration,
+  HookStyleId,
+  ReframeMode
+} from '@/types/domain';
+
+function contrastInk(hexColor: string): string {
+  const raw = (hexColor || '#FACC15').trim().replace(/^#/, '');
+  const full = raw.length === 3 ? raw.split('').map((c) => c + c).join('') : raw;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return '#0F1115';
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return lum > 145 ? '#0B0D12' : '#F8FAFC';
+}
+
+function resolveCreditPreviewText(template: string, channelName: string, videoTitle: string): string {
+  const raw = (template || '').trim();
+  if (!raw) return '';
+  const chan = (channelName || '').trim();
+  const title = (videoTitle || '').trim();
+  const usesChannel = /\{channel(?:_name)?\}/.test(raw);
+  const usesTitle = /\{(?:video_)?title\}/.test(raw);
+  if (usesChannel && !chan && !(usesTitle && title)) return '';
+  if (usesTitle && !title && !(usesChannel && chan)) return '';
+  return raw
+    .replace(/\{channel(?:_name)?\}/g, chan)
+    .replace(/\{(?:video_)?title\}/g, title)
+    .replace(/\s*[—–|-]\s*$/, '')
+    .replace(/^\s*[—–|-]\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getCaptionTokenStyle(
+  preset: CaptionPreset,
+  state: 'active' | 'spoken' | 'keyword' | 'idle',
+  fontCss: string
+): CSSProperties {
+  const baseShadow =
+    '0 2px 6px rgba(0,0,0,0.95), -1px -1px 0 rgba(0,0,0,0.9), 1px -1px 0 rgba(0,0,0,0.9), -1px 1px 0 rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.9)';
+
+  if (state === 'active') {
+    if (preset.effect === 'pill_2layer') {
+      return {
+        fontFamily: fontCss,
+        background: preset.color,
+        color: contrastInk(preset.color),
+        padding: '1px 7px',
+        borderRadius: 6,
+        boxShadow: '0 2px 8px rgba(0,0,0,0.55)',
+        textShadow: 'none',
+        transform: 'scale(1.06)'
+      };
+    }
+    if (preset.effect === 'neon_2layer') {
+      const glow = preset.glowColor || '#C084FC';
+      return {
+        fontFamily: fontCss,
+        color: preset.color,
+        textShadow: `0 0 8px ${preset.color}, 0 0 18px ${glow}, 0 1px 3px #0F172A`,
+        transform: 'scale(1.07)'
+      };
+    }
+    if (preset.effect === 'arcade') {
+      const flash = preset.glowColor || '#EC4899';
+      return {
+        fontFamily: fontCss,
+        color: preset.color,
+        textShadow: `0 0 3px ${flash}, 0 2px 6px #000, 0 0 12px ${preset.color}`,
+        transform: 'scale(1.1)'
+      };
+    }
+    return {
+      fontFamily: fontCss,
+      color: preset.color,
+      textShadow: `${baseShadow}, 0 0 10px ${preset.color}66`,
+      transform: preset.effect === 'minimal' ? 'scale(1.03)' : 'scale(1.09)'
+    };
+  }
+
+  if (state === 'spoken' && preset.effect === 'karaoke') {
+    return {
+      fontFamily: fontCss,
+      color: preset.spokenColor || '#FACC15',
+      textShadow: baseShadow
+    };
+  }
+
+  if (state === 'keyword') {
+    const kwTint = preset.color.toUpperCase() !== '#FACC15' ? '#FDE68A' : '#E0F2FE';
+    return {
+      fontFamily: fontCss,
+      color: kwTint,
+      textShadow: baseShadow
+    };
+  }
+
+  if (preset.effect === 'neon_2layer') {
+    return {
+      fontFamily: fontCss,
+      color: preset.primaryColor,
+      textShadow: `0 0 6px ${preset.color}88, 0 1px 3px #0F172A`
+    };
+  }
+
+  return {
+    fontFamily: fontCss,
+    color: preset.primaryColor,
+    textShadow: preset.effect === 'minimal' ? '0 1px 4px rgba(0,0,0,0.85)' : baseShadow
+  };
+}
+
+function renderHookBannerContent(
+  text: string,
+  hookStyle: HookStyleId,
+  accentColor: string,
+  compact = false
+) {
+  const accent = accentColor || '#FACC15';
+  const fs = compact ? 9.5 : 11;
+
+  if (hookStyle === 'bold_headline') {
+    return (
+      <div
+        style={{
+          background: 'rgba(248, 250, 252, 0.96)',
+          color: '#0F172A',
+          borderRadius: compact ? 7 : 10,
+          padding: compact ? '4px 8px 5px' : '6px 12px 7px',
+          border: '1px solid #E2E8F0',
+          boxShadow: '0 4px 14px rgba(0,0,0,0.42)',
+          maxWidth: '100%'
+        }}
+      >
+        <div
+          style={{
+            width: compact ? 22 : 34,
+            height: compact ? 2.5 : 3.5,
+            borderRadius: 999,
+            background: accent,
+            margin: '0 auto 3px'
+          }}
+        />
+        <div
+          style={{
+            fontFamily: captionFontFamilyCss('Montserrat'),
+            fontSize: fs,
+            fontWeight: 800,
+            lineHeight: 1.2
+          }}
+        >
+          {text}
+        </div>
+      </div>
+    );
+  }
+
+  if (hookStyle === 'highlight_tape') {
+    return (
+      <div style={{ maxWidth: '100%', lineHeight: 1.45 }}>
+        <span
+          style={{
+            display: 'inline',
+            background: accent,
+            color: contrastInk(accent),
+            fontFamily: captionFontFamilyCss('Montserrat'),
+            fontSize: fs,
+            fontWeight: 800,
+            padding: compact ? '1px 5px' : '2px 7px',
+            borderRadius: 4,
+            textTransform: 'uppercase',
+            letterSpacing: '0.01em',
+            boxDecorationBreak: 'clone',
+            WebkitBoxDecorationBreak: 'clone',
+            boxShadow: '0 3px 10px rgba(0,0,0,0.45)'
+          }}
+        >
+          {text}
+        </span>
+      </div>
+    );
+  }
+
+  if (hookStyle === 'glass_dark') {
+    return (
+      <div
+        style={{
+          background: 'rgba(14, 16, 22, 0.86)',
+          color: '#F8FAFC',
+          borderRadius: compact ? 7 : 10,
+          padding: compact ? '4px 8px 5px' : '6px 12px 7px',
+          border: '1px solid rgba(255,255,255,0.18)',
+          boxShadow: '0 4px 16px rgba(0,0,0,0.55)',
+          backdropFilter: 'blur(8px)',
+          maxWidth: '100%'
+        }}
+      >
+        <div
+          style={{
+            width: '72%',
+            height: 2.5,
+            borderRadius: 999,
+            background: accent,
+            boxShadow: `0 0 8px ${accent}`,
+            margin: '0 auto 4px'
+          }}
+        />
+        <div
+          style={{
+            fontFamily: captionFontFamilyCss('Plus Jakarta Sans'),
+            fontSize: fs,
+            fontWeight: 800,
+            lineHeight: 1.2
+          }}
+        >
+          {text}
+        </div>
+      </div>
+    );
+  }
+
+  if (hookStyle === 'breaking_banner') {
+    return (
+      <div
+        style={{
+          background: 'rgba(14, 16, 22, 0.95)',
+          color: '#FFFFFF',
+          borderRadius: compact ? 6 : 8,
+          overflow: 'hidden',
+          border: '1px solid rgba(255,255,255,0.16)',
+          boxShadow: '0 4px 16px rgba(0,0,0,0.6)',
+          maxWidth: '100%'
+        }}
+      >
+        <div style={{ height: compact ? 4 : 6, background: '#DC2626' }} />
+        <div style={{ height: 2, background: accent }} />
+        <div
+          style={{
+            fontFamily: captionFontFamilyCss('Montserrat'),
+            fontSize: fs,
+            fontWeight: 800,
+            lineHeight: 1.2,
+            textTransform: 'uppercase',
+            padding: compact ? '3px 7px 4px' : '5px 11px 6px'
+          }}
+        >
+          {text}
+        </div>
+      </div>
+    );
+  }
+
+  if (hookStyle === 'neon_pill') {
+    return (
+      <div
+        style={{
+          background: 'rgba(14, 16, 22, 0.88)',
+          color: '#FFFFFF',
+          borderRadius: 999,
+          border: `2px solid ${accent}`,
+          boxShadow: `0 0 12px ${accent}, inset 0 0 6px rgba(255,255,255,0.08)`,
+          padding: compact ? '3px 9px' : '5px 13px',
+          fontFamily: captionFontFamilyCss('Plus Jakarta Sans'),
+          fontSize: fs,
+          fontWeight: 800,
+          lineHeight: 1.2,
+          textShadow: `0 1px 4px ${accent}99`,
+          maxWidth: '100%'
+        }}
+      >
+        {text}
+      </div>
+    );
+  }
+
+  if (hookStyle === 'clean_outline') {
+    return (
+      <div
+        style={{
+          fontFamily: captionFontFamilyCss('Anton'),
+          fontSize: compact ? 10.5 : 12.5,
+          fontWeight: 800,
+          lineHeight: 1.18,
+          color: '#FFFFFF',
+          textTransform: 'uppercase',
+          letterSpacing: '0.02em',
+          textShadow:
+            '-1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 3px 8px rgba(0,0,0,0.9)',
+          maxWidth: '100%'
+        }}
+      >
+        {text}
+      </div>
+    );
+  }
+
+  return null;
+}
 
 export function StyleScreen() {
   const { t } = useTranslation();
   const highlights = useStudioStore((s) => s.highlights);
   const metadata = useStudioStore((s) => s.create.metadata);
+  const session = useStudioStore((s) => s.session);
   const styleScope = useStudioStore((s) => s.styleScope);
   const styleTab = useStudioStore((s) => s.styleTab);
   const activeStyleClipId = useStudioStore((s) => s.activeStyleClipId);
@@ -53,8 +373,258 @@ export function StyleScreen() {
   const st =
     styleScope === 'one' && activeClip ? styleOverrides[activeClip.id] ?? styleGlobal : styleGlobal;
 
+  const activeCaptionId = normalizeCaptionPresetId(st.captionPreset);
+  const activeHookStyleId = normalizeHookStyleId(st.hookStyle);
+  const presetObj = CAPTION_PRESETS.find((p) => p.id === activeCaptionId) ?? CAPTION_PRESETS[0];
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const secondaryVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState<number>(() => activeClip?.startSec ?? 0);
+
   const srcImg = metadata?.thumbnail || '';
-  const presetObj = CAPTION_PRESETS.find((p) => p.id === st.captionPreset) ?? CAPTION_PRESETS[0];
+  const proxyVideoUrl = session.proxyPath ? studioApi.toAssetUrl(session.proxyPath) : '';
+
+  const clipStart = activeClip?.startSec ?? 0;
+  const clipEnd = activeClip?.endSec ?? Math.max(clipStart + 10, 30);
+
+  useEffect(() => {
+    setPlaying(false);
+    setCurrentTime(clipStart);
+    const v = videoRef.current;
+    if (v && v.readyState >= 1) {
+      v.pause();
+      v.currentTime = clipStart;
+    }
+    const sec = secondaryVideoRef.current;
+    if (sec && sec.readyState >= 1) {
+      sec.pause();
+      sec.currentTime = clipStart;
+    }
+  }, [activeClip?.id, clipStart, proxyVideoUrl]);
+
+  useEffect(() => {
+    return () => {
+      videoRef.current?.pause();
+      secondaryVideoRef.current?.pause();
+    };
+  }, []);
+
+  // 60fps word-sync loop (uses proxy <video> time or RAF clock fallback when proxy isn't ready yet)
+  useEffect(() => {
+    if (!playing) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const v = videoRef.current;
+      if (proxyVideoUrl && v) {
+        if (!v.paused && !v.ended) {
+          setCurrentTime(v.currentTime);
+          const sec = secondaryVideoRef.current;
+          if (sec && Math.abs(sec.currentTime - v.currentTime) > 0.14) {
+            sec.currentTime = v.currentTime;
+          }
+          if (v.currentTime >= clipEnd) {
+            v.pause();
+            secondaryVideoRef.current?.pause();
+            v.currentTime = clipStart;
+            if (secondaryVideoRef.current) secondaryVideoRef.current.currentTime = clipStart;
+            setCurrentTime(clipStart);
+            setPlaying(false);
+            return;
+          }
+        }
+      } else {
+        const dt = (now - lastTs) / 1000;
+        lastTs = now;
+        setCurrentTime((prev) => {
+          const next = prev + dt;
+          if (next >= clipEnd) {
+            setPlaying(false);
+            return clipStart;
+          }
+          return next;
+        });
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [playing, proxyVideoUrl, clipStart, clipEnd]);
+
+  const togglePlay = () => {
+    const v = videoRef.current;
+    const sec = secondaryVideoRef.current;
+    if (!proxyVideoUrl || !v) {
+      setPlaying((prev) => {
+        if (!prev && currentTime >= clipEnd) {
+          setCurrentTime(clipStart);
+        }
+        return !prev;
+      });
+      return;
+    }
+    if (v.paused) {
+      if (v.currentTime < clipStart || v.currentTime >= clipEnd) {
+        v.currentTime = clipStart;
+      }
+      if (sec) {
+        sec.currentTime = v.currentTime;
+        void sec.play().catch(() => {});
+      }
+      void v.play().catch(() => {});
+      setPlaying(true);
+    } else {
+      v.pause();
+      sec?.pause();
+      setPlaying(false);
+    }
+  };
+
+  const seekPreview = (targetSec: number) => {
+    const clamped = Math.max(clipStart, Math.min(clipEnd, targetSec));
+    setCurrentTime(clamped);
+    if (videoRef.current && videoRef.current.readyState >= 1) {
+      videoRef.current.currentTime = clamped;
+    }
+    if (secondaryVideoRef.current && secondaryVideoRef.current.readyState >= 1) {
+      secondaryVideoRef.current.currentTime = clamped;
+    }
+  };
+
+  const captionGroups = useMemo(() => {
+    if (!session.words || session.words.length === 0) return [];
+    const wpl = st.oneLineStrict ? Math.min(3, presetObj.wordsPerLine) : presetObj.wordsPerLine;
+    return buildCaptionGroups(session.words, {
+      wordsPerLine: wpl,
+      maxCharsPerLine: st.oneLineStrict ? 22 : 28,
+      syncOffset: st.syncOffset
+    });
+  }, [session.words, st.oneLineStrict, st.syncOffset, presetObj.wordsPerLine]);
+
+  const activeCaptionView = useMemo(() => {
+    if (activeCaptionId === 'none') return null;
+
+    if (captionGroups.length > 0) {
+      const liveMatch = getActiveCaptionGroup(captionGroups, currentTime);
+      if (liveMatch) {
+        const lineData = buildCaptionLine(
+          liveMatch.group.words.map((w) => w.word),
+          {
+            captionCase: st.captionCase,
+            highlightKeywords: st.highlightKeywords,
+            autoEmoji: st.autoEmoji
+          }
+        );
+        return {
+          tokens: liveMatch.group.words.map((w, idx) => ({
+            text: formatWordCase(w.word, st.captionCase),
+            isKeyword: lineData.tokens[idx]?.isKeyword ?? false
+          })),
+          activeWordIdx: liveMatch.activeWordIdx,
+          emoji: lineData.emoji
+        };
+      }
+      // During live playback, honor silence gaps cleanly (zero stale caption linger)
+      if (playing) return null;
+
+      // While paused at clip start/gap, show nearest clip group so style edits remain visible
+      const clipGroup =
+        captionGroups.find((g) => g.end >= clipStart && g.start <= clipEnd) ?? captionGroups[0];
+      if (clipGroup) {
+        const lineData = buildCaptionLine(
+          clipGroup.words.map((w) => w.word),
+          {
+            captionCase: st.captionCase,
+            highlightKeywords: st.highlightKeywords,
+            autoEmoji: st.autoEmoji
+          }
+        );
+        const kwIdx = lineData.tokens.findIndex((tk) => tk.isKeyword);
+        return {
+          tokens: clipGroup.words.map((w, idx) => ({
+            text: formatWordCase(w.word, st.captionCase),
+            isKeyword: lineData.tokens[idx]?.isKeyword ?? false
+          })),
+          activeWordIdx: kwIdx >= 0 ? kwIdx : Math.floor(clipGroup.words.length / 2),
+          emoji: lineData.emoji
+        };
+      }
+    }
+
+    const fallbackWords =
+      activeClip && activeClip.words.length >= 2
+        ? activeClip.words.slice(0, st.oneLineStrict ? 3 : presetObj.wordsPerLine)
+        : presetObj.sample.split(/\s+/).filter(Boolean);
+    const fallbackData = buildCaptionLine(fallbackWords, {
+      captionCase: st.captionCase,
+      highlightKeywords: st.highlightKeywords,
+      autoEmoji: st.autoEmoji
+    });
+    const kwIdx = fallbackData.tokens.findIndex((tk) => tk.isKeyword);
+    return {
+      tokens: fallbackData.tokens,
+      activeWordIdx: kwIdx >= 0 ? kwIdx : Math.max(0, fallbackData.tokens.length - 1),
+      emoji: fallbackData.emoji
+    };
+  }, [
+    activeCaptionId,
+    captionGroups,
+    currentTime,
+    playing,
+    clipStart,
+    clipEnd,
+    activeClip,
+    presetObj.sample,
+    presetObj.wordsPerLine,
+    st.captionCase,
+    st.highlightKeywords,
+    st.autoEmoji,
+    st.oneLineStrict
+  ]);
+
+  const effectiveRatio = st.reframeMode === 'original' ? '16:9' : st.ratio;
+  const frameCls =
+    effectiveRatio === '1:1'
+      ? ' ratio-1-1'
+      : effectiveRatio === '4:5'
+      ? ' ratio-4-5'
+      : effectiveRatio === '4:3'
+      ? ' ratio-4-3'
+      : effectiveRatio === '16:9'
+      ? ' ratio-16-9'
+      : '';
+  const effectiveMode: ReframeMode =
+    st.reframeMode === 'original'
+      ? 'original'
+      : st.ratio === '16:9-lb'
+      ? 'center_black'
+      : st.reframeMode;
+  const isLetterbox = effectiveMode === 'center_black' || effectiveMode === 'center_blur';
+  const showAutoTrackingReticle =
+    showFaceBoxes && (effectiveMode === 'speaker' || effectiveMode === 'split');
+
+  const hookElapsed = Math.max(0, currentTime - clipStart);
+  const maxHookSec = st.hookDuration === '10s' ? 10 : st.hookDuration === '5s' ? 5 : Infinity;
+  const hookVisible = activeHookStyleId !== 'none' && (!playing || hookElapsed <= maxHookSec);
+  const hookBannerText = activeClip
+    ? `${st.hookPrefix}${shortWords(activeClip.hook_text || activeClip.title, 42)}${st.hookSuffix}`
+    : '';
+
+  const previewFontCss = captionFontFamilyCss(st.captionFont || presetObj.fontFamily);
+  const effectiveSize1080 = st.captionSize !== 64 ? st.captionSize : presetObj.fontSize;
+  const ratioScale = effectiveRatio === '16:9' ? 0.16 : effectiveRatio === '1:1' || effectiveRatio === '4:3' ? 0.19 : 0.225;
+  const previewCaptionPx = Math.max(11, Math.min(22, Math.round(effectiveSize1080 * ratioScale)));
+
+  const resolvedCredit = resolveCreditPreviewText(
+    st.creditText,
+    metadata?.channel || 'Channel',
+    metadata?.title || activeClip?.title || ''
+  );
+  const wmPosCls = `pos-${st.watermarkPos || 'top-right'}`;
+  const creditPosCls =
+    st.watermarkPos === 'bottom-right' ? 'pos-bottom-left' : 'pos-bottom-right';
 
   const reframeModes: { id: ReframeMode; icon: typeof User; title: string; speed: string; desc: string }[] = [
     {
@@ -101,36 +671,6 @@ export function StyleScreen() {
     }
   ];
 
-  const captionWords =
-    activeClip && activeClip.words.length >= 2
-      ? activeClip.words.slice(0, 3)
-      : [presetObj.sample || 'PREVIEW'];
-
-  const captionData = buildCaptionLine(captionWords, {
-    captionCase: st.captionCase,
-    highlightKeywords: st.highlightKeywords,
-    autoEmoji: st.autoEmoji
-  });
-
-  const effectiveRatio = st.reframeMode === 'original' ? '16:9' : st.ratio;
-  const frameCls =
-    effectiveRatio === '1:1'
-      ? ' ratio-1-1'
-      : effectiveRatio === '4:3'
-      ? ' ratio-4-3'
-      : effectiveRatio === '16:9'
-      ? ' ratio-16-9'
-      : '';
-  const effectiveMode: ReframeMode =
-    st.reframeMode === 'original'
-      ? 'original'
-      : st.ratio === '16:9-lb'
-      ? 'center_black'
-      : st.reframeMode;
-  const isLetterbox = effectiveMode === 'center_black' || effectiveMode === 'center_blur';
-  const showAutoTrackingReticle =
-    showFaceBoxes && (effectiveMode === 'speaker' || effectiveMode === 'split');
-
   const rightSlot = (
     <>
       <select
@@ -167,6 +707,61 @@ export function StyleScreen() {
     { id: 'overlay', label: t('style.tabs.overlay'), icon: Layers },
     { id: 'audio', label: t('style.tabs.audio'), icon: Music }
   ];
+
+  const renderPrimaryMedia = (className: string, objPos: string) => {
+    if (proxyVideoUrl) {
+      return (
+        <video
+          key={`${proxyVideoUrl}::main`}
+          ref={videoRef}
+          className={className}
+          src={proxyVideoUrl}
+          muted={muted}
+          playsInline
+          preload="auto"
+          style={{ objectPosition: objPos }}
+          onClick={togglePlay}
+          onLoadedMetadata={(e) => {
+            e.currentTarget.currentTime = clipStart;
+            setCurrentTime(clipStart);
+          }}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onEnded={() => {
+            setPlaying(false);
+            secondaryVideoRef.current?.pause();
+          }}
+        />
+      );
+    }
+    if (srcImg) {
+      return <img className={className} src={srcImg} style={{ objectPosition: objPos }} alt="" />;
+    }
+    return null;
+  };
+
+  const renderSecondaryMedia = (className: string, objPos: string) => {
+    if (proxyVideoUrl) {
+      return (
+        <video
+          key={`${proxyVideoUrl}::sec`}
+          ref={secondaryVideoRef}
+          className={className}
+          src={proxyVideoUrl}
+          muted
+          playsInline
+          preload="auto"
+          style={{ objectPosition: objPos }}
+          onLoadedMetadata={(e) => {
+            e.currentTarget.currentTime = currentTime;
+          }}
+        />
+      );
+    }
+    if (srcImg) {
+      return <img className={className} src={srcImg} style={{ objectPosition: objPos }} alt="" />;
+    }
+    return null;
+  };
 
   return (
     <>
@@ -211,9 +806,11 @@ export function StyleScreen() {
                     const patch = {
                       ratio: st.ratio,
                       reframeMode: st.reframeMode,
-                      captionPreset: st.captionPreset,
+                      captionPreset: activeCaptionId,
                       font: st.captionFont,
                       captionSize: st.captionSize,
+                      hookStyle: activeHookStyleId,
+                      hookAccentColor: st.hookAccentColor,
                       watermark: st.watermarkText,
                       credit: st.creditText,
                       bgm: st.bgmName,
@@ -368,22 +965,77 @@ export function StyleScreen() {
                 <div className="field">
                   <span className="field-label">{t('style.captionPresetTitle')}</span>
                   <div className="caption-preset-grid">
-                    {CAPTION_PRESETS.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={`caption-preset-card${st.captionPreset === p.id ? ' is-active' : ''}`}
-                        onClick={() => patchActiveStyle({ captionPreset: p.id })}
-                      >
-                        <div
-                          className="caption-sample-stage"
-                          style={{ background: p.bg, color: p.color, textShadow: p.shadow }}
+                    {CAPTION_PRESETS.map((p) => {
+                      const words = p.sample.split(/\s+/);
+                      const pFontCss = captionFontFamilyCss(p.fontFamily);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`caption-preset-card${activeCaptionId === p.id ? ' is-active' : ''}`}
+                          onClick={() =>
+                            patchActiveStyle(
+                              p.id === 'none'
+                                ? { captionPreset: p.id }
+                                : {
+                                    captionPreset: p.id,
+                                    captionFont: p.fontFamily,
+                                    captionCase: p.defaultCase
+                                  }
+                            )
+                          }
                         >
-                          {p.sample}
-                        </div>
-                        <div style={{ fontSize: 11, fontWeight: 700 }}>{p.name}</div>
-                      </button>
-                    ))}
+                          <div
+                            className="caption-sample-stage"
+                            style={{
+                              background: p.bg,
+                              letterSpacing: p.effect === 'editorial' ? '0.06em' : '0.01em'
+                            }}
+                          >
+                            {p.id === 'none' ? (
+                              <span style={{ color: p.color }}>—</span>
+                            ) : (
+                              <span
+                                style={
+                                  p.effect === 'minimal'
+                                    ? {
+                                        background: 'rgba(14,16,22,0.88)',
+                                        padding: '2px 7px',
+                                        borderRadius: 6
+                                      }
+                                    : undefined
+                                }
+                              >
+                                {words.map((w, idx) => {
+                                  const isAct = w === p.activeWord;
+                                  const state = isAct
+                                    ? 'active'
+                                    : p.effect === 'karaoke' && idx === 0
+                                    ? 'spoken'
+                                    : 'idle';
+                                  return (
+                                    <span
+                                      key={idx}
+                                      className="preview-caption-token"
+                                      style={{
+                                        ...getCaptionTokenStyle(p, state, pFontCss),
+                                        fontSize: 10.5
+                                      }}
+                                    >
+                                      {w}
+                                    </span>
+                                  );
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 11, fontWeight: 700, lineHeight: 1.2 }}>{p.name}</div>
+                          <div className="subtle" style={{ fontSize: 9.5, lineHeight: 1.1 }}>
+                            {p.sub}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -518,6 +1170,74 @@ export function StyleScreen() {
 
             {styleTab === 'overlay' && (
               <>
+                <div className="field">
+                  <span className="field-label">{t('style.hookStyleTitle')}</span>
+                  <div className="hook-style-grid">
+                    {HOOK_STYLE_PRESETS.map((hs) => (
+                      <button
+                        key={hs.id}
+                        type="button"
+                        className={`caption-preset-card${activeHookStyleId === hs.id ? ' is-active' : ''}`}
+                        onClick={() => patchActiveStyle({ hookStyle: hs.id })}
+                      >
+                        <div
+                          className="caption-sample-stage"
+                          style={{ background: '#101218', minHeight: 40, padding: '5px 4px' }}
+                        >
+                          {hs.id === 'none' ? (
+                            <span style={{ color: '#9CA3AF' }}>—</span>
+                          ) : (
+                            renderHookBannerContent(hs.sample, hs.id, st.hookAccentColor, true)
+                          )}
+                        </div>
+                        <div style={{ fontSize: 11, fontWeight: 700, lineHeight: 1.2 }}>{hs.name}</div>
+                        <div className="subtle" style={{ fontSize: 9.5, lineHeight: 1.1 }}>
+                          {hs.sub}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="field">
+                  <div className="field-label">
+                    <span>{t('style.hookAccentColor')}</span>
+                    <span className="mono">{st.hookAccentColor.toUpperCase()}</span>
+                  </div>
+                  <div className="hook-accent-row">
+                    {HOOK_ACCENT_SWATCHES.map((hex) => {
+                      const active = st.hookAccentColor.toUpperCase() === hex.toUpperCase();
+                      return (
+                        <button
+                          key={hex}
+                          type="button"
+                          className={`hook-accent-swatch${active ? ' is-active' : ''}`}
+                          style={{ background: hex }}
+                          aria-label={`Accent ${hex}`}
+                          onClick={() => patchActiveStyle({ hookAccentColor: hex })}
+                        >
+                          {active && <Check size={12} color={contrastInk(hex)} />}
+                        </button>
+                      );
+                    })}
+                    <input
+                      type="color"
+                      aria-label={t('style.hookAccentColor')}
+                      value={st.hookAccentColor}
+                      onChange={(e) => patchActiveStyle({ hookAccentColor: e.target.value.toUpperCase() })}
+                      style={{
+                        width: 28,
+                        height: 24,
+                        padding: 0,
+                        border: '1px solid var(--border)',
+                        borderRadius: 6,
+                        background: 'transparent',
+                        cursor: 'pointer'
+                      }}
+                    />
+                  </div>
+                </div>
+
                 {activeClip && (
                   <div className="field">
                     <label className="field-label" htmlFor="st-hook-txt">
@@ -598,10 +1318,32 @@ export function StyleScreen() {
                     <input
                       id="st-credit"
                       className="input input-sm"
-                      placeholder="Source: Channel"
+                      placeholder={t('style.creditPlaceholder')}
                       value={st.creditText}
                       onChange={(e) => patchActiveStyle({ creditText: e.target.value })}
                     />
+                  </div>
+                </div>
+                <div className="field">
+                  <span className="field-label">{t('style.watermarkPosLabel')}</span>
+                  <div className="chip-row">
+                    {(
+                      [
+                        { id: 'top-left', label: t('style.cornerTopLeft') },
+                        { id: 'top-right', label: t('style.cornerTopRight') },
+                        { id: 'bottom-left', label: t('style.cornerBottomLeft') },
+                        { id: 'bottom-right', label: t('style.cornerBottomRight') }
+                      ] as const
+                    ).map((pos) => (
+                      <button
+                        key={pos.id}
+                        type="button"
+                        className={`chip${st.watermarkPos === pos.id ? ' is-active' : ''}`}
+                        onClick={() => patchActiveStyle({ watermarkPos: pos.id })}
+                      >
+                        {pos.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
                 <div className="field">
@@ -789,23 +1531,19 @@ export function StyleScreen() {
           </div>
 
           <div className={`preview-device-frame${frameCls}`}>
-            {srcImg ? (
+            {proxyVideoUrl || srcImg ? (
               <>
-                {effectiveMode === 'center_blur' && (
-                  <img className="preview-video-bg" src={srcImg} alt="" />
-                )}
+                {effectiveMode === 'center_blur' && renderSecondaryMedia('preview-video-bg', '50% 50%')}
                 {effectiveMode === 'split' ? (
                   <div className="preview-split-stack">
-                    <img className="preview-split-top" src={srcImg} style={{ objectPosition: '78% 72%' }} alt="" />
-                    <img className="preview-split-bottom" src={srcImg} style={{ objectPosition: '50% 50%' }} alt="" />
+                    {renderSecondaryMedia('preview-split-top', '78% 72%')}
+                    {renderPrimaryMedia('preview-split-bottom', '50% 50%')}
                   </div>
                 ) : (
-                  <img
-                    className={`preview-video-main${isLetterbox ? ' is-letterbox' : ''}`}
-                    src={srcImg}
-                    style={{ objectPosition: effectiveMode === 'speaker' ? '50% 38%' : '50% 50%' }}
-                    alt=""
-                  />
+                  renderPrimaryMedia(
+                    `preview-video-main${isLetterbox ? ' is-letterbox' : ''}${effectiveMode === 'original' ? ' is-original' : ''}`,
+                    effectiveMode === 'speaker' ? '50% 38%' : '50% 50%'
+                  )
                 )}
               </>
             ) : (
@@ -824,8 +1562,8 @@ export function StyleScreen() {
 
             {effectiveMode === 'pip' && (
               <div className={`preview-pip-box corner-${st.facecamCorner}${showFaceBoxes ? ' is-tracked' : ''}`}>
-                {srcImg ? (
-                  <img src={srcImg} alt="" />
+                {proxyVideoUrl || srcImg ? (
+                  renderSecondaryMedia('', '78% 72%')
                 ) : (
                   <div className="flex items-center justify-center w-full h-full muted" style={{ fontSize: 9.5 }}>
                     CAM
@@ -839,17 +1577,36 @@ export function StyleScreen() {
               </div>
             )}
 
-            {st.watermarkText && (
-              <div className="preview-watermark-pill" style={{ opacity: st.watermarkOpacity / 100 }}>
-                {st.watermarkText}
+            {st.watermarkLogoPath && st.watermarkType === 'image' ? (
+              <img
+                className={`preview-watermark-img ${wmPosCls}`}
+                src={studioApi.toAssetUrl(st.watermarkLogoPath)}
+                style={{ opacity: st.watermarkOpacity / 100 }}
+                alt=""
+              />
+            ) : (
+              st.watermarkText && (
+                <div
+                  className={`preview-watermark-pill ${wmPosCls}`}
+                  style={{ opacity: st.watermarkOpacity / 100 }}
+                >
+                  {st.watermarkText}
+                </div>
+              )
+            )}
+
+            {resolvedCredit && (
+              <div
+                className={`preview-credit-pill ${creditPosCls}`}
+                style={{ opacity: st.watermarkOpacity / 100 }}
+              >
+                {resolvedCredit}
               </div>
             )}
 
-            {activeClip && (
-              <div className="preview-hook-banner">
-                <span>
-                  {`${st.hookPrefix}${shortWords(activeClip.hook_text || activeClip.title, 34)}${st.hookSuffix}`}
-                </span>
+            {activeClip && activeHookStyleId !== 'none' && (
+              <div className="preview-hook-banner" style={{ opacity: hookVisible ? 1 : 0 }}>
+                {renderHookBannerContent(hookBannerText, activeHookStyleId, st.hookAccentColor, false)}
               </div>
             )}
 
@@ -866,24 +1623,93 @@ export function StyleScreen() {
               </div>
             )}
 
-            {st.captionPreset !== 'none' && (
-              <div className="preview-caption-box" style={{ top: `${st.captionPosY}%` }}>
-                {captionData.tokens.map((tk, i) => (
-                  <span
-                    key={i}
-                    style={{
-                      color: tk.isKeyword ? presetObj.color : '#FFFFFF',
-                      textShadow: tk.isKeyword ? presetObj.shadow : undefined,
-                      marginRight: 5
-                    }}
-                  >
-                    {tk.text}
-                  </span>
-                ))}
-                {captionData.emoji && <span>{captionData.emoji}</span>}
+            {activeCaptionView && (
+              <div
+                className="preview-caption-box"
+                style={{
+                  top: `${st.captionPosY}%`,
+                  transform: 'translateY(-50%)',
+                  fontSize: previewCaptionPx,
+                  letterSpacing: presetObj.effect === 'editorial' ? '0.06em' : '0.01em'
+                }}
+              >
+                <span
+                  style={
+                    presetObj.effect === 'minimal'
+                      ? {
+                          display: 'inline-block',
+                          background: 'rgba(14, 16, 22, 0.78)',
+                          padding: '4px 10px',
+                          borderRadius: 8
+                        }
+                      : undefined
+                  }
+                >
+                  {activeCaptionView.tokens.map((tk, i) => {
+                    const tokenState =
+                      i === activeCaptionView.activeWordIdx
+                        ? 'active'
+                        : presetObj.effect === 'karaoke' && i < activeCaptionView.activeWordIdx
+                        ? 'spoken'
+                        : tk.isKeyword
+                        ? 'keyword'
+                        : 'idle';
+                    return (
+                      <span
+                        key={i}
+                        className="preview-caption-token"
+                        style={getCaptionTokenStyle(presetObj, tokenState, previewFontCss)}
+                      >
+                        {tk.text}
+                      </span>
+                    );
+                  })}
+                  {activeCaptionView.emoji && (
+                    <span className="preview-caption-token">{activeCaptionView.emoji}</span>
+                  )}
+                </span>
               </div>
             )}
           </div>
+
+          {activeClip && (
+            <div className="preview-transport">
+              <button
+                type="button"
+                className="btn btn-primary btn-icon-sm"
+                aria-label={playing ? t('style.previewPause') : t('style.previewPlay')}
+                onClick={togglePlay}
+              >
+                {playing ? <Pause size={13} /> : <Play size={13} />}
+              </button>
+              <input
+                type="range"
+                className="slider flex-1"
+                min={clipStart}
+                max={clipEnd}
+                step={0.05}
+                value={Math.max(clipStart, Math.min(clipEnd, currentTime))}
+                aria-label="Preview scrub"
+                onChange={(e) => seekPreview(Number(e.target.value))}
+              />
+              <span className="mono subtle" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                {fmtSec(Math.round(currentTime))} / {fmtSec(Math.round(clipEnd))}
+              </span>
+              {proxyVideoUrl && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon-sm"
+                  aria-label="Mute preview"
+                  onClick={() => setMuted((m) => !m)}
+                >
+                  {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                </button>
+              )}
+              <span className="badge" style={{ height: 20, fontSize: 9.5, flexShrink: 0 }}>
+                {proxyVideoUrl ? t('style.previewProxyReady') : t('style.previewThumbFallback')}
+              </span>
+            </div>
+          )}
 
           {selectedClips.length > 0 && (
             <div className="clip-strip">

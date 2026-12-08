@@ -34,12 +34,30 @@ export type AspectRatio = '9:16' | '1:1' | '4:5' | '4:3' | '16:9-lb' | '16:9';
 export type ReframeMode = 'speaker' | 'center_blur' | 'center_black' | 'split' | 'pip' | 'original';
 export type CaptionPresetId =
   | 'viral_pop'
+  | 'box_highlight'
   | 'beast_punch'
-  | 'cyber_violet'
-  | 'fire_crimson'
-  | 'electric_cyan'
-  | 'golden_aura'
+  | 'neon_glow'
+  | 'fire_karaoke'
+  | 'golden_luxury'
   | 'clean_minimal'
+  | 'gaming_arcade'
+  | 'none';
+export type HookStyleId =
+  | 'bold_headline'
+  | 'highlight_tape'
+  | 'glass_dark'
+  | 'breaking_banner'
+  | 'neon_pill'
+  | 'clean_outline'
+  | 'none';
+export type CaptionPreviewEffect =
+  | 'pop'
+  | 'pill_2layer'
+  | 'neon_2layer'
+  | 'karaoke'
+  | 'editorial'
+  | 'minimal'
+  | 'arcade'
   | 'none';
 export type CaptionCase = 'caps' | 'title' | 'lower';
 export type HookDuration = 'entire' | '5s' | '10s';
@@ -52,9 +70,30 @@ export interface CaptionPreset {
   sub: string;
   sample: string;
   activeWord: string;
+  fontFamily: string;
+  fontSize: number;
+  defaultCase: CaptionCase;
+  wordsPerLine: number;
   color: string;
+  primaryColor: string;
+  spokenColor?: string;
+  glowColor?: string;
+  outlineColor: string;
   bg: string;
   shadow: string;
+  effect: CaptionPreviewEffect;
+  uppercase: boolean;
+}
+
+export interface HookStylePreset {
+  id: HookStyleId;
+  name: string;
+  sub: string;
+  sample: string;
+  fontFamily: string;
+  uppercase: boolean;
+  swatchBg: string;
+  swatchText: string;
 }
 
 export interface Highlight {
@@ -111,6 +150,8 @@ export interface StyleConfig {
   autoEmoji: boolean;
   highlightKeywords: boolean;
   translateLang: 'none' | 'en' | 'id';
+  hookStyle: HookStyleId;
+  hookAccentColor: string;
   hookPrefix: string;
   hookSuffix: string;
   hookDuration: HookDuration;
@@ -208,7 +249,8 @@ export interface BrandKit {
   captionPreset: CaptionPresetId;
   font: string;
   captionSize: number;
-  hookStyle: string;
+  hookStyle: HookStyleId;
+  hookAccentColor?: string;
   watermark: string;
   credit: string;
   bgm: string;

@@ -104,7 +104,7 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
       outputFolder: 'D:/Exports',
       styleGlobal: {
         ...DEFAULT_STYLE_GLOBAL,
-        captionPreset: 'fire_crimson',
+        captionPreset: 'fire_karaoke',
         captionCase: 'lower',
         hookDuration: 'entire'
       },
@@ -123,8 +123,8 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(payload.params.options.hook_duration).toBe(0);
     // Explicit encoder must be forwarded
     expect(payload.params.options.encoder).toBe('amf');
-    // Preset highlight color for fire_crimson (#F87171) & caption_case must be passed
-    expect(payload.params.options.caption_highlight_color).toBe('#F87171');
+    // Preset highlight color for fire_karaoke (#FB7185) & caption_case must be passed
+    expect(payload.params.options.caption_highlight_color).toBe('#FB7185');
     expect(payload.params.options.caption_case).toBe('lower');
     // filePrefix/fileSuffix must NOT pollute display highlight.title
     expect(payload.params.highlights[0].title).toBe('Clip 1');

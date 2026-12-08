@@ -30,7 +30,9 @@ import type {
 import {
   AI_PROVIDER_BASE_URLS,
   DEFAULT_BRAND_KIT,
-  DEFAULT_STYLE_GLOBAL
+  DEFAULT_STYLE_GLOBAL,
+  normalizeCaptionPresetId,
+  normalizeHookStyleId
 } from '@/lib/defaults';
 import { fmtSec, shortWords } from '@/lib/format';
 import type {
@@ -686,7 +688,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     if (!kit) return;
     set({ activeBrandKitId: kitId });
     get().patchActiveStyle({
-      captionPreset: kit.captionPreset,
+      captionPreset: normalizeCaptionPresetId(kit.captionPreset),
+      hookStyle: normalizeHookStyleId(kit.hookStyle),
+      ...(kit.hookAccentColor ? { hookAccentColor: kit.hookAccentColor } : {}),
       ratio: kit.ratio,
       reframeMode: kit.reframeMode,
       watermarkText: kit.watermark,
@@ -863,11 +867,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }),
 
   setReplizAccounts: (replizAccounts) => set({ replizAccounts }),
-  setBrandKits: (brandKits) =>
+  setBrandKits: (brandKits) => {
+    const normalized = brandKits.map((k) => ({
+      ...k,
+      captionPreset: normalizeCaptionPresetId(k.captionPreset),
+      hookStyle: normalizeHookStyleId(k.hookStyle)
+    }));
     set({
-      brandKits: brandKits.length ? brandKits : [clone(DEFAULT_BRAND_KIT)],
-      activeBrandKitId: brandKits[0]?.id ?? DEFAULT_BRAND_KIT.id
-    }),
+      brandKits: normalized.length ? normalized : [clone(DEFAULT_BRAND_KIT)],
+      activeBrandKitId: normalized[0]?.id ?? DEFAULT_BRAND_KIT.id
+    });
+  },
 
   createBrandKit: () => {
     const s = get();
@@ -878,9 +888,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       ratio: '9:16',
       reframeMode: 'speaker',
       captionPreset: 'viral_pop',
-      font: 'Plus Jakarta Sans',
+      font: 'Montserrat',
       captionSize: 64,
-      hookStyle: 'Clean Dark Pill',
+      hookStyle: 'bold_headline',
+      hookAccentColor: '#FACC15',
       watermark: '',
       credit: '',
       bgm: '',

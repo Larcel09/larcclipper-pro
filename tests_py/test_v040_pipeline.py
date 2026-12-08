@@ -564,3 +564,271 @@ def test_original_reframe_mode_bypasses_reencode_and_preserves_source_resolution
     assert ass_dims == [(1920, 1080)]
     assert res_batch["rendered"][0]["tracker_engine"] == "original"
 
+
+def test_smart_render_fingerprint_skips_unchanged_clip_and_rerenders_on_style_change(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    bin_dir = _setup_fake_bin(tmp_path)
+    sdir = tmp_path / "sess_fp"
+    sdir.mkdir()
+    src = tmp_path / "src.mp4"
+    src.write_bytes(b"\x00" * 2048)
+
+    acquire_calls = 0
+    reframe_calls = 0
+    comp_calls = 0
+
+    def fake_acquire(_url, _s, _e, dest_path, **_kw):
+        nonlocal acquire_calls
+        acquire_calls += 1
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_bytes(b"\x00" * 2048)
+        return dest_path
+
+    def fake_reframe(_src, dst, **_kw):
+        nonlocal reframe_calls
+        reframe_calls += 1
+        Path(dst).write_bytes(b"\x00" * 2048)
+        return {
+            "output_path": str(dst),
+            "encoder_used": "libx264",
+            "tracker_engine": "face_tracking",
+            "width": 1080,
+            "height": 1920,
+        }
+
+    def fake_comp(_src, dst, **_kw):
+        nonlocal comp_calls
+        comp_calls += 1
+        Path(dst).write_bytes(b"\x00" * 4096)
+        return "libx264"
+
+    base_opts = {
+        "aspect_ratio": "9:16",
+        "reframe_mode": "face_tracking",
+        "smoothing": 75,
+        "auto_split_2": True,
+        "caption_style": "viral_pop",
+        "caption_font": "Montserrat",
+        "caption_pos_y": 76.0,
+        "caption_case": "caps",
+        "translate_lang": "none",
+        "hook_style": "bold_headline",
+        "hook_accent_color": "#FACC15",
+        "use_gpu": False,
+    }
+    hl = [{"id": "h1", "title": "Cached Clip", "hook_text": "Hook!", "start_seconds": 10.0, "end_seconds": 30.0}]
+
+    # Pre-flight check: translate_lang change must alter compute_render_fingerprint
+    fp_none = clip_processor.compute_render_fingerprint(8.5, 32.5, {**base_opts, "translate_lang": "none"}, hook_text="Hook!")
+    fp_id = clip_processor.compute_render_fingerprint(8.5, 32.5, {**base_opts, "translate_lang": "id"}, hook_text="Hook!")
+    assert fp_none != fp_id
+
+    with mock.patch.object(clip_processor, "_acquire_clip_segment", side_effect=fake_acquire), \
+         mock.patch.object(clip_processor, "reframe_video", side_effect=fake_reframe), \
+         mock.patch.object(clip_processor, "generate_hook_overlay", return_value=None), \
+         mock.patch.object(clip_processor, "composite_overlays_and_captions", side_effect=fake_comp), \
+         mock.patch.object(clip_processor, "generate_clip_thumbnail", return_value=None):
+        # 1st call renders and writes render_fingerprint to data.json
+        res1 = clip_processor.process_selected_highlights(
+            session_dir=sdir,
+            source_url=str(src),
+            video_title="FP Demo",
+            channel_name="Chan",
+            video_duration=120.0,
+            highlights=hl,
+            options=dict(base_opts),
+            bin_dir=bin_dir,
+        )
+        assert acquire_calls == 1 and reframe_calls == 1 and comp_calls == 1
+        assert res1["rendered"][0].get("skipped") is not True
+        clip_dir = Path(res1["rendered"][0]["clip_dir"])
+        saved_meta = json.loads((clip_dir / "data.json").read_text(encoding="utf-8"))
+        assert isinstance(saved_meta.get("render_fingerprint"), str)
+        assert len(saved_meta["render_fingerprint"]) == 64
+
+        # 2nd identical call skips _acquire_clip_segment / reframe_video and returns skipped=True
+        res2 = clip_processor.process_selected_highlights(
+            session_dir=sdir,
+            source_url=str(src),
+            video_title="FP Demo",
+            channel_name="Chan",
+            video_duration=120.0,
+            highlights=hl,
+            options=dict(base_opts),
+            bin_dir=bin_dir,
+        )
+        assert acquire_calls == 1 and reframe_calls == 1 and comp_calls == 1
+        assert res2["rendered"][0]["skipped"] is True
+
+        # 3rd call with changed caption_pos_y invalidates fingerprint & re-renders
+        res3 = clip_processor.process_selected_highlights(
+            session_dir=sdir,
+            source_url=str(src),
+            video_title="FP Demo",
+            channel_name="Chan",
+            video_duration=120.0,
+            highlights=hl,
+            options={**base_opts, "caption_pos_y": 62.0},
+            bin_dir=bin_dir,
+        )
+        assert acquire_calls == 2 and reframe_calls == 2 and comp_calls == 2
+        assert res3["rendered"][0].get("skipped") is not True
+
+        # Changing caption_style, hook_style, or end_seconds also invalidates fingerprint
+        clip_processor.process_selected_highlights(
+            session_dir=sdir,
+            source_url=str(src),
+            video_title="FP Demo",
+            channel_name="Chan",
+            video_duration=120.0,
+            highlights=hl,
+            options={**base_opts, "caption_pos_y": 62.0, "caption_style": "box_highlight"},
+            bin_dir=bin_dir,
+        )
+        assert reframe_calls == 3
+
+        clip_processor.process_selected_highlights(
+            session_dir=sdir,
+            source_url=str(src),
+            video_title="FP Demo",
+            channel_name="Chan",
+            video_duration=120.0,
+            highlights=hl,
+            options={**base_opts, "caption_pos_y": 62.0, "caption_style": "box_highlight", "hook_style": "neon_pill"},
+            bin_dir=bin_dir,
+        )
+        assert reframe_calls == 4
+
+        clip_processor.process_selected_highlights(
+            session_dir=sdir,
+            source_url=str(src),
+            video_title="FP Demo",
+            channel_name="Chan",
+            video_duration=120.0,
+            highlights=[{**hl[0], "end_seconds": 35.0}],
+            options={**base_opts, "caption_pos_y": 62.0, "caption_style": "box_highlight", "hook_style": "neon_pill"},
+            bin_dir=bin_dir,
+        )
+        assert reframe_calls == 5
+
+
+def test_clip_processor_forwards_all_style_controls_progress_and_credit_template(
+    tmp_path: Path,
+) -> None:
+    bin_dir = _setup_fake_bin(tmp_path)
+    sdir = tmp_path / "sess_fwd"
+    sdir.mkdir()
+    src = tmp_path / "src.mp4"
+    src.write_bytes(b"\x00" * 2048)
+
+    reframe_kwargs: list[dict] = []
+    ass_kwargs: list[dict] = []
+    hook_kwargs: list[dict] = []
+    credit_texts: list[str] = []
+    progress_events: list[tuple[float, str]] = []
+
+    def fake_acquire(_url, _s, _e, dest_path, **_kw):
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_bytes(b"\x00" * 2048)
+        return dest_path
+
+    def fake_reframe(_src, dst, **kw):
+        reframe_kwargs.append(dict(kw))
+        if kw.get("on_progress"):
+            kw["on_progress"](0.0, "Starting reframe")
+            kw["on_progress"](100.0, "Reframe done")
+        Path(dst).write_bytes(b"\x00" * 2048)
+        return {
+            "output_path": str(dst),
+            "encoder_used": "libx264",
+            "tracker_engine": kw["reframe_mode"],
+            "width": 1080,
+            "height": 1920,
+        }
+
+    def fake_ass(_words, out_ass, **kw):
+        ass_kwargs.append(dict(kw))
+        Path(out_ass).write_text("[Script Info]\n", encoding="utf-8")
+        return Path(out_ass)
+
+    def fake_hook(text, out_png, **kw):
+        hook_kwargs.append({"text": text, **kw})
+        Path(out_png).write_bytes(b"\x89PNG\r\n\x1a\n")
+        return Path(out_png)
+
+    def fake_credit(text, out_png, **_kw):
+        credit_texts.append(text)
+        Path(out_png).write_bytes(b"\x89PNG\r\n\x1a\n")
+        return Path(out_png)
+
+    def fake_comp(_src, dst, **_kw):
+        Path(dst).write_bytes(b"\x00" * 2048)
+        return "libx264"
+
+    with mock.patch.object(clip_processor, "_acquire_clip_segment", side_effect=fake_acquire), \
+         mock.patch.object(clip_processor, "reframe_video", side_effect=fake_reframe), \
+         mock.patch.object(clip_processor, "generate_ass_captions", side_effect=fake_ass), \
+         mock.patch.object(clip_processor, "generate_hook_overlay", side_effect=fake_hook), \
+         mock.patch.object(clip_processor, "generate_credit_watermark", side_effect=fake_credit), \
+         mock.patch.object(clip_processor, "composite_overlays_and_captions", side_effect=fake_comp), \
+         mock.patch.object(clip_processor, "generate_clip_thumbnail", return_value=None):
+        clip_processor.process_selected_highlights(
+            session_dir=sdir,
+            source_url=str(src),
+            video_title="Podcast Ep 42",
+            channel_name="Larc Studio",
+            video_duration=120.0,
+            highlights=[{"id": "h1", "title": "Fwd Clip", "hook_text": "Wild Moment", "start_seconds": 5.0, "end_seconds": 25.0}],
+            words=[{"word": "Money", "start": 6.0, "end": 7.0}],
+            options={
+                "reframe_mode": "corner_pip",
+                "smoothing": 62.0,
+                "auto_split_2": True,
+                "facecam_corner": "top-left",
+                "caption_style": "box_highlight",
+                "caption_font": "Anton",
+                "caption_pos_y": 64.5,
+                "caption_case": "title",
+                "sync_offset": -0.25,
+                "auto_emoji": True,
+                "highlight_keywords": True,
+                "one_line_strict": True,
+                "hook_enabled": True,
+                "hook_style": "glass_dark",
+                "hook_accent_color": "#38BDF8",
+                "credit_enabled": True,
+                "credit_text": "Source: {channel}",
+                "use_gpu": False,
+            },
+            bin_dir=bin_dir,
+            on_progress=lambda _cid, _idx, _tot, pct, stage, _msg: progress_events.append((pct, stage)),
+        )
+
+    assert len(reframe_kwargs) == 1
+    assert reframe_kwargs[0]["smoothing"] == pytest.approx(62.0)
+    assert reframe_kwargs[0]["auto_split_2"] is True
+    assert reframe_kwargs[0]["facecam_corner"] == "top-left"
+    assert callable(reframe_kwargs[0]["on_progress"])
+    assert any(stage == "reframing" and pct == pytest.approx(35.0) for pct, stage in progress_events)
+    assert any(stage == "reframing" and pct == pytest.approx(70.0) for pct, stage in progress_events)
+
+    assert len(ass_kwargs) == 1
+    assert ass_kwargs[0]["style_name"] == "box_highlight"
+    assert ass_kwargs[0]["font_name"] == "Anton"
+    assert ass_kwargs[0]["caption_pos_y"] == pytest.approx(64.5)
+    assert ass_kwargs[0]["caption_case"] == "title"
+    assert ass_kwargs[0]["sync_offset"] == pytest.approx(-0.25)
+    assert ass_kwargs[0]["auto_emoji"] is True
+    assert ass_kwargs[0]["highlight_keywords"] is True
+    assert ass_kwargs[0]["one_line_strict"] is True
+
+    assert len(hook_kwargs) == 1
+    assert hook_kwargs[0]["style"] == "glass_dark"
+    assert hook_kwargs[0]["accent_color"] == "#38BDF8"
+
+    assert credit_texts == ["Source: Larc Studio"]
+
+
