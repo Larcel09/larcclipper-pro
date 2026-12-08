@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_STYLE_GLOBAL, normalizeCaptionPresetId, normalizeHookStyleId } from '@/lib/defaults';
 import { mapStyleToPythonOptions } from '@/services/api';
@@ -296,6 +298,70 @@ describe('useStudioStore — Clean Boot & Studio Workflows', () => {
       expect(normalizeHookStyleId('viral_box')).toBe('highlight_tape');
       expect(normalizeHookStyleId('clean_card')).toBe('bold_headline');
       expect(normalizeHookStyleId('minimal_bold')).toBe('glass_dark');
+    });
+
+    it('matches Live Preview for watermark/credit precedence and transparent center_blur foreground', () => {
+      // 1. bottom-right watermark avoids colliding with credit by moving credit_position to bottom-left
+      const bottomRightMapped = mapStyleToPythonOptions(
+        {
+          ...DEFAULT_STYLE_GLOBAL,
+          watermarkType: 'text',
+          watermarkText: '@larc',
+          watermarkPos: 'bottom-right',
+          creditText: 'Source: {channel}'
+        },
+        { useGpu: false, quality: '1080p', paddingBefore: 1.5, paddingAfter: 2.5 }
+      );
+      expect(bottomRightMapped.watermark_position).toBe('bottom-right');
+      expect(bottomRightMapped.credit_position).toBe('bottom-left');
+      expect(bottomRightMapped.credit_enabled).toBe(true);
+      expect(bottomRightMapped.credit_text).toBe('Source: {channel}');
+
+      // 2. image logo hides stale watermarkText when creditText is blank (prevents overlapping logo.png + credit.png)
+      const imageLogoMapped = mapStyleToPythonOptions(
+        {
+          ...DEFAULT_STYLE_GLOBAL,
+          watermarkType: 'image',
+          watermarkLogoPath: 'C:/assets/logo.png',
+          watermarkPos: 'top-right',
+          watermarkText: '@stale_handle',
+          creditText: ''
+        },
+        { useGpu: false, quality: '1080p', paddingBefore: 1.5, paddingAfter: 2.5 }
+      );
+      expect(imageLogoMapped.logo_path).toBe('C:/assets/logo.png');
+      expect(imageLogoMapped.logo_position).toBe('top-right');
+      expect(imageLogoMapped.watermark_text).toBe('');
+      expect(imageLogoMapped.credit_enabled).toBe(false);
+      expect(imageLogoMapped.credit_text).toBe('');
+
+      // 3. image logo + explicit creditText keeps logo and places credit cleanly (and avoids bottom-right collision)
+      const imageAndCreditMapped = mapStyleToPythonOptions(
+        {
+          ...DEFAULT_STYLE_GLOBAL,
+          watermarkType: 'image',
+          watermarkLogoPath: 'C:/assets/logo.png',
+          watermarkPos: 'bottom-right',
+          watermarkText: '@stale_handle',
+          creditText: 'Clip: {title}'
+        },
+        { useGpu: false, quality: '1080p', paddingBefore: 1.5, paddingAfter: 2.5 }
+      );
+      expect(imageAndCreditMapped.logo_path).toBe('C:/assets/logo.png');
+      expect(imageAndCreditMapped.watermark_text).toBe('');
+      expect(imageAndCreditMapped.credit_enabled).toBe(true);
+      expect(imageAndCreditMapped.credit_text).toBe('Clip: {title}');
+      expect(imageAndCreditMapped.credit_position).toBe('bottom-left');
+
+      // 4. center_blur preview foreground must use transparent background rather than black letterbox bars
+      const styleCss = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/studio.css'), 'utf8');
+      const styleScreenSrc = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/screens/StyleScreen.tsx'),
+        'utf8'
+      );
+      expect(styleCss).toMatch(/\.preview-video-main\.is-blur-fg\s*\{[^}]*object-fit:\s*contain;[^}]*background:\s*transparent;/);
+      expect(styleScreenSrc).toContain("const isLetterbox = effectiveMode === 'center_black';");
+      expect(styleScreenSrc).toContain("const isBlurFg = effectiveMode === 'center_blur';");
     });
   });
 });

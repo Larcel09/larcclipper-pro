@@ -424,8 +424,13 @@ export function mapStyleToPythonOptions(
   const qualityTier = opts.quality === '4k' ? 'high' : opts.quality === '720p' ? 'fast' : 'balanced';
   const creditOnly = style.creditText.trim();
   const wmOnly = style.watermarkText.trim();
-  const effectiveCredit = creditOnly || wmOnly;
-  const creditPos = creditOnly ? 'bottom-right' : style.watermarkPos || 'top-right';
+  const hasLogo = Boolean(style.watermarkLogoPath && style.watermarkType === 'image');
+  const effectiveCredit = creditOnly || (hasLogo ? '' : wmOnly);
+  const creditPos = creditOnly
+    ? style.watermarkPos === 'bottom-right'
+      ? 'bottom-left'
+      : 'bottom-right'
+    : style.watermarkPos || 'top-right';
 
   const isOriginal = style.reframeMode === 'original';
 
@@ -469,10 +474,10 @@ export function mapStyleToPythonOptions(
     hook_style: hookStyleId,
     hook_accent_color: style.hookAccentColor || '#FACC15',
     hook_duration: hookDuration,
-    logo_path: style.watermarkLogoPath || '',
+    logo_path: hasLogo ? style.watermarkLogoPath || '' : '',
     logo_position: style.watermarkPos || 'top-right',
     logo_opacity: Math.max(0.1, Math.min(1, style.watermarkOpacity / 100)),
-    watermark_text: wmOnly,
+    watermark_text: hasLogo ? '' : wmOnly,
     watermark_position: style.watermarkPos || 'top-right',
     credit_enabled: Boolean(effectiveCredit),
     credit_text: effectiveCredit,

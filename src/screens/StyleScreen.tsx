@@ -601,7 +601,8 @@ export function StyleScreen() {
       : st.ratio === '16:9-lb'
       ? 'center_black'
       : st.reframeMode;
-  const isLetterbox = effectiveMode === 'center_black' || effectiveMode === 'center_blur';
+  const isLetterbox = effectiveMode === 'center_black';
+  const isBlurFg = effectiveMode === 'center_blur';
   const showAutoTrackingReticle =
     showFaceBoxes && (effectiveMode === 'speaker' || effectiveMode === 'split');
 
@@ -1541,7 +1542,7 @@ export function StyleScreen() {
                   </div>
                 ) : (
                   renderPrimaryMedia(
-                    `preview-video-main${isLetterbox ? ' is-letterbox' : ''}${effectiveMode === 'original' ? ' is-original' : ''}`,
+                    `preview-video-main${isLetterbox ? ' is-letterbox' : ''}${isBlurFg ? ' is-blur-fg' : ''}${effectiveMode === 'original' ? ' is-original' : ''}`,
                     effectiveMode === 'speaker' ? '50% 38%' : '50% 50%'
                   )
                 )}
