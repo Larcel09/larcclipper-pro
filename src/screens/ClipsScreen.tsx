@@ -56,11 +56,10 @@ export function ClipsScreen() {
 
   const [scheduleDt, setScheduleDt] = useState(defaultScheduleDateTime);
   const [mediaUrlInput, setMediaUrlInput] = useState('');
-  const [publishing, setPublishing] = useState(false);
+  const [publishingClipId, setPublishingClipId] = useState<string | null>(null);
 
   useEffect(() => {
     setMediaUrlInput('');
-    setPublishing(false);
   }, [drawerId]);
 
   const s3Ready = Boolean(
@@ -85,7 +84,8 @@ export function ClipsScreen() {
   const activeVideoUrl = activeClip?.outputPath ? studioApi.toAssetUrl(activeClip.outputPath) : '';
 
   async function handlePublishClip(mode: 'now' | 'schedule') {
-    if (!activeClip || publishing) return;
+    if (!activeClip || publishingClipId !== null) return;
+    const targetClipId = activeClip.id;
     const manualUrl = mediaUrlInput.trim();
     const canUploadLocal = Boolean(!manualUrl && s3Ready && activeClip.outputPath);
 
@@ -94,7 +94,7 @@ export function ClipsScreen() {
         pushToast(t('clips.needUrlOrS3Toast'), 'info');
         return;
       }
-      setPublishing(true);
+      setPublishingClipId(targetClipId);
       try {
         if (canUploadLocal) {
           pushToast(t('clips.s3UploadingToast'), 'info');
@@ -123,14 +123,16 @@ export function ClipsScreen() {
         pushToast(String(err), 'danger');
         return;
       } finally {
-        setPublishing(false);
+        setPublishingClipId(null);
       }
     } else {
       pushToast(t(mode === 'now' ? 'clips.markedPosted' : 'clips.markedScheduled'), 'success');
     }
 
-    updateClip(activeClip.id, { status: mode === 'now' ? 'posted' : 'scheduled' });
-    setClipDrawerId(null);
+    updateClip(targetClipId, { status: mode === 'now' ? 'posted' : 'scheduled' });
+    if (useStudioStore.getState().clipDrawerId === targetClipId) {
+      setClipDrawerId(null);
+    }
   }
 
   return (
@@ -554,20 +556,20 @@ export function ClipsScreen() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-pill"
-                  disabled={publishing}
+                  disabled={publishingClipId !== null}
                   onClick={() => void handlePublishClip('now')}
                 >
                   <Send size={14} />
-                  {publishing ? t('clips.publishingBtn') : t('clips.postNow')}
+                  {publishingClipId !== null ? t('clips.publishingBtn') : t('clips.postNow')}
                 </button>
                 <button
                   type="button"
                   className="btn btn-primary btn-pill"
-                  disabled={publishing}
+                  disabled={publishingClipId !== null}
                   onClick={() => void handlePublishClip('schedule')}
                 >
                   <Calendar size={14} />
-                  {publishing ? t('clips.publishingBtn') : t('clips.scheduleBtn')}
+                  {publishingClipId !== null ? t('clips.publishingBtn') : t('clips.scheduleBtn')}
                 </button>
               </div>
             </Dialog.Content>

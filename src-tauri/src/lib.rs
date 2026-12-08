@@ -264,7 +264,12 @@ pub mod ipc_helpers {
                         .unwrap_or("")
                         .trim()
                         .is_empty();
-                    if has_local {
+                    let media_url = map
+                        .get("media_url")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if has_local && media_url.is_empty() {
                         let mut s3_map = serde_json::Map::new();
                         if !top_endpoint.is_empty() {
                             s3_map.insert("endpoint_url".into(), Value::String(top_endpoint));
@@ -514,6 +519,22 @@ mod lib_tests {
         );
         assert!(manual_url.get("s3_config").is_none());
         assert!(manual_url.get("access_key_id").is_none());
+
+        // 6b. Explicit s3_config: null + non-empty media_url skips S3 secret injection even if local_file_path is present
+        let null_s3_with_media_url = inject_s3_secrets_with_stored(
+            json!({
+                "s3_config": null,
+                "local_file_path": "C:/clips/clip1.mp4",
+                "media_url": "https://cdn.example.com/already-uploaded.mp4",
+                "account_ids": ["acc1"]
+            }),
+            &cfg,
+            Some("s3-ak-secret".into()),
+            Some("s3-sk-secret".into()),
+        );
+        assert!(null_s3_with_media_url.get("s3_config").map(|v| v.is_null()).unwrap_or(false));
+        assert!(null_s3_with_media_url.get("access_key_id").is_none());
+        assert!(null_s3_with_media_url.get("secret_access_key").is_none());
 
         // 7. Unconfigured empty cfg.s3_endpoint_url NEVER injects stored S3 keys
         let empty_cfg = AppConfig::default();

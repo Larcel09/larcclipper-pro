@@ -47,7 +47,7 @@ export function CalendarScreen() {
   const tomorrowDay = Math.min(daysInMonth, todayDay + 1);
 
   async function handleScheduleClip(clipId: string, day: number, time: string) {
-    if (schedulingClipId) return;
+    if (schedulingClipId !== null) return;
     const clip = clips.find((c) => c.id === clipId);
     if (!clip) return;
 
@@ -142,7 +142,7 @@ export function CalendarScreen() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm btn-pill"
-                  disabled={schedulingClipId === c.id}
+                  disabled={schedulingClipId !== null}
                   onClick={() => void handleScheduleClip(c.id, tomorrowDay, '19:00')}
                 >
                   <CalendarIcon size={13} />

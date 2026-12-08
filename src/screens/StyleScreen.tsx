@@ -382,6 +382,10 @@ export function StyleScreen() {
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [currentTime, setCurrentTime] = useState<number>(() => activeClip?.startSec ?? 0);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
 
   const srcImg = metadata?.thumbnail || '';
   const proxyVideoUrl = session.proxyPath ? studioApi.toAssetUrl(session.proxyPath) : '';
@@ -390,6 +394,8 @@ export function StyleScreen() {
   const clipEnd = activeClip?.endSec ?? Math.max(clipStart + 10, 30);
 
   useEffect(() => {
+    playingRef.current = false;
+    currentTimeRef.current = clipStart;
     setPlaying(false);
     setCurrentTime(clipStart);
     const v = videoRef.current;
@@ -422,8 +428,13 @@ export function StyleScreen() {
         if (!v.paused && !v.ended) {
           setCurrentTime(v.currentTime);
           const sec = secondaryVideoRef.current;
-          if (sec && Math.abs(sec.currentTime - v.currentTime) > 0.14) {
-            sec.currentTime = v.currentTime;
+          if (sec) {
+            if (sec.paused && sec.readyState >= 2) {
+              sec.currentTime = v.currentTime;
+              void sec.play().catch(() => {});
+            } else if (Math.abs(sec.currentTime - v.currentTime) > 0.14) {
+              sec.currentTime = v.currentTime;
+            }
           }
           if (v.currentTime >= clipEnd) {
             v.pause();
@@ -473,7 +484,9 @@ export function StyleScreen() {
         sec.currentTime = v.currentTime;
         void sec.play().catch(() => {});
       }
-      void v.play().catch(() => {});
+      void v.play().catch(() => {
+        setPlaying(false);
+      });
       setPlaying(true);
     } else {
       v.pause();
@@ -484,6 +497,7 @@ export function StyleScreen() {
 
   const seekPreview = (targetSec: number) => {
     const clamped = Math.max(clipStart, Math.min(clipEnd, targetSec));
+    currentTimeRef.current = clamped;
     setCurrentTime(clamped);
     if (videoRef.current && videoRef.current.readyState >= 1) {
       videoRef.current.currentTime = clamped;
@@ -601,6 +615,42 @@ export function StyleScreen() {
       : st.ratio === '16:9-lb'
       ? 'center_black'
       : st.reframeMode;
+
+  // Keep primary and secondary <video> elements synced & playing when switching reframe modes mid-playback
+  useEffect(() => {
+    if (!proxyVideoUrl) return;
+    const v = videoRef.current;
+    const sec = secondaryVideoRef.current;
+    const targetTime =
+      v && v.readyState >= 1
+        ? v.currentTime
+        : Math.max(clipStart, Math.min(clipEnd, currentTimeRef.current));
+
+    const shouldPlay = playing && playingRef.current;
+    if (v && v.readyState >= 1) {
+      if (Math.abs(v.currentTime - targetTime) > 0.08) {
+        v.currentTime = targetTime;
+      }
+      if (shouldPlay && v.paused) {
+        void v.play().catch(() => {
+          setPlaying(false);
+        });
+      } else if (!shouldPlay && !v.paused) {
+        v.pause();
+      }
+    }
+
+    if (sec && sec.readyState >= 1) {
+      if (Math.abs(sec.currentTime - targetTime) > 0.08) {
+        sec.currentTime = targetTime;
+      }
+      if (shouldPlay && sec.paused) {
+        void sec.play().catch(() => {});
+      } else if (!shouldPlay && !sec.paused) {
+        sec.pause();
+      }
+    }
+  }, [effectiveMode, playing, proxyVideoUrl, clipStart, clipEnd]);
   const isLetterbox = effectiveMode === 'center_black';
   const isBlurFg = effectiveMode === 'center_blur';
   const showAutoTrackingReticle =
@@ -723,8 +773,14 @@ export function StyleScreen() {
           style={{ objectPosition: objPos }}
           onClick={togglePlay}
           onLoadedMetadata={(e) => {
-            e.currentTarget.currentTime = clipStart;
-            setCurrentTime(clipStart);
+            const target = Math.max(clipStart, Math.min(clipEnd, currentTimeRef.current));
+            e.currentTarget.currentTime = target;
+            setCurrentTime(target);
+            if (playingRef.current && e.currentTarget.paused) {
+              void e.currentTarget.play().catch(() => {
+                setPlaying(false);
+              });
+            }
           }}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
           onEnded={() => {
@@ -753,7 +809,15 @@ export function StyleScreen() {
           preload="auto"
           style={{ objectPosition: objPos }}
           onLoadedMetadata={(e) => {
-            e.currentTarget.currentTime = currentTime;
+            const v = videoRef.current;
+            const target =
+              v && v.readyState >= 1
+                ? v.currentTime
+                : Math.max(clipStart, Math.min(clipEnd, currentTimeRef.current));
+            e.currentTarget.currentTime = target;
+            if (playingRef.current && e.currentTarget.paused) {
+              void e.currentTarget.play().catch(() => {});
+            }
           }}
         />
       );

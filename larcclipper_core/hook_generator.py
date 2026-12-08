@@ -153,7 +153,7 @@ def _fit_wrapped_lines(
                 return font, fs_2x, wrapped, boxes
 
         # Fallback candidate at smallest tested font size
-        if fs_1x <= 12:
+        if fs_1x <= 13:
             wrapped = textwrap.wrap(
                 text,
                 width=max(8, base_chars),

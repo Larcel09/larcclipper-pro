@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import traceback
 from pathlib import Path
 from unittest import mock
 
 import pytest
+import requests
 
 from larcclipper_core import repliz, s3_uploader, sidecar
 
@@ -68,10 +70,11 @@ def test_upload_file_s3_streams_with_chunked_sha256_and_builds_public_url(tmp_pa
 
     captured: dict = {}
 
-    def fake_put(url, data=None, headers=None, timeout=None):
+    def fake_put(url, data=None, headers=None, timeout=None, allow_redirects=None):
         captured["url"] = url
         captured["headers"] = headers
         captured["timeout"] = timeout
+        captured["allow_redirects"] = allow_redirects
         # Verify streaming file object was supplied (not raw bytes loaded into RAM)
         assert hasattr(data, "read")
         captured["body_len"] = len(data.read())
@@ -105,6 +108,7 @@ def test_upload_file_s3_streams_with_chunked_sha256_and_builds_public_url(tmp_pa
     assert captured["headers"]["x-amz-content-sha256"] == expected_sha
     assert captured["headers"]["Content-Length"] == str(len(payload))
     assert captured["headers"]["Content-Type"] == "video/mp4"
+    assert captured["allow_redirects"] is False
     assert "AWS4-HMAC-SHA256 Credential=R2AKID123/" in captured["headers"]["Authorization"]
     assert "/auto/s3/aws4_request" in captured["headers"]["Authorization"]
 
@@ -229,3 +233,96 @@ def test_sidecar_s3_test_connection_and_lazy_import_and_zero_boto3() -> None:
     reqs = (repo_root / "requirements.txt").read_text(encoding="utf-8").lower()
     assert "boto3" not in reqs
     assert "botocore" not in reqs
+
+
+def test_s3_disables_redirects_and_redacts_before_slicing_and_suppresses_cause(tmp_path: Path) -> None:
+    """Hardening: allow_redirects=False on PUT/HEAD/GET, redact before slicing at boundary, and raise ... from None."""
+    clip = tmp_path / "clip_hardening.mp4"
+    clip.write_bytes(b"mp4-hardening-bytes")
+    secret_val = "SECRET_BOUNDARY_TOKEN_XYZ_987654"
+
+    # 1. PUT HTTP error with secret straddling the 300-char truncation boundary
+    put_500 = mock.MagicMock()
+    put_500.status_code = 500
+    put_500.text = ("X" * 290) + secret_val + ("Y" * 50)
+    put_500.headers = {}
+
+    with mock.patch.object(s3_uploader.requests, "put", return_value=put_500) as m_put:
+        with pytest.raises(RuntimeError) as exc_put:
+            s3_uploader.upload_file_s3(
+                clip,
+                endpoint_url="https://acct.r2.cloudflarestorage.com",
+                bucket="b",
+                access_key_id="AK_1",
+                secret_access_key=secret_val,
+            )
+    assert m_put.call_args.kwargs.get("allow_redirects") is False
+    assert secret_val[:12] not in str(exc_put.value)
+    assert "[REDACTED]" in str(exc_put.value)
+
+    # 2. HEAD 405 -> GET fallback passes allow_redirects=False on both, and redacts across 240-char boundary
+    head_405 = mock.MagicMock()
+    head_405.status_code = 405
+    head_405.text = ""
+    head_405.headers = {}
+
+    get_403 = mock.MagicMock()
+    get_403.status_code = 403
+    get_403.text = ("Z" * 230) + secret_val + ("W" * 40)
+    get_403.headers = {}
+
+    with mock.patch.object(s3_uploader.requests, "head", return_value=head_405) as m_head:
+        with mock.patch.object(s3_uploader.requests, "get", return_value=get_403) as m_get:
+            with pytest.raises(RuntimeError) as exc_conn:
+                s3_uploader.test_s3_connection(
+                    endpoint_url="https://acct.r2.cloudflarestorage.com",
+                    bucket="b",
+                    access_key_id="AK_1",
+                    secret_access_key=secret_val,
+                )
+    assert m_head.call_args.kwargs.get("allow_redirects") is False
+    assert m_get.call_args.kwargs.get("allow_redirects") is False
+    assert secret_val[:12] not in str(exc_conn.value)
+    assert "[REDACTED]" in str(exc_conn.value)
+
+    # 3. RequestException chains are suppressed (from None) so raw secret isn't in __cause__ or traceback
+    with mock.patch.object(
+        s3_uploader.requests,
+        "put",
+        side_effect=requests.RequestException(f"Put failure with {secret_val}"),
+    ):
+        try:
+            s3_uploader.upload_file_s3(
+                clip,
+                endpoint_url="https://acct.r2.cloudflarestorage.com",
+                bucket="b",
+                access_key_id="AK_1",
+                secret_access_key=secret_val,
+            )
+            pytest.fail("Expected RuntimeError")
+        except RuntimeError as exc:
+            tb = traceback.format_exc(limit=4)
+            assert exc.__cause__ is None
+            assert exc.__suppress_context__ is True
+            assert secret_val not in str(exc)
+            assert secret_val not in tb
+
+    with mock.patch.object(
+        s3_uploader.requests,
+        "head",
+        side_effect=requests.RequestException(f"Head failure with {secret_val}"),
+    ):
+        try:
+            s3_uploader.test_s3_connection(
+                endpoint_url="https://acct.r2.cloudflarestorage.com",
+                bucket="b",
+                access_key_id="AK_1",
+                secret_access_key=secret_val,
+            )
+            pytest.fail("Expected RuntimeError")
+        except RuntimeError as exc:
+            tb = traceback.format_exc(limit=4)
+            assert exc.__cause__ is None
+            assert exc.__suppress_context__ is True
+            assert secret_val not in str(exc)
+            assert secret_val not in tb

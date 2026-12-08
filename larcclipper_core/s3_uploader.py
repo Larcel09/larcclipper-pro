@@ -279,13 +279,14 @@ def upload_file_s3(
                 data=fh,
                 headers=signed_headers,
                 timeout=timeout,
+                allow_redirects=False,
             )
     except requests.RequestException as exc:
         safe_err = _redact_secrets(str(exc), sk)
-        raise RuntimeError(f"S3/R2 upload request failed: {safe_err[:280]}") from exc
+        raise RuntimeError(f"S3/R2 upload request failed: {safe_err[:280]}") from None
 
     if resp.status_code >= 400:
-        safe_body = _redact_secrets((resp.text or "")[:300], sk)
+        safe_body = _redact_secrets(resp.text or "", sk)[:300]
         raise RuntimeError(f"S3/R2 upload failed (HTTP {resp.status_code}): {safe_body}")
 
     etag = str(resp.headers.get("ETag") or "").strip().strip('"')
@@ -345,7 +346,12 @@ def test_s3_connection(
     )
 
     try:
-        resp = requests.head(head_url, headers=signed_headers, timeout=timeout)
+        resp = requests.head(
+            head_url,
+            headers=signed_headers,
+            timeout=timeout,
+            allow_redirects=False,
+        )
         if resp.status_code == 405:
             list_url = f"{head_url}?list-type=2&max-keys=1"
             list_headers = sign_s3_request(
@@ -357,14 +363,19 @@ def test_s3_connection(
                 service="s3",
                 payload_hash=EMPTY_SHA256,
             )
-            resp = requests.get(list_url, headers=list_headers, timeout=timeout)
+            resp = requests.get(
+                list_url,
+                headers=list_headers,
+                timeout=timeout,
+                allow_redirects=False,
+            )
     except requests.RequestException as exc:
         safe_err = _redact_secrets(str(exc), sk)
-        raise RuntimeError(f"S3/R2 connection test failed: {safe_err[:280]}") from exc
+        raise RuntimeError(f"S3/R2 connection test failed: {safe_err[:280]}") from None
 
     elapsed_ms = int(round((time.monotonic() - t0) * 1000))
     if resp.status_code >= 400:
-        safe_body = _redact_secrets((resp.text or "")[:240], sk)
+        safe_body = _redact_secrets(resp.text or "", sk)[:240]
         detail = f": {safe_body}" if safe_body else ""
         raise RuntimeError(f"S3/R2 connection test failed (HTTP {resp.status_code}){detail}")
 
