@@ -11,6 +11,7 @@ import type {
   RenderMode,
   StyleConfig,
   SubtitleTrack,
+  TimedWord,
   TranscriptLine
 } from '@/types/domain';
 import { fmtSec } from '@/lib/format';
@@ -173,6 +174,7 @@ export interface AnalyzeResponseDto {
   sessionDir: string;
   metadata: VideoMetadataDto;
   segments: TranscriptLine[];
+  words: TimedWord[];
   highlights: Highlight[];
   modelUsed: string;
 }
@@ -368,6 +370,17 @@ function mapSegments(rawSegments: any[]): TranscriptLine[] {
     text: String(seg.text || ''),
     zone: 'ai'
   }));
+}
+
+function mapWords(rawWords: any[]): TimedWord[] {
+  if (!Array.isArray(rawWords)) return [];
+  return rawWords
+    .map((w) => ({
+      word: String(w?.word ?? '').trim(),
+      start: Number(w?.start ?? 0),
+      end: Number(w?.end ?? 0)
+    }))
+    .filter((w) => w.word.length > 0);
 }
 
 function mapStyleToPythonOptions(
@@ -842,12 +855,14 @@ export const studioApi = {
       ? raw.highlights.map((h: any, i: number) => mapHighlight(h, i))
       : [];
     const segments = mapSegments(raw.segments ?? []);
+    const words = mapWords(raw.words ?? []);
 
     return {
       sessionId: String(raw.session_id || ''),
       sessionDir: String(raw.session_dir || ''),
       metadata,
       segments,
+      words,
       highlights,
       modelUsed: String(raw.model || req.model)
     };
@@ -948,7 +963,8 @@ export const studioApi = {
       sampleCap: String(c.hook_text || '').split(/\s+/).slice(0, 3).join(' '),
       socialDesc: String(c.description || ''),
       outputPath: String(c.video_path || ''),
-      transcriptExcerpt: String(c.transcript_excerpt || '')
+      transcriptExcerpt: String(c.transcript_excerpt || ''),
+      reframeMode: c.reframe_mode ? String(c.reframe_mode) : undefined
     }));
 
     const failed = Array.isArray(raw.failed)
@@ -1033,7 +1049,12 @@ export const studioApi = {
 
   async listSessions(): Promise<ProjectItem[]> {
     if (!hasTauri()) return [];
-    const raw = await sidecarCall<{ sessions?: any[] }>('list_sessions');
+    let raw: { sessions?: any[] };
+    try {
+      raw = await invoke<{ sessions?: any[] }>('list_sessions_fast');
+    } catch {
+      raw = await sidecarCall<{ sessions?: any[] }>('list_sessions');
+    }
     return (raw.sessions ?? []).map((s: any) => ({
       id: String(s.session_id || ''),
       sessionDir: String(s.session_dir || ''),
@@ -1056,10 +1077,21 @@ export const studioApi = {
     metadata: VideoMetadataDto;
     highlights: Highlight[];
     segments: TranscriptLine[];
+    words: TimedWord[];
     proxyPath: string;
     thumbs: string[];
   }> {
-    const raw = await sidecarCall<Record<string, any>>('load_session', { session_dir: sessionDir });
+    if (!hasTauri()) throw requireDesktopError();
+    let raw: Record<string, any>;
+    try {
+      raw = await invoke<Record<string, any>>('load_session_fast', { sessionDir });
+    } catch (err) {
+      const msg = String(err).toLowerCase();
+      if (msg.includes('access denied') || msg.includes('outside')) {
+        throw err;
+      }
+      raw = await sidecarCall<Record<string, any>>('load_session', { session_dir: sessionDir });
+    }
     const s = raw.session ?? {};
     return {
       sessionId: String(s.session_id || ''),
@@ -1067,6 +1099,7 @@ export const studioApi = {
       metadata: mapVideoMetadata(s),
       highlights: Array.isArray(s.highlights) ? s.highlights.map((h: any, i: number) => mapHighlight(h, i)) : [],
       segments: mapSegments(raw.segments ?? []),
+      words: mapWords(raw.words ?? []),
       proxyPath: String(s.proxy_path || ''),
       thumbs: Array.isArray(s.thumbs) ? s.thumbs.map(String) : []
     };
@@ -1074,7 +1107,12 @@ export const studioApi = {
 
   async listClips(): Promise<ClipItem[]> {
     if (!hasTauri()) return [];
-    const raw = await sidecarCall<{ clips?: any[] }>('list_clips');
+    let raw: { clips?: any[] };
+    try {
+      raw = await invoke<{ clips?: any[] }>('list_clips_fast');
+    } catch {
+      raw = await sidecarCall<{ clips?: any[] }>('list_clips');
+    }
     return (raw.clips ?? []).map((c: any) => ({
       id: String(c.id || ''),
       clipDir: String(c.clip_dir || ''),
@@ -1091,7 +1129,8 @@ export const studioApi = {
       sampleCap: String(c.hook_text || '').split(/\s+/).slice(0, 3).join(' '),
       socialDesc: String(c.description || ''),
       outputPath: String(c.video_path || ''),
-      transcriptExcerpt: String(c.transcript_excerpt || '')
+      transcriptExcerpt: String(c.transcript_excerpt || ''),
+      reframeMode: c.reframe_mode ? String(c.reframe_mode) : undefined
     }));
   },
 

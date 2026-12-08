@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildCaptionGroups, getActiveCaptionGroup } from '@/lib/captionEngine';
 import { DEFAULT_STYLE_GLOBAL } from '@/lib/defaults';
 import { enLocale } from '@/i18n/locales/en';
 import { idLocale } from '@/i18n/locales/id';
@@ -498,5 +499,176 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(styleSrc).not.toContain('speakerPreset');
     expect(styleSrc).toContain('facecamCorner');
     expect(styleSrc).toContain('modeOriginal');
+  });
+
+  it('buildCaptionGroups & getActiveCaptionGroup sync word timings with syncOffset and return null in silence gaps', () => {
+    const words = [
+      { word: 'Halo', start: 1.0, end: 1.3 },
+      { word: 'semua', start: 1.35, end: 1.7 },
+      { word: 'selamat', start: 1.75, end: 2.1 },
+      { word: 'datang', start: 3.2, end: 3.6 } // gap > 0.7s -> new group
+    ];
+
+    const groups = buildCaptionGroups(words, {
+      wordsPerLine: 3,
+      maxCharsPerLine: 28,
+      syncOffset: 0.25
+    });
+    expect(groups.length).toBe(2);
+    expect(groups[0].words.map((w) => w.word)).toEqual(['Halo', 'semua', 'selamat']);
+
+    // Before shifted start (1.0 + 0.25 = 1.25): silence -> null (never hook_text)
+    expect(getActiveCaptionGroup(groups, 0.5)).toBeNull();
+    expect(getActiveCaptionGroup(groups, 1.2)).toBeNull();
+
+    // Active word 1 ('semua') at 1.35 + 0.25 = 1.60 -> test at 1.65s
+    const match1 = getActiveCaptionGroup(groups, 1.65);
+    expect(match1).not.toBeNull();
+    expect(match1?.activeWordIdx).toBe(1);
+    expect(match1?.group.words[match1.activeWordIdx].word).toBe('semua');
+
+    // Silence gap between 2.35s and 3.45s -> null
+    expect(getActiveCaptionGroup(groups, 2.8)).toBeNull();
+
+    // Second group at 3.50s
+    const match2 = getActiveCaptionGroup(groups, 3.5);
+    expect(match2?.activeWordIdx).toBe(0);
+    expect(match2?.group.words[0].word).toBe('datang');
+  });
+
+  it('setHighlightsResult resets proxyLoading state, pauses playback, and stores word timings', () => {
+    useStudioStore.setState({
+      hlFilter: {
+        ...useStudioStore.getState().hlFilter,
+        playing: true
+      },
+      session: {
+        ...useStudioStore.getState().session,
+        id: 'old',
+        dir: 'C:/sessions/old',
+        proxyLoading: true,
+        proxyProgress: 48,
+        proxyMessage: 'Downloading 480p preview proxy'
+      }
+    });
+
+    const words = [{ word: 'Halo', start: 1.0, end: 1.4 }];
+    useStudioStore.getState().setHighlightsResult(
+      [
+        {
+          id: 'hl_new',
+          startSec: 1,
+          endSec: 20,
+          startTime: '00:00:01,000',
+          endTime: '00:00:20,000',
+          aiStartSec: 1,
+          aiEndSec: 20,
+          title: 'New Clip',
+          description: '',
+          virality_score: 9,
+          hook_text: 'NEVER SHOWN AS SUBTITLE',
+          selected: true,
+          words: ['NEVER', 'SHOWN']
+        }
+      ],
+      undefined,
+      {
+        id: 'new_sess',
+        dir: 'C:/sessions/new_sess',
+        segments: [],
+        words,
+        proxyPath: '',
+        thumbs: []
+      }
+    );
+
+    const state = useStudioStore.getState();
+    expect(state.session.proxyLoading).toBe(false);
+    expect(state.session.proxyProgress).toBe(0);
+    expect(state.session.proxyMessage).toBe('');
+    expect(state.session.words).toEqual(words);
+    expect(state.hlFilter.playing).toBe(false);
+  });
+
+  it('HighlightsScreen fixes proxy self-cancellation & uses 60fps RAF captions; ClipsScreen removes overlays over real thumbs & shows reframeMode', async () => {
+    const hlSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/HighlightsScreen.tsx'),
+      'utf8'
+    );
+    expect(hlSrc).toContain('inFlightProxyDirRef');
+    expect(hlSrc).not.toMatch(/\[\s*session\.dir\s*,\s*session\.proxyPath\s*,\s*session\.proxyLoading/);
+    expect(hlSrc).toContain('requestAnimationFrame');
+    expect(hlSrc).not.toContain('active.words.slice');
+
+    const clipsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/ClipsScreen.tsx'),
+      'utf8'
+    );
+    // .poster-mini-hook and .poster-mini-cap must only render when !c.thumb
+    expect(clipsSrc).toContain('!c.thumb');
+    expect(clipsSrc).not.toMatch(/\{\s*t\('style\.modeSpeaker'\)\s*\}/);
+
+    const projectsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/ProjectsScreen.tsx'),
+      'utf8'
+    );
+    expect(projectsSrc).toContain('openingSessionId');
+
+    const createSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/CreateScreen.tsx'),
+      'utf8'
+    );
+    expect(createSrc).toContain('openingSessionId');
+
+    // api.ts routes loadSession/listSessions/listClips via fast native Rust commands + carries words & reframeMode
+    invokeMock.mockResolvedValueOnce({
+      sessions: [
+        {
+          session_id: 's_fast',
+          session_dir: 'C:/sessions/s_fast',
+          source_url: 'https://youtu.be/fast',
+          title: 'Fast',
+          duration: 120,
+          highlight_count: 1,
+          clip_count: 1
+        }
+      ]
+    });
+    const sessions = await studioApi.listSessions();
+    expect(invokeMock.mock.calls[0][0]).toBe('list_sessions_fast');
+    expect(sessions[0].id).toBe('s_fast');
+
+    invokeMock.mockResolvedValueOnce({
+      session: {
+        session_id: 's_fast',
+        session_dir: 'C:/sessions/s_fast',
+        source_url: 'https://youtu.be/fast',
+        title: 'Fast',
+        duration: 120,
+        highlights: []
+      },
+      segments: [],
+      words: [{ word: 'Fast', start: 0.5, end: 0.9 }]
+    });
+    const loaded = await studioApi.loadSession('C:/sessions/s_fast');
+    expect(invokeMock.mock.calls[1][0]).toBe('load_session_fast');
+    expect(loaded.words).toEqual([{ word: 'Fast', start: 0.5, end: 0.9 }]);
+
+    invokeMock.mockResolvedValueOnce({
+      clips: [
+        {
+          id: 'c1',
+          session_id: 's_fast',
+          title: 'Clip One',
+          duration_seconds: 25,
+          reframe_mode: 'streamer_split',
+          video_path: 'C:/sessions/s_fast/clips/c1/master.mp4',
+          thumbnail_path: 'C:/sessions/s_fast/clips/c1/thumb.jpg'
+        }
+      ]
+    });
+    const clips = await studioApi.listClips();
+    expect(invokeMock.mock.calls[2][0]).toBe('list_clips_fast');
+    expect(clips[0].reframeMode).toBe('streamer_split');
   });
 });

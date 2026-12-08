@@ -5,6 +5,7 @@ import {
   Film,
   HardDrive,
   Link2,
+  Loader2,
   Minus,
   Play,
   Plus,
@@ -69,6 +70,7 @@ export function CreateScreen() {
   const srtFileRef = useRef<HTMLInputElement>(null);
   const [loadingMeta, setLoadingMeta] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
+  const [openingSessionId, setOpeningSessionId] = useState<string | null>(null);
 
   const meta = c.metadata;
 
@@ -135,11 +137,13 @@ export function CreateScreen() {
     }
   };
 
-  const handleOpenRecentSession = async (sessionDir?: string) => {
+  const handleOpenRecentSession = async (sessionDir?: string, projectId?: string) => {
     if (!sessionDir || !studioApi.isTauriRuntime()) {
       navigate('highlights');
       return;
     }
+    if (openingSessionId) return;
+    setOpeningSessionId(projectId || sessionDir);
     try {
       const loaded = await studioApi.loadSession(sessionDir);
       const isLocal = loaded.metadata.source === 'local';
@@ -153,12 +157,15 @@ export function CreateScreen() {
         id: loaded.sessionId,
         dir: loaded.sessionDir,
         segments: loaded.segments,
+        words: loaded.words,
         proxyPath: loaded.proxyPath,
         thumbs: loaded.thumbs
       });
       navigate('highlights');
     } catch (err) {
       pushToast(String(err), 'danger');
+    } finally {
+      setOpeningSessionId(null);
     }
   };
 
@@ -213,6 +220,7 @@ export function CreateScreen() {
         id: res.sessionId,
         dir: res.sessionDir,
         segments: res.segments,
+        words: res.words,
         proxyPath: '',
         thumbs: []
       });
@@ -715,12 +723,16 @@ export function CreateScreen() {
               </button>
             </div>
             <div className="recent-projects-strip">
-              {projects.slice(0, 3).map((p) => (
+              {projects.slice(0, 3).map((p) => {
+                const isOpening = openingSessionId === p.id;
+                return (
                 <button
                   key={p.id}
                   type="button"
                   className="recent-item"
-                  onClick={() => void handleOpenRecentSession(p.sessionDir)}
+                  disabled={Boolean(openingSessionId)}
+                  aria-busy={isOpening}
+                  onClick={() => void handleOpenRecentSession(p.sessionDir, p.id)}
                 >
                   {p.thumb ? (
                     <img src={p.thumb} alt="" />
@@ -736,12 +748,22 @@ export function CreateScreen() {
                     <div className="font-semibold truncate" style={{ fontSize: 12.5 }}>
                       {p.title}
                     </div>
-                    <div className="muted" style={{ fontSize: 11 }}>
-                      {p.channel} · {p.clipsCount} {t('create.clipsUnit')}
+                    <div className="muted flex items-center gap-1" style={{ fontSize: 11 }}>
+                      {isOpening ? (
+                        <>
+                          <Loader2 size={11} className="animate-spin" />
+                          <span>{t('projects.opening')}</span>
+                        </>
+                      ) : (
+                        <span>
+                          {p.channel} · {p.clipsCount} {t('create.clipsUnit')}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

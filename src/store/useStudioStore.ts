@@ -22,6 +22,7 @@ import type {
   SourceTab,
   StyleConfig,
   ThemeId,
+  TimedWord,
   ToastItem,
   TranscriptLine,
   TranscriptSource
@@ -100,6 +101,7 @@ export interface StudioState {
     proxyMessage: string;
     thumbs: string[];
     segments: TranscriptLine[];
+    words: TimedWord[];
   };
 
   analyzing: {
@@ -188,7 +190,14 @@ export interface StudioState {
   setHighlightsResult: (
     highlights: Highlight[],
     metadata?: VideoMetadataDto | null,
-    sessionInfo?: { id: string; dir: string; segments?: TranscriptLine[]; proxyPath?: string; thumbs?: string[] }
+    sessionInfo?: {
+      id: string;
+      dir: string;
+      segments?: TranscriptLine[];
+      words?: TimedWord[];
+      proxyPath?: string;
+      thumbs?: string[];
+    }
   ) => void;
   toggleAnalyzingLog: () => void;
 
@@ -374,7 +383,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     proxyProgress: 0,
     proxyMessage: '',
     thumbs: [],
-    segments: []
+    segments: [],
+    words: []
   },
 
   analyzing: {
@@ -550,17 +560,27 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       highlights,
       activeHighlightId: highlights[0]?.id ?? '',
       activeStyleClipId: highlights.find((h) => h.selected)?.id ?? highlights[0]?.id ?? '',
+      hlFilter: { ...s.hlFilter, playing: false },
       create: metadata ? { ...s.create, metadata } : s.create,
       session: sessionInfo
         ? {
             ...s.session,
             id: sessionInfo.id,
             dir: sessionInfo.dir,
-            segments: sessionInfo.segments ?? s.session.segments,
+            segments: sessionInfo.segments ?? [],
+            words: sessionInfo.words ?? [],
             proxyPath: sessionInfo.proxyPath ?? '',
+            proxyLoading: false,
+            proxyProgress: 0,
+            proxyMessage: '',
             thumbs: sessionInfo.thumbs ?? []
           }
-        : s.session
+        : {
+            ...s.session,
+            proxyLoading: false,
+            proxyProgress: 0,
+            proxyMessage: ''
+          }
     })),
 
   toggleAnalyzingLog: () =>

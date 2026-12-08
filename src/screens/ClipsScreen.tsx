@@ -13,6 +13,26 @@ function defaultScheduleDateTime(): string {
   return d.toISOString().slice(0, 16);
 }
 
+const REFRAME_LABEL_KEYS = {
+  face_tracking: 'style.modeSpeaker',
+  speaker: 'style.modeSpeaker',
+  streamer_split: 'style.modeSplit',
+  split_screen: 'style.modeSplit',
+  split: 'style.modeSplit',
+  corner_pip: 'style.modePip',
+  pip: 'style.modePip',
+  center_blur: 'style.modeCenterBlur',
+  center_black: 'style.modeCenterBlack',
+  original: 'style.modeOriginal'
+} as const;
+
+type ReframeLabelKey = (typeof REFRAME_LABEL_KEYS)[keyof typeof REFRAME_LABEL_KEYS];
+
+function getReframeModeKey(mode?: string): ReframeLabelKey {
+  const norm = (mode || '').trim().toLowerCase() as keyof typeof REFRAME_LABEL_KEYS;
+  return REFRAME_LABEL_KEYS[norm] ?? 'style.modeSpeaker';
+}
+
 export function ClipsScreen() {
   const { t } = useTranslation();
   const lang = useStudioStore((s) => s.lang);
@@ -178,10 +198,14 @@ export function ClipsScreen() {
                         <Film size={24} />
                       </div>
                     )}
-                    <div className="poster-mini-hook">
-                      <span>{shortWords(c.title, 26)}</span>
-                    </div>
-                    {c.sampleCap && <div className="poster-mini-cap">{c.sampleCap}</div>}
+                    {!c.thumb && (
+                      <>
+                        <div className="poster-mini-hook">
+                          <span>{shortWords(c.title, 26)}</span>
+                        </div>
+                        {c.sampleCap && <div className="poster-mini-cap">{c.sampleCap}</div>}
+                      </>
+                    )}
                     <span className="thumb-duration">{c.duration}</span>
                     <input
                       type="checkbox"
@@ -203,7 +227,7 @@ export function ClipsScreen() {
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="subtle" style={{ fontSize: 11.5 }}>
-                        {t('style.modeSpeaker')}
+                        {t(getReframeModeKey(c.reframeMode))}
                       </span>
                       <span className={`badge ${stCls}`} style={{ height: 19, fontSize: 10 }}>
                         {stLabel}

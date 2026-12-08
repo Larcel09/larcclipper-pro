@@ -8,6 +8,81 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 
+_NON_SPEECH_CUE_WORDS = (
+    r"musik|music|applause|tepuk\s*tangan|laughter|tertawa|cheering|sorak(?:\s*sorai)?|"
+    r"silence|hening|singing|bernyanyi|nyanyi|humming|clapping|gasp|sigh|groan|"
+    r"cough|snicker|chuckle|bell|noise|suara|audio|sound|sfx|bgm|intro|outro|"
+    r"background\s*music|musik\s*latar|instrumental|foreign|inaudible|unintelligible|"
+    r"crosstalk|cheering\s*and\s*applause|music\s*playing|upbeat\s*music"
+)
+_BRACKETED_CUE_RE = re.compile(
+    rf"^(?:\[|\()\s*(?:{_NON_SPEECH_CUE_WORDS})(?:\s*[^\w\s]*\s*(?:{_NON_SPEECH_CUE_WORDS}))*\s*(?:\]|\))$",
+    re.IGNORECASE,
+)
+_NOTE_ONLY_RE = re.compile(r"^[\s♪♫♬♩♭♯]+$")
+_NOTE_STRIP_RE = re.compile(r"[♪♫♬♩♭♯]+")
+
+
+def _is_non_speech_phrase(text: str) -> bool:
+    cleaned = _NOTE_STRIP_RE.sub("", text).strip()
+    if not cleaned:
+        return True
+    cleaned_trimmed = re.sub(r"([\]\)]+)\s*[.,!?;:]*$", r"\1", cleaned)
+    return bool(_BRACKETED_CUE_RE.match(cleaned_trimmed))
+
+
+def clean_non_speech_words(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Strip standalone non-speech audio cues ([Musik], [Music], [Applause], [Tepuk tangan], [Laughter], ♪)."""
+    if not words:
+        return []
+
+    out: List[Dict[str, Any]] = []
+    n = len(words)
+    i = 0
+    while i < n:
+        item = words[i]
+        raw = str(item.get("word") or "").strip()
+        if not raw or _NOTE_ONLY_RE.match(raw):
+            i += 1
+            continue
+
+        opener = raw[0] if raw[0] in "[(" else ""
+        closer = "]" if opener == "[" else ")" if opener == "(" else ""
+        if opener and closer not in raw:
+            matched_span = False
+            parts = [raw]
+            for j in range(i + 1, min(n, i + 6)):
+                nxt = str(words[j].get("word") or "").strip()
+                parts.append(nxt)
+                if closer in nxt:
+                    if _is_non_speech_phrase(" ".join(parts)):
+                        i = j + 1
+                        matched_span = True
+                    break
+            if matched_span:
+                continue
+
+        if _is_non_speech_phrase(raw):
+            i += 1
+            continue
+
+        stripped = _NOTE_STRIP_RE.sub("", raw).strip()
+        if not stripped or _is_non_speech_phrase(stripped):
+            i += 1
+            continue
+
+        out.append(
+            {
+                "word": stripped,
+                "start": float(item["start"]),
+                "end": float(item["end"]),
+            }
+        )
+        i += 1
+
+    return out
+
+
 def parse_json3_data(
     payload: Dict[str, Any],
     *,
@@ -75,7 +150,7 @@ def parse_json3_data(
             e = s + 0.08
         cleaned.append({"word": item["word"], "start": round(s, 3), "end": round(e, 3)})
 
-    return cleaned
+    return clean_non_speech_words(cleaned)
 
 
 def parse_json3_file(path: str | Path, *, max_word_duration: float = 0.85) -> List[Dict[str, Any]]:
@@ -110,7 +185,7 @@ def words_from_srt_segments(
                 }
             )
             cursor += share
-    return words
+    return clean_non_speech_words(words)
 
 
 def slice_words(

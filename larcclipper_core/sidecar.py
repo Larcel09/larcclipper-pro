@@ -11,20 +11,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from . import (
-    clip_processor,
     constants,
     cookies,
-    dependencies,
-    gpu,
     helpers,
-    highlight_finder,
     json3_parser,
-    proxy_downloader,
-    repliz,
     session,
     srt_parser,
-    subtitle_downloader,
-    subtitle_fetcher,
 )
 
 EmitFn = Callable[[str, Dict[str, Any]], None]
@@ -83,6 +75,8 @@ def dispatch_command(
         return helpers.probe_all_dependencies(bin_dir)
 
     if cmd == "download_dependency":
+        from . import dependencies
+
         dep_id = str(p.get("id") or p.get("dependency") or "all")
 
         def on_dep_progress(
@@ -105,6 +99,8 @@ def dispatch_command(
         )
 
     if cmd == "detect_gpu":
+        from . import gpu
+
         return gpu.detect_gpu(bin_dir)
 
     if cmd == "validate_cookies":
@@ -120,6 +116,8 @@ def dispatch_command(
         return cookies.clear_cookies()
 
     if cmd == "list_ai_models":
+        from . import highlight_finder
+
         models = highlight_finder.list_ai_models(
             base_url=p.get("base_url"),
             api_key=p.get("api_key"),
@@ -127,6 +125,8 @@ def dispatch_command(
         return {"models": models}
 
     if cmd == "test_ai_connection":
+        from . import highlight_finder
+
         return highlight_finder.test_ai_connection(
             base_url=p.get("base_url"),
             api_key=p.get("api_key"),
@@ -134,6 +134,8 @@ def dispatch_command(
         )
 
     if cmd == "get_subtitles":
+        from . import subtitle_fetcher
+
         return subtitle_fetcher.fetch_video_subtitles(
             str(p.get("url") or ""),
             bin_dir=bin_dir,
@@ -142,6 +144,8 @@ def dispatch_command(
         )
 
     if cmd == "analyze_video":
+        from . import highlight_finder, subtitle_downloader, subtitle_fetcher
+
         url = str(p.get("url") or "").strip()
         if not url:
             raise ValueError("Video URL or local file path is required.")
@@ -215,6 +219,7 @@ def dispatch_command(
         )
 
         progress(90.0, "Saving session data...", "saving")
+        cleaned_words = json3_parser.clean_non_speech_words(sub_res.get("words") or [])
         session_payload = {
             "video_id": video_meta.get("video_id", ""),
             "source_type": video_meta.get("source_type", "url"),
@@ -234,7 +239,7 @@ def dispatch_command(
             "model": ai_res["model"],
             "highlights": ai_res["highlights"],
             "segments_count": len(sub_res["segments"]),
-            "words_count": len(sub_res["words"]),
+            "words_count": len(cleaned_words),
         }
         session.save_session_data(sdir, session_payload)
 
@@ -244,12 +249,15 @@ def dispatch_command(
             "session_dir": str(sdir),
             "video": video_meta,
             "segments": sub_res["segments"],
-            "words_count": len(sub_res["words"]),
+            "words": cleaned_words,
+            "words_count": len(cleaned_words),
             "highlights": ai_res["highlights"],
             "model": ai_res["model"],
         }
 
     if cmd == "download_proxy":
+        from . import proxy_downloader
+
         raw_sdir = str(p.get("session_dir") or "").strip()
         if not raw_sdir:
             raise ValueError("session_dir is required for download_proxy.")
@@ -274,6 +282,8 @@ def dispatch_command(
         return res
 
     if cmd == "process_selected_highlights":
+        from . import clip_processor
+
         raw_sdir = str(p.get("session_dir") or "").strip()
         if not raw_sdir:
             raise ValueError("session_dir is required.")
@@ -333,6 +343,8 @@ def dispatch_command(
         return res
 
     if cmd == "generate_social_title":
+        from . import highlight_finder
+
         return highlight_finder.generate_social_title(
             title=str(p.get("title") or ""),
             hook_text=str(p.get("hook_text") or ""),
@@ -353,9 +365,26 @@ def dispatch_command(
         if data is None:
             raise FileNotFoundError(f"Session not found: {sdir}")
         segs = []
-        if data.get("srt_path") and Path(str(data["srt_path"])).is_file():
-            segs = srt_parser.parse_srt_file(data["srt_path"])
-        return {"session": data, "segments": segs}
+        srt_candidate = Path(str(data["srt_path"])) if data.get("srt_path") else None
+        if srt_candidate is None or not srt_candidate.is_file():
+            subs_dir = Path(sdir) / "subtitles"
+            fallback_srts = sorted(subs_dir.glob("*.srt")) + sorted(subs_dir.glob("*.vtt")) if subs_dir.is_dir() else []
+            srt_candidate = fallback_srts[0] if fallback_srts else None
+        if srt_candidate and srt_candidate.is_file():
+            segs = srt_parser.parse_srt_file(srt_candidate)
+
+        words = []
+        j3_candidate = Path(str(data["json3_path"])) if data.get("json3_path") else None
+        if j3_candidate is None or not j3_candidate.is_file():
+            subs_dir = Path(sdir) / "subtitles"
+            fallback_j3 = sorted(subs_dir.glob("*.json3")) if subs_dir.is_dir() else []
+            j3_candidate = fallback_j3[0] if fallback_j3 else None
+        if j3_candidate and j3_candidate.is_file():
+            words = json3_parser.parse_json3_file(j3_candidate)
+        elif segs:
+            words = json3_parser.words_from_srt_segments(segs)
+        words = json3_parser.clean_non_speech_words(words)
+        return {"session": data, "segments": segs, "words": words}
 
     if cmd == "delete_session":
         return {
@@ -383,6 +412,8 @@ def dispatch_command(
         return session.clear_temp_cache(p.get("sessions_dir") or None)
 
     if cmd == "repliz_list_accounts":
+        from . import repliz
+
         return repliz.list_accounts(
             access_key=str(p.get("access_key") or ""),
             secret_key=str(p.get("secret_key") or ""),
@@ -390,6 +421,8 @@ def dispatch_command(
         )
 
     if cmd == "repliz_schedule_post":
+        from . import repliz
+
         return repliz.schedule_post(
             access_key=str(p.get("access_key") or ""),
             secret_key=str(p.get("secret_key") or ""),

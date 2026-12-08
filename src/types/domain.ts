@@ -82,6 +82,12 @@ export interface TranscriptLine {
   zone: 'intro' | 'ai' | 'outro';
 }
 
+export interface TimedWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
 export interface SubtitleTrack {
   code: string;
   name: string;
@@ -190,6 +196,7 @@ export interface ClipItem {
   socialDesc: string;
   outputPath?: string;
   transcriptExcerpt?: string;
+  reframeMode?: string;
 }
 
 export interface BrandKit {

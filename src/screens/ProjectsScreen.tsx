@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { Film, LayoutGrid, List } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Film, LayoutGrid, List, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { studioApi } from '@/services/api';
 import { useStudioStore, type StudioState } from '@/store/useStudioStore';
@@ -13,12 +13,15 @@ export function ProjectsScreen() {
   const setHighlightsResult = useStudioStore((s) => s.setHighlightsResult);
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
+  const [openingSessionId, setOpeningSessionId] = useState<string | null>(null);
 
-  const openSession = async (sessionDir?: string) => {
+  const openSession = async (sessionDir?: string, projectId?: string) => {
     if (!sessionDir || !studioApi.isTauriRuntime()) {
       navigate('highlights');
       return;
     }
+    if (openingSessionId) return;
+    setOpeningSessionId(projectId || sessionDir);
     try {
       const loaded = await studioApi.loadSession(sessionDir);
       const isLocal = loaded.metadata.source === 'local';
@@ -32,12 +35,15 @@ export function ProjectsScreen() {
         id: loaded.sessionId,
         dir: loaded.sessionDir,
         segments: loaded.segments,
+        words: loaded.words,
         proxyPath: loaded.proxyPath,
         thumbs: loaded.thumbs
       });
       navigate('highlights');
     } catch (err) {
       pushToast(String(err), 'danger');
+    } finally {
+      setOpeningSessionId(null);
     }
   };
 
@@ -144,11 +150,14 @@ export function ProjectsScreen() {
                   : p.renderedCount > 0
                   ? `${p.renderedCount}/${p.clipsCount} rendered`
                   : t('projects.filterAnalyzed');
+              const isOpening = openingSessionId === p.id;
               return (
                 <article
                   key={p.id}
                   className="project-card"
-                  onClick={() => void openSession(p.sessionDir)}
+                  aria-busy={isOpening}
+                  style={isOpening ? { opacity: 0.78 } : undefined}
+                  onClick={() => void openSession(p.sessionDir, p.id)}
                 >
                   <div className="project-thumb-16-9">
                     {p.thumb ? (
@@ -172,8 +181,18 @@ export function ProjectsScreen() {
                       <span className="mono muted" style={{ fontSize: 11.5 }}>
                         {p.clipsCount} clips · {p.source.toUpperCase()}
                       </span>
-                      <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-text)' }}>
-                        {t('projects.openWorkspace')} →
+                      <span
+                        className="inline-flex items-center gap-1"
+                        style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-text)' }}
+                      >
+                        {isOpening ? (
+                          <>
+                            <Loader2 size={12} className="animate-spin" />
+                            {t('projects.opening')}
+                          </>
+                        ) : (
+                          `${t('projects.openWorkspace')} →`
+                        )}
                       </span>
                     </div>
                   </div>
@@ -194,8 +213,16 @@ export function ProjectsScreen() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((p) => (
-                  <tr key={p.id} className="cursor-pointer" onClick={() => void openSession(p.sessionDir)}>
+                {filtered.map((p) => {
+                  const isOpening = openingSessionId === p.id;
+                  return (
+                  <tr
+                    key={p.id}
+                    className="cursor-pointer"
+                    aria-busy={isOpening}
+                    style={isOpening ? { opacity: 0.78 } : undefined}
+                    onClick={() => void openSession(p.sessionDir, p.id)}
+                  >
                     <td>
                       <strong>{p.title}</strong>
                       <div className="muted text-xs">{p.channel}</div>
@@ -206,12 +233,13 @@ export function ProjectsScreen() {
                     <td className="mono">{p.duration}</td>
                     <td>
                       <span className="badge badge-accent">
-                        {p.renderedCount}/{p.clipsCount} clips
+                        {isOpening ? t('projects.opening') : `${p.renderedCount}/${p.clipsCount} clips`}
                       </span>
                     </td>
                     <td className="mono muted">{p.date}</td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

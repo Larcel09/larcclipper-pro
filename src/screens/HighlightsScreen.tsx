@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { WizardHeader } from '@/components/layout/WizardHeader';
+import { buildCaptionGroups, getActiveCaptionGroup } from '@/lib/captionEngine';
 import { buildTranscriptForHighlight } from '@/lib/defaults';
 import { copyOrDownloadExport, type ExportFormat } from '@/lib/exporters';
 import { fmtSec } from '@/lib/format';
@@ -57,6 +58,8 @@ export function HighlightsScreen() {
   const metadata = useStudioStore((s) => s.create.metadata);
   const sourceUrl = useStudioStore((s) => s.create.url);
   const session = useStudioStore((s) => s.session);
+  const styleGlobal = useStudioStore((s) => s.styleGlobal);
+  const styleOverrides = useStudioStore((s) => s.styleOverrides);
   const padBefore = useStudioStore((s) => s.clipPaddingBefore);
   const padAfter = useStudioStore((s) => s.clipPaddingAfter);
 
@@ -73,22 +76,26 @@ export function HighlightsScreen() {
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const inFlightProxyDirRef = useRef<string | null>(null);
+  const initialSeekKeyRef = useRef<string>('');
   const [currentTime, setCurrentTime] = useState(0);
   const [muted, setMuted] = useState(false);
 
   // Auto-download lightweight 480p proxy video in desktop mode for real playable preview
   useEffect(() => {
     if (!studioApi.isTauriRuntime()) return;
-    if (!session.dir || session.proxyPath || session.proxyLoading) return;
+    const targetDir = session.dir;
+    if (!targetDir || session.proxyPath || useStudioStore.getState().session.proxyLoading) return;
     const url = metadata?.url || sourceUrl;
     if (!url) return;
+    if (inFlightProxyDirRef.current === targetDir) return;
 
-    let cancelled = false;
+    inFlightProxyDirRef.current = targetDir;
     patchSession({ proxyLoading: true, proxyProgress: 5, proxyMessage: t('highlights.proxyLoading') });
     studioApi
-      .downloadProxy(session.dir, url, metadata?.durationSec ?? 0)
+      .downloadProxy(targetDir, url, metadata?.durationSec ?? 0)
       .then((res) => {
-        if (cancelled) return;
+        if (useStudioStore.getState().session.dir !== targetDir) return;
         patchSession({
           proxyPath: res.proxyPath,
           thumbs: res.thumbs,
@@ -98,15 +105,16 @@ export function HighlightsScreen() {
         });
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (useStudioStore.getState().session.dir !== targetDir) return;
         patchSession({ proxyLoading: false, proxyProgress: 0, proxyMessage: '' });
         pushToast(String(err), 'danger');
+      })
+      .finally(() => {
+        if (inFlightProxyDirRef.current === targetDir) {
+          inFlightProxyDirRef.current = null;
+        }
       });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [session.dir, session.proxyPath, session.proxyLoading, metadata?.url, metadata?.durationSec, sourceUrl, patchSession, pushToast, t]);
+  }, [session.dir, session.proxyPath, metadata?.url, metadata?.durationSec, sourceUrl, patchSession, pushToast, t]);
 
   const filtered = useMemo(() => {
     const q = f.query.trim().toLowerCase();
@@ -130,6 +138,42 @@ export function HighlightsScreen() {
   }, [highlights, f.query, f.score, f.sort]);
 
   const active = highlights.find((h) => h.id === activeId) ?? highlights[0] ?? null;
+  const activeStyle = (active && styleOverrides[active.id]) ?? styleGlobal;
+
+  const captionGroups = useMemo(() => {
+    if (!session.words || session.words.length === 0) return [];
+    return buildCaptionGroups(session.words, {
+      wordsPerLine: activeStyle.oneLineStrict ? 3 : 4,
+      maxCharsPerLine: activeStyle.oneLineStrict ? 24 : 34,
+      syncOffset: activeStyle.syncOffset
+    });
+  }, [session.words, activeStyle.oneLineStrict, activeStyle.syncOffset]);
+
+  // 60fps word-sync loop while proxy video is playing
+  useEffect(() => {
+    if (!f.playing) return;
+    let rafId = 0;
+    const tick = () => {
+      const v = videoRef.current;
+      if (v && !v.paused && !v.ended) {
+        setCurrentTime(v.currentTime);
+        if (active && v.currentTime >= active.endSec) {
+          v.pause();
+          patchHlFilter({ playing: false });
+          return;
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [f.playing, active?.id, active?.endSec, patchHlFilter]);
+
+  useEffect(() => {
+    return () => {
+      useStudioStore.getState().patchHlFilter({ playing: false });
+    };
+  }, []);
 
   // Seek proxy video cleanly whenever the active clip or its start bound changes
   useEffect(() => {
@@ -138,8 +182,9 @@ export function HighlightsScreen() {
     if (v.readyState >= 1) {
       v.currentTime = active.startSec;
       setCurrentTime(active.startSec);
+      initialSeekKeyRef.current = `${session.proxyPath}::${active.id}`;
     }
-  }, [active?.id, active?.startSec]);
+  }, [active?.id, active?.startSec, session.proxyPath]);
 
   const transcriptLines = useMemo(() => {
     if (!active) return [];
@@ -231,9 +276,19 @@ export function HighlightsScreen() {
     { id: '120s', label: '±2m' }
   ];
 
-  const activeCaptionLine =
-    transcriptLines.find((ln) => currentTime >= ln.startSec && currentTime <= ln.endSec)?.text ||
-    active.words.slice(0, 7).join(' ');
+  const activeCaptionMatch =
+    captionGroups.length > 0 ? getActiveCaptionGroup(captionGroups, currentTime) : null;
+
+  let fallbackSubtitleText = '';
+  if (captionGroups.length === 0 && session.segments.length > 0) {
+    for (let i = session.segments.length - 1; i >= 0; i--) {
+      const seg = session.segments[i];
+      if (currentTime >= seg.startSec && currentTime <= seg.endSec) {
+        fallbackSubtitleText = seg.text;
+        break;
+      }
+    }
+  }
 
   const rightSlot = (
     <>
@@ -405,17 +460,31 @@ export function HighlightsScreen() {
           <section className="cinema-stage" aria-label="Video player">
             {proxyVideoUrl ? (
               <video
+                key={proxyVideoUrl}
                 ref={videoRef}
                 src={proxyVideoUrl}
                 muted={muted}
                 playsInline
-                preload="metadata"
+                preload="auto"
                 style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
                 onClick={togglePlay}
                 onLoadedMetadata={(e) => {
                   const v = e.currentTarget;
-                  v.currentTime = active.startSec;
-                  setCurrentTime(active.startSec);
+                  const seekKey = `${session.proxyPath}::${active.id}`;
+                  if (initialSeekKeyRef.current !== seekKey) {
+                    v.currentTime = active.startSec;
+                    setCurrentTime(active.startSec);
+                    initialSeekKeyRef.current = seekKey;
+                  }
+                }}
+                onCanPlay={(e) => {
+                  const v = e.currentTarget;
+                  const seekKey = `${session.proxyPath}::${active.id}`;
+                  if (initialSeekKeyRef.current !== seekKey) {
+                    v.currentTime = active.startSec;
+                    setCurrentTime(active.startSec);
+                    initialSeekKeyRef.current = seekKey;
+                  }
                 }}
                 onTimeUpdate={(e) => {
                   const v = e.currentTarget;
@@ -425,6 +494,8 @@ export function HighlightsScreen() {
                     patchHlFilter({ playing: false });
                   }
                 }}
+                onPlay={() => patchHlFilter({ playing: true })}
+                onPause={() => patchHlFilter({ playing: false })}
                 onEnded={() => patchHlFilter({ playing: false })}
               />
             ) : srcImg ? (
@@ -450,7 +521,21 @@ export function HighlightsScreen() {
               </div>
             )}
 
-            {activeCaptionLine && <div className="cinema-subtitle-bar">{activeCaptionLine}</div>}
+            {activeCaptionMatch ? (
+              <div className="cinema-subtitle-bar" aria-live="off">
+                {activeCaptionMatch.group.words.map((w, idx) => (
+                  <span
+                    key={`${w.start}_${idx}`}
+                    className={idx === activeCaptionMatch.activeWordIdx ? 'cinema-word-active' : undefined}
+                  >
+                    {idx > 0 ? ' ' : ''}
+                    {w.word}
+                  </span>
+                ))}
+              </div>
+            ) : fallbackSubtitleText ? (
+              <div className="cinema-subtitle-bar">{fallbackSubtitleText}</div>
+            ) : null}
           </section>
 
           {/* Right Detail & Transcript Inspector */}

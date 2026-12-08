@@ -284,6 +284,7 @@ export const enLocale = {
     filterPartial: 'Partially Rendered',
     filterDone: 'Completed',
     openWorkspace: 'Open Workspace',
+    opening: 'Opening...',
     colProject: 'Project',
     colSource: 'Source',
     colDuration: 'Duration',

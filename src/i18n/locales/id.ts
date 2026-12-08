@@ -284,6 +284,7 @@ export const idLocale = {
     filterPartial: 'Sebagian Dirender',
     filterDone: 'Tuntas',
     openWorkspace: 'Buka Workspace',
+    opening: 'Membuka...',
     colProject: 'Proyek',
     colSource: 'Sumber',
     colDuration: 'Durasi',

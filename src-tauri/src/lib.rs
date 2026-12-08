@@ -312,6 +312,30 @@ mod tauri_commands {
     }
 
     #[tauri::command]
+    pub async fn list_sessions_fast() -> Result<Value, String> {
+        let root = load_config().effective_sessions_dir();
+        tokio::task::spawn_blocking(move || sessions::list_sessions_fast(&root))
+            .await
+            .map_err(|e| format!("Session list task failed: {e}"))?
+    }
+
+    #[tauri::command]
+    pub async fn load_session_fast(session_dir: String) -> Result<Value, String> {
+        let root = load_config().effective_sessions_dir();
+        tokio::task::spawn_blocking(move || sessions::load_session_fast(&session_dir, &root))
+            .await
+            .map_err(|e| format!("Session load task failed: {e}"))?
+    }
+
+    #[tauri::command]
+    pub async fn list_clips_fast() -> Result<Value, String> {
+        let root = load_config().effective_sessions_dir();
+        tokio::task::spawn_blocking(move || sessions::list_clips_fast(&root))
+            .await
+            .map_err(|e| format!("Clip list task failed: {e}"))?
+    }
+
+    #[tauri::command]
     pub fn cancel_sidecar_jobs(tag: Option<String>) -> Result<usize, String> {
         Ok(terminate_sidecar_jobs(tag.as_deref()))
     }
@@ -359,6 +383,9 @@ mod tauri_commands {
                 read_text_file,
                 export_clips_zip,
                 open_path_in_explorer,
+                list_sessions_fast,
+                load_session_fast,
+                list_clips_fast,
                 reset_binaries_dir,
             ])
             .run(tauri::generate_context!());
