@@ -11,6 +11,7 @@ import {
   Info,
   KeyRound,
   Lock,
+  Mic,
   Moon,
   Palette,
   RefreshCw,
@@ -66,6 +67,17 @@ export function SettingsScreen() {
 
   const [aiKeyInput, setAiKeyInput] = useState(onboarding.apiKey);
   const [fetchingModels, setFetchingModels] = useState(false);
+  const [elevenKeyInput, setElevenKeyInput] = useState('');
+  const [testingEleven, setTestingEleven] = useState(false);
+
+  const persistElevenLabsKey = async (key: string) => {
+    await studioApi.saveSecretKey('elevenlabs_api_key', key);
+    const status = await studioApi.getSecretStatus();
+    setRuntimeSnapshot({
+      hasElevenLabsKey: Boolean(status?.has_elevenlabs_api_key)
+    });
+    if (key) setElevenKeyInput('');
+  };
   const [replizAk, setReplizAk] = useState('');
   const [replizSk, setReplizSk] = useState('');
   const [s3Endpoint, setS3Endpoint] = useState(runtime.s3EndpointUrl);
@@ -459,6 +471,88 @@ export function SettingsScreen() {
                   >
                     <Check size={14} />
                     {t('settings.testConnBtn')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="card flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Mic size={16} style={{ color: 'var(--accent-text)' }} />
+                    <h2 className="h3 m-0">{t('settings.elevenLabsTitle')}</h2>
+                  </div>
+                  <span className={`badge ${runtime.hasElevenLabsKey ? 'badge-success' : ''}`}>
+                    {runtime.hasElevenLabsKey ? t('settings.keyStoredBadge') : t('settings.keyringBadge')}
+                  </span>
+                </div>
+                <p className="muted m-0" style={{ fontSize: 12.5 }}>
+                  {t('settings.elevenLabsDesc')}
+                </p>
+                <div className="flex items-end gap-3 flex-wrap">
+                  <div className="field flex-1" style={{ minWidth: 220 }}>
+                    <span className="field-label">{t('settings.elevenLabsKeyLabel')}</span>
+                    <input
+                      type="password"
+                      className="input mono"
+                      placeholder={
+                        runtime.hasElevenLabsKey
+                          ? t('settings.apiKeySavedPh')
+                          : t('settings.elevenLabsKeyPh')
+                      }
+                      value={elevenKeyInput}
+                      onChange={(e) => setElevenKeyInput(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-pill"
+                    onClick={async () => {
+                      const trimmed = elevenKeyInput.trim();
+                      if (!trimmed && runtime.hasElevenLabsKey) {
+                        pushToast(t('settings.keyStoredBadge'), 'info');
+                        return;
+                      }
+                      try {
+                        await persistElevenLabsKey(trimmed);
+                        pushToast(
+                          trimmed ? t('settings.elevenLabsKeySaved') : t('settings.elevenLabsKeyRemoved'),
+                          trimmed ? 'success' : 'info'
+                        );
+                      } catch (err) {
+                        pushToast(err instanceof Error ? err.message : String(err), 'danger');
+                      }
+                    }}
+                  >
+                    {t('settings.elevenLabsSaveBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-pill"
+                    disabled={testingEleven}
+                    onClick={async () => {
+                      setTestingEleven(true);
+                      try {
+                        const trimmed = elevenKeyInput.trim();
+                        const voices = await studioApi.listTtsVoices(
+                          'elevenlabs',
+                          trimmed || undefined
+                        );
+                        if (trimmed) {
+                          await persistElevenLabsKey(trimmed);
+                        }
+                        pushToast(
+                          t('settings.elevenLabsVoicesLoaded', { n: voices.length }),
+                          'success'
+                        );
+                      } catch (err) {
+                        pushToast(err instanceof Error ? err.message : String(err), 'danger');
+                      } finally {
+                        setTestingEleven(false);
+                      }
+                    }}
+                  >
+                    <RefreshCw size={14} className={testingEleven ? 'animate-spin' : undefined} />
+                    {testingEleven ? t('common.loading') : t('settings.elevenLabsTestBtn')}
                   </button>
                 </div>
               </div>

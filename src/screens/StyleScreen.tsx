@@ -5,12 +5,16 @@ import {
   Crop,
   Film,
   FolderOpen,
+  KeyRound,
   Layers,
   Maximize2,
+  Mic,
   Monitor,
   Music,
   Pause,
   Play,
+  RefreshCw,
+  RotateCcw,
   Smartphone,
   Type,
   User,
@@ -27,7 +31,9 @@ import {
 } from '@/lib/captionEngine';
 import {
   CAPTION_PRESETS,
+  EDGE_TTS_VOICES,
   HOOK_ACCENT_SWATCHES,
+  HOOK_SFX_PRESETS,
   HOOK_STYLE_PRESETS,
   captionFontFamilyCss,
   normalizeCaptionPresetId,
@@ -41,8 +47,12 @@ import type {
   CaptionCase,
   CaptionPreset,
   HookDuration,
+  HookSfxPresetId,
   HookStyleId,
-  ReframeMode
+  HookTtsProvider,
+  ReframeMode,
+  StyleConfig,
+  TtsVoiceOption
 } from '@/types/domain';
 
 function contrastInk(hexColor: string): string {
@@ -340,6 +350,33 @@ function renderHookBannerContent(
   return null;
 }
 
+export function computePreviewCaptionPx(
+  captionSize: number,
+  effectiveRatio: AspectRatio
+): number {
+  const safe = Number.isFinite(captionSize) && captionSize > 0 ? captionSize : 76;
+  const clamped = Math.max(40, Math.min(110, safe));
+  const ratioScale =
+    effectiveRatio === '16:9'
+      ? 0.16
+      : effectiveRatio === '1:1' || effectiveRatio === '4:3'
+      ? 0.19
+      : 0.225;
+  return Math.round(clamped * ratioScale * 10) / 10;
+}
+
+export function clampHookPreviewPosition(
+  xPct: number,
+  yPct: number
+): { hookPosX: number; hookPosY: number } {
+  const safeX = Number.isFinite(xPct) ? xPct : 50;
+  const safeY = Number.isFinite(yPct) ? yPct : 8;
+  return {
+    hookPosX: Math.round(Math.max(10, Math.min(90, safeX))),
+    hookPosY: Math.round(Math.max(4, Math.min(85, safeY)))
+  };
+}
+
 export function StyleScreen() {
   const { t } = useTranslation();
   const highlights = useStudioStore((s) => s.highlights);
@@ -353,6 +390,7 @@ export function StyleScreen() {
   const brandKits = useStudioStore((s) => s.brandKits);
   const activeBrandKitId = useStudioStore((s) => s.activeBrandKitId);
   const showFaceBoxes = useStudioStore((s) => s.showFaceBoxes);
+  const runtime = useStudioStore((s) => s.runtime);
 
   const setStyleScope = useStudioStore((s) => s.setStyleScope);
   const setStyleTab = useStudioStore((s) => s.setStyleTab);
@@ -379,13 +417,65 @@ export function StyleScreen() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const secondaryVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewFrameRef = useRef<HTMLDivElement | null>(null);
+  const hookDragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null);
+  const suppressVideoClickRef = useRef(false);
+  const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
+  const isMountedRef = useRef(true);
+
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [currentTime, setCurrentTime] = useState<number>(() => activeClip?.startSec ?? 0);
+  const [draggingHook, setDraggingHook] = useState(false);
+  const [previewAudioMode, setPreviewAudioMode] = useState<'sfx' | 'tts' | null>(null);
+  const [loadingTtsPreview, setLoadingTtsPreview] = useState(false);
+  const [loadingVoices, setLoadingVoices] = useState(false);
+  const [elevenVoices, setElevenVoices] = useState<TtsVoiceOption[]>([]);
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
+
+  const stopAudioPreview = () => {
+    const audio = audioPreviewRef.current;
+    if (audio) {
+      audio.pause();
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // ignore if audio has no loaded metadata
+      }
+    }
+    setPreviewAudioMode(null);
+  };
+
+  useEffect(() => {
+    const audio = audioPreviewRef.current;
+    if (!audio || !previewAudioMode) return;
+    const rawPct = previewAudioMode === 'tts' ? st.hookTtsVolume : st.sfxVolume;
+    audio.volume = Math.max(0, Math.min(1, rawPct / 100));
+  }, [previewAudioMode, st.sfxVolume, st.hookTtsVolume]);
+
+  const finishHookDrag = (
+    target: HTMLDivElement,
+    pointerId: number,
+    deferUnsuppress: boolean
+  ) => {
+    const drag = hookDragRef.current;
+    if (!drag || drag.pointerId !== pointerId) return;
+    hookDragRef.current = null;
+    setDraggingHook(false);
+    if (target.hasPointerCapture?.(pointerId)) {
+      target.releasePointerCapture(pointerId);
+    }
+    if (deferUnsuppress) {
+      window.setTimeout(() => {
+        suppressVideoClickRef.current = false;
+      }, 0);
+    } else {
+      suppressVideoClickRef.current = false;
+    }
+  };
 
   const srcImg = metadata?.thumbnail || '';
   const proxyVideoUrl = session.proxyPath ? studioApi.toAssetUrl(session.proxyPath) : '';
@@ -408,12 +498,21 @@ export function StyleScreen() {
       sec.pause();
       sec.currentTime = clipStart;
     }
+    stopAudioPreview();
   }, [activeClip?.id, clipStart, proxyVideoUrl]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       videoRef.current?.pause();
       secondaryVideoRef.current?.pause();
+      const audio = audioPreviewRef.current;
+      if (audio) {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load?.();
+      }
     };
   }, []);
 
@@ -664,9 +763,120 @@ export function StyleScreen() {
     : '';
 
   const previewFontCss = captionFontFamilyCss(st.captionFont || presetObj.fontFamily);
-  const effectiveSize1080 = st.captionSize !== 64 ? st.captionSize : presetObj.fontSize;
-  const ratioScale = effectiveRatio === '16:9' ? 0.16 : effectiveRatio === '1:1' || effectiveRatio === '4:3' ? 0.19 : 0.225;
-  const previewCaptionPx = Math.max(11, Math.min(22, Math.round(effectiveSize1080 * ratioScale)));
+  const previewCaptionPx = computePreviewCaptionPx(st.captionSize, effectiveRatio);
+
+  const refreshElevenVoices = async (silent = false) => {
+    setLoadingVoices(true);
+    try {
+      const voices = await studioApi.listTtsVoices('elevenlabs');
+      if (!isMountedRef.current) return;
+      setElevenVoices(voices);
+      const currentState = useStudioStore.getState();
+      const activeSt =
+        currentState.styleScope === 'one' && activeClip
+          ? currentState.styleOverrides[activeClip.id] ?? currentState.styleGlobal
+          : currentState.styleGlobal;
+      if (
+        activeSt.hookTtsProvider === 'elevenlabs' &&
+        voices.length > 0 &&
+        !voices.some((v) => v.id === activeSt.hookTtsVoice)
+      ) {
+        patchActiveStyle({ hookTtsVoice: voices[0].id });
+      }
+      if (!silent) {
+        pushToast(t('style.hookTtsVoicesLoaded', { n: voices.length }), 'success');
+      }
+    } catch (err) {
+      if (!isMountedRef.current || silent) return;
+      pushToast(err instanceof Error ? err.message : String(err), 'danger');
+    } finally {
+      if (isMountedRef.current) setLoadingVoices(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      st.hookTtsProvider === 'elevenlabs' &&
+      runtime.hasElevenLabsKey &&
+      elevenVoices.length === 0 &&
+      studioApi.isTauriRuntime()
+    ) {
+      void refreshElevenVoices(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st.hookTtsProvider, runtime.hasElevenLabsKey]);
+
+  const handleSwitchTtsProvider = (nextProvider: HookTtsProvider) => {
+    if (nextProvider === st.hookTtsProvider) return;
+    if (nextProvider === 'edge') {
+      const matchesEdge = EDGE_TTS_VOICES.some((v) => v.id === st.hookTtsVoice);
+      patchActiveStyle({
+        hookTtsProvider: 'edge',
+        hookTtsVoice: matchesEdge ? st.hookTtsVoice : EDGE_TTS_VOICES[0].id
+      });
+    } else {
+      const matchesEl = elevenVoices.some((v) => v.id === st.hookTtsVoice);
+      patchActiveStyle({
+        hookTtsProvider: 'elevenlabs',
+        hookTtsVoice: matchesEl ? st.hookTtsVoice : elevenVoices[0]?.id ?? ''
+      });
+    }
+  };
+
+  const handlePreviewSfx = async () => {
+    const presetEntry = HOOK_SFX_PRESETS.find((p) => p.id === st.hookSfxPreset);
+    const srcUrl =
+      st.hookSfxPreset === 'custom'
+        ? st.sfxName.trim()
+          ? studioApi.toAssetUrl(st.sfxName.trim())
+          : ''
+        : presetEntry?.previewUrl ?? '';
+    if (!srcUrl) return;
+    const audio = audioPreviewRef.current;
+    if (!audio) return;
+    stopAudioPreview();
+    audio.src = srcUrl;
+    audio.volume = Math.max(0, Math.min(1, st.sfxVolume / 100));
+    setPreviewAudioMode('sfx');
+    try {
+      await audio.play();
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setPreviewAudioMode(null);
+      pushToast(err instanceof Error ? err.message : String(err), 'danger');
+    }
+  };
+
+  const handlePreviewTts = async () => {
+    const ttsText =
+      hookBannerText.trim() ||
+      activeClip?.hook_text?.trim() ||
+      activeClip?.title?.trim() ||
+      t('style.hookTtsSampleText');
+    stopAudioPreview();
+    setLoadingTtsPreview(true);
+    try {
+      const res = await studioApi.previewHookTts({
+        text: ttsText,
+        provider: st.hookTtsProvider,
+        voice: st.hookTtsVoice,
+        ratePct: st.hookTtsRate
+      });
+      if (!isMountedRef.current) return;
+      const audio = audioPreviewRef.current;
+      if (!audio || !res.audioPath) return;
+      audio.src = studioApi.toAssetUrl(res.audioPath);
+      audio.volume = Math.max(0, Math.min(1, st.hookTtsVolume / 100));
+      setPreviewAudioMode('tts');
+      await audio.play();
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setPreviewAudioMode(null);
+      pushToast(err instanceof Error ? err.message : String(err), 'danger');
+    } finally {
+      if (isMountedRef.current) setLoadingTtsPreview(false);
+    }
+  };
 
   const resolvedCredit = resolveCreditPreviewText(
     st.creditText,
@@ -771,7 +981,10 @@ export function StyleScreen() {
           playsInline
           preload="auto"
           style={{ objectPosition: objPos }}
-          onClick={togglePlay}
+          onClick={() => {
+            if (suppressVideoClickRef.current) return;
+            togglePlay();
+          }}
           onLoadedMetadata={(e) => {
             const target = Math.max(clipStart, Math.min(clipEnd, currentTimeRef.current));
             e.currentTarget.currentTime = target;
@@ -828,8 +1041,112 @@ export function StyleScreen() {
     return null;
   };
 
+  const renderHookSfxCard = (idSuffix: 'overlay' | 'audio') => {
+    const canPreviewSfx =
+      st.hookSfxPreset !== 'none' &&
+      (st.hookSfxPreset !== 'custom' || st.sfxName.trim().length > 0);
+    return (
+      <div className="card-sub flex flex-col gap-3">
+        <div className="field">
+          <label className="field-label" htmlFor={`st-sfx-preset-${idSuffix}`}>
+            <span>{idSuffix === 'audio' ? t('style.sfxTitle') : t('style.hookSfxTitle')}</span>
+          </label>
+          <div className="input-group">
+            <select
+              id={`st-sfx-preset-${idSuffix}`}
+              className="select select-sm"
+              value={st.hookSfxPreset}
+              onChange={(e) => {
+                const nextPreset = e.target.value as HookSfxPresetId;
+                const patch: Partial<StyleConfig> = { hookSfxPreset: nextPreset };
+                if (nextPreset !== 'none' && st.sfxVolume === 0) {
+                  patch.sfxVolume = 55;
+                }
+                patchActiveStyle(patch);
+              }}
+            >
+              {HOOK_SFX_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {t(`style.hookSfxPresets.${p.id}`)}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-pill shrink-0"
+              disabled={!canPreviewSfx}
+              onClick={() => void handlePreviewSfx()}
+            >
+              <Play size={12} />
+              {previewAudioMode === 'sfx' ? t('style.hookSfxPlaying') : t('style.hookSfxPreview')}
+            </button>
+          </div>
+        </div>
+
+        {st.hookSfxPreset === 'custom' && (
+          <div className="field">
+            <label className="field-label" htmlFor={`st-sfx-${idSuffix}`}>
+              {t('style.hookSfxCustomFile')}
+            </label>
+            <div className="input-group">
+              <input
+                id={`st-sfx-${idSuffix}`}
+                className="input input-sm mono"
+                placeholder={t('style.sfxPlaceholder')}
+                value={st.sfxName}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const patch: Partial<StyleConfig> = { sfxName: val, hookSfxPreset: 'custom' };
+                  if (val.trim() && st.sfxVolume === 0) patch.sfxVolume = 55;
+                  patchActiveStyle(patch);
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm btn-pill shrink-0"
+                onClick={async () => {
+                  const picked = await studioApi.pickAudioFile();
+                  if (picked) {
+                    const patch: Partial<StyleConfig> = { sfxName: picked, hookSfxPreset: 'custom' };
+                    if (st.sfxVolume === 0) patch.sfxVolume = 55;
+                    patchActiveStyle(patch);
+                  }
+                }}
+              >
+                <FolderOpen size={13} />
+                {t('render.browse')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="field">
+          <div className="field-label">
+            <span>{t('style.sfxVol')}</span>
+            <span className="mono">{st.sfxVolume}%</span>
+          </div>
+          <input
+            type="range"
+            className="slider"
+            min={0}
+            max={100}
+            value={st.sfxVolume}
+            onChange={(e) => patchActiveStyle({ sfxVolume: Number(e.target.value) })}
+          />
+        </div>
+      </div>
+    );
+  };
+
   return (
     <>
+      <audio
+        ref={audioPreviewRef}
+        preload="none"
+        style={{ display: 'none' }}
+        onEnded={() => setPreviewAudioMode(null)}
+        onError={() => setPreviewAudioMode(null)}
+      />
       <WizardHeader
         activeStep="style"
         backRoute="highlights"
@@ -876,10 +1193,19 @@ export function StyleScreen() {
                       captionSize: st.captionSize,
                       hookStyle: activeHookStyleId,
                       hookAccentColor: st.hookAccentColor,
+                      hookScale: st.hookScale,
+                      hookPosX: st.hookPosX,
+                      hookPosY: st.hookPosY,
+                      hookSfxPreset: st.hookSfxPreset,
+                      hookTtsEnabled: st.hookTtsEnabled,
+                      hookTtsProvider: st.hookTtsProvider,
+                      hookTtsVoice: st.hookTtsVoice,
+                      hookTtsRate: st.hookTtsRate,
+                      hookTtsVolume: st.hookTtsVolume,
                       watermark: st.watermarkText,
                       credit: st.creditText,
                       bgm: st.bgmName,
-                      sfx: st.sfxName
+                      sfx: st.hookSfxPreset === 'custom' ? st.sfxName : ''
                     };
                     updateBrandKit(kit.id, patch);
                     const saved = { ...kit, ...patch };
@@ -1045,7 +1371,8 @@ export function StyleScreen() {
                                 : {
                                     captionPreset: p.id,
                                     captionFont: p.fontFamily,
-                                    captionCase: p.defaultCase
+                                    captionCase: p.defaultCase,
+                                    captionSize: p.fontSize
                                   }
                             )
                           }
@@ -1143,6 +1470,22 @@ export function StyleScreen() {
                       ))}
                     </div>
                   </div>
+                </div>
+
+                <div className="field">
+                  <div className="field-label">
+                    <span>{t('style.captionSize')}</span>
+                    <span className="mono">{st.captionSize}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    className="slider"
+                    min={40}
+                    max={110}
+                    step={2}
+                    value={st.captionSize}
+                    onChange={(e) => patchActiveStyle({ captionSize: Number(e.target.value) })}
+                  />
                 </div>
 
                 <div className="options-grid-2">
@@ -1363,6 +1706,244 @@ export function StyleScreen() {
                     ))}
                   </div>
                 </div>
+
+                <div className="card-sub flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <div className="font-semibold" style={{ fontSize: 12.5 }}>
+                        {t('style.hookLayoutTitle')}
+                      </div>
+                      <div className="subtle" style={{ fontSize: 11 }}>
+                        {t('style.hookDragHint')}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-pill"
+                      onClick={() => patchActiveStyle({ hookScale: 100, hookPosX: 50, hookPosY: 8 })}
+                    >
+                      <RotateCcw size={12} />
+                      {t('style.hookResetPos')}
+                    </button>
+                  </div>
+                  <div className="field">
+                    <div className="field-label">
+                      <span>{t('style.hookScale')}</span>
+                      <span className="mono">{st.hookScale}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      className="slider"
+                      min={60}
+                      max={150}
+                      step={5}
+                      value={st.hookScale}
+                      onChange={(e) => patchActiveStyle({ hookScale: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="options-grid-2">
+                    <div className="field">
+                      <div className="field-label">
+                        <span>{t('style.hookPosX')}</span>
+                        <span className="mono">{st.hookPosX}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        className="slider"
+                        min={10}
+                        max={90}
+                        value={st.hookPosX}
+                        onChange={(e) =>
+                          patchActiveStyle(clampHookPreviewPosition(Number(e.target.value), st.hookPosY))
+                        }
+                      />
+                    </div>
+                    <div className="field">
+                      <div className="field-label">
+                        <span>{t('style.hookPosY')}</span>
+                        <span className="mono">{st.hookPosY}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        className="slider"
+                        min={4}
+                        max={85}
+                        value={st.hookPosY}
+                        onChange={(e) =>
+                          patchActiveStyle(clampHookPreviewPosition(st.hookPosX, Number(e.target.value)))
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {renderHookSfxCard('overlay')}
+
+                <div className="card-sub flex flex-col gap-3">
+                  <label className="switch-row">
+                    <span className="flex items-center gap-2 font-semibold" style={{ fontSize: 12.5 }}>
+                      <Mic size={14} style={{ color: 'var(--accent-text)' }} />
+                      {t('style.hookTtsTitle')}
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="switch-input"
+                      checked={st.hookTtsEnabled}
+                      onChange={(e) => patchActiveStyle({ hookTtsEnabled: e.target.checked })}
+                    />
+                    <span className="switch-track" />
+                  </label>
+
+                  <div className="field">
+                    <span className="field-label">{t('style.hookTtsProvider')}</span>
+                    <div className="segmented w-full">
+                      <button
+                        type="button"
+                        className={`segmented-btn${st.hookTtsProvider === 'edge' ? ' is-active' : ''}`}
+                        onClick={() => handleSwitchTtsProvider('edge')}
+                      >
+                        {t('style.hookTtsEdgeLabel')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`segmented-btn${st.hookTtsProvider === 'elevenlabs' ? ' is-active' : ''}`}
+                        onClick={() => handleSwitchTtsProvider('elevenlabs')}
+                      >
+                        {t('style.hookTtsElevenLabsLabel')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label" htmlFor="st-tts-voice">
+                      {t('style.hookTtsVoice')}
+                    </label>
+                    <div className="input-group">
+                      <select
+                        id="st-tts-voice"
+                        className="select select-sm"
+                        value={st.hookTtsVoice}
+                        onChange={(e) => patchActiveStyle({ hookTtsVoice: e.target.value })}
+                      >
+                        {st.hookTtsProvider === 'edge' ? (
+                          <>
+                            {st.hookTtsVoice &&
+                              !EDGE_TTS_VOICES.some((v) => v.id === st.hookTtsVoice) && (
+                                <option value={st.hookTtsVoice}>{st.hookTtsVoice}</option>
+                              )}
+                            {EDGE_TTS_VOICES.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.name}
+                              </option>
+                            ))}
+                          </>
+                        ) : (
+                          <>
+                            {elevenVoices.length === 0 && (
+                              <option value="">{t('style.hookTtsSelectVoicePh')}</option>
+                            )}
+                            {st.hookTtsVoice &&
+                              !elevenVoices.some((v) => v.id === st.hookTtsVoice) && (
+                                <option value={st.hookTtsVoice}>{st.hookTtsVoice}</option>
+                              )}
+                            {elevenVoices.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.name}
+                                {v.locale ? ` (${v.locale})` : ''}
+                              </option>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                      {st.hookTtsProvider === 'elevenlabs' && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm btn-pill shrink-0"
+                          disabled={loadingVoices}
+                          onClick={() => void refreshElevenVoices(false)}
+                        >
+                          <RefreshCw
+                            size={12}
+                            className={loadingVoices ? 'animate-spin' : undefined}
+                          />
+                          {t('style.hookTtsRefreshVoices')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {st.hookTtsProvider === 'elevenlabs' && !runtime.hasElevenLabsKey && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 rounded-md border border-[var(--border)] bg-[var(--surface)]">
+                      <span className="muted" style={{ fontSize: 11.5 }}>
+                        {t('style.hookTtsNoKeyHint')}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm btn-pill shrink-0"
+                        onClick={() => navigate('settings', 'ai')}
+                      >
+                        <KeyRound size={12} />
+                        {t('style.hookTtsConfigureKeyBtn')}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="options-grid-2">
+                    <div className="field">
+                      <div className="field-label">
+                        <span>{t('style.hookTtsRate')}</span>
+                        <span className="mono">{(st.hookTtsRate / 100).toFixed(2)}x</span>
+                      </div>
+                      <input
+                        type="range"
+                        className="slider"
+                        min={75}
+                        max={135}
+                        step={5}
+                        value={st.hookTtsRate}
+                        onChange={(e) => patchActiveStyle({ hookTtsRate: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="field">
+                      <div className="field-label">
+                        <span>{t('style.hookTtsVolume')}</span>
+                        <span className="mono">{st.hookTtsVolume}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        className="slider"
+                        min={50}
+                        max={150}
+                        step={5}
+                        value={st.hookTtsVolume}
+                        onChange={(e) => patchActiveStyle({ hookTtsVolume: Number(e.target.value) })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-pill"
+                      disabled={loadingTtsPreview}
+                      onClick={() => void handlePreviewTts()}
+                    >
+                      {loadingTtsPreview ? (
+                        <RefreshCw size={12} className="animate-spin" />
+                      ) : (
+                        <Play size={12} />
+                      )}
+                      {loadingTtsPreview
+                        ? t('style.hookTtsGeneratingBtn')
+                        : previewAudioMode === 'tts'
+                        ? t('style.hookSfxPlaying')
+                        : t('style.hookTtsPreviewBtn')}
+                    </button>
+                  </div>
+                  <p className="subtle m-0" style={{ fontSize: 11, lineHeight: 1.45 }}>
+                    {t('style.hookTtsFreezeNote')}
+                  </p>
+                </div>
                 <div className="options-grid-2">
                   <div className="field">
                     <label className="field-label" htmlFor="st-wm-txt">
@@ -1516,47 +2097,7 @@ export function StyleScreen() {
                   </label>
                 </div>
 
-                <div className="card-sub flex flex-col gap-2">
-                  <div className="field">
-                    <label className="field-label" htmlFor="st-sfx">
-                      {t('style.sfxTitle')}
-                    </label>
-                    <div className="input-group">
-                      <input
-                        id="st-sfx"
-                        className="input input-sm mono"
-                        placeholder={t('style.sfxPlaceholder')}
-                        value={st.sfxName}
-                        onChange={(e) => patchActiveStyle({ sfxName: e.target.value })}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm btn-pill"
-                        onClick={async () => {
-                          const picked = await studioApi.pickAudioFile();
-                          if (picked) patchActiveStyle({ sfxName: picked });
-                        }}
-                      >
-                        <FolderOpen size={13} />
-                        {t('render.browse')}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="field">
-                    <div className="field-label">
-                      <span>{t('style.sfxVol')}</span>
-                      <span className="mono">{st.sfxVolume}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      className="slider"
-                      min={0}
-                      max={100}
-                      value={st.sfxVolume}
-                      onChange={(e) => patchActiveStyle({ sfxVolume: Number(e.target.value) })}
-                    />
-                  </div>
-                </div>
+                {renderHookSfxCard('audio')}
 
                 <div className="field">
                   <div className="field-label">
@@ -1595,7 +2136,7 @@ export function StyleScreen() {
             </label>
           </div>
 
-          <div className={`preview-device-frame${frameCls}`}>
+          <div ref={previewFrameRef} className={`preview-device-frame${frameCls}`}>
             {proxyVideoUrl || srcImg ? (
               <>
                 {effectiveMode === 'center_blur' && renderSecondaryMedia('preview-video-bg', '50% 50%')}
@@ -1670,7 +2211,46 @@ export function StyleScreen() {
             )}
 
             {activeClip && activeHookStyleId !== 'none' && (
-              <div className="preview-hook-banner" style={{ opacity: hookVisible ? 1 : 0 }}>
+              <div
+                className={`preview-hook-banner${draggingHook ? ' is-dragging' : ''}`}
+                style={{
+                  opacity: hookVisible ? 1 : 0,
+                  pointerEvents: hookVisible ? undefined : 'none',
+                  left: `${st.hookPosX}%`,
+                  top: `${st.hookPosY}%`,
+                  transform: `translate(-50%, 0) scale(${st.hookScale / 100})`,
+                  transformOrigin: 'top center'
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => {
+                  if (!hookVisible || !previewFrameRef.current) return;
+                  e.stopPropagation();
+                  e.preventDefault();
+                  const rect = previewFrameRef.current.getBoundingClientRect();
+                  if (rect.width <= 0 || rect.height <= 0) return;
+                  const anchorX = rect.left + (st.hookPosX / 100) * rect.width;
+                  const anchorY = rect.top + (st.hookPosY / 100) * rect.height;
+                  hookDragRef.current = {
+                    pointerId: e.pointerId,
+                    offsetX: e.clientX - anchorX,
+                    offsetY: e.clientY - anchorY
+                  };
+                  suppressVideoClickRef.current = true;
+                  setDraggingHook(true);
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  const drag = hookDragRef.current;
+                  if (!drag || drag.pointerId !== e.pointerId || !previewFrameRef.current) return;
+                  const rect = previewFrameRef.current.getBoundingClientRect();
+                  if (rect.width <= 0 || rect.height <= 0) return;
+                  const rawX = ((e.clientX - drag.offsetX - rect.left) / rect.width) * 100;
+                  const rawY = ((e.clientY - drag.offsetY - rect.top) / rect.height) * 100;
+                  patchActiveStyle(clampHookPreviewPosition(rawX, rawY));
+                }}
+                onPointerUp={(e) => finishHookDrag(e.currentTarget, e.pointerId, true)}
+                onPointerCancel={(e) => finishHookDrag(e.currentTarget, e.pointerId, false)}
+              >
                 {renderHookBannerContent(hookBannerText, activeHookStyleId, st.hookAccentColor, false)}
               </div>
             )}

@@ -2,13 +2,21 @@ import { Check, Plus, Save, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   CAPTION_PRESETS,
+  HOOK_SFX_PRESETS,
   HOOK_STYLE_PRESETS,
   normalizeCaptionPresetId,
   normalizeHookStyleId
 } from '@/lib/defaults';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
-import type { AspectRatio, BrandKit, CaptionPresetId, HookStyleId, ReframeMode } from '@/types/domain';
+import type {
+  AspectRatio,
+  BrandKit,
+  CaptionPresetId,
+  HookSfxPresetId,
+  HookStyleId,
+  ReframeMode
+} from '@/types/domain';
 
 export function BrandKitScreen() {
   const { t } = useTranslation();
@@ -109,8 +117,22 @@ export function BrandKitScreen() {
                       )}
                     </div>
                     <div className="muted mt-1" style={{ fontSize: 11.5 }}>
-                      {bk.ratio} · {pObj.name} · {bk.font}
+                      {bk.ratio} · {pObj.name} ({bk.captionSize ?? 76}px) · {bk.font}
                     </div>
+                    {((bk.hookSfxPreset && bk.hookSfxPreset !== 'none') || bk.hookTtsEnabled) && (
+                      <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                        {bk.hookSfxPreset && bk.hookSfxPreset !== 'none' && (
+                          <span className="badge" style={{ fontSize: 10, height: 18 }}>
+                            SFX: {bk.hookSfxPreset}
+                          </span>
+                        )}
+                        {bk.hookTtsEnabled && (
+                          <span className="badge badge-accent" style={{ fontSize: 10, height: 18 }}>
+                            TTS: {bk.hookTtsProvider === 'elevenlabs' ? 'ElevenLabs' : 'Edge'}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </button>
               );
@@ -223,6 +245,21 @@ export function BrandKitScreen() {
                 />
               </div>
               <div className="field">
+                <div className="field-label">
+                  <span>{t('brand.fieldCaptionSize')}</span>
+                  <span className="mono">{active.captionSize ?? 76}px</span>
+                </div>
+                <input
+                  type="range"
+                  className="slider"
+                  min={40}
+                  max={110}
+                  step={2}
+                  value={active.captionSize ?? 76}
+                  onChange={(e) => updateBrandKit(active.id, { captionSize: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
                 <span className="field-label">{t('brand.fieldRatio')}</span>
                 <select
                   className="select"
@@ -279,13 +316,58 @@ export function BrandKitScreen() {
                 />
               </div>
               <div className="field">
-                <span className="field-label">{t('brand.fieldSfx')}</span>
-                <input
-                  className="input"
-                  placeholder={t('style.sfxPlaceholder')}
-                  value={active.sfx}
-                  onChange={(e) => updateBrandKit(active.id, { sfx: e.target.value })}
-                />
+                <span className="field-label">{t('brand.fieldHookSfxPreset')}</span>
+                <select
+                  className="select"
+                  value={active.hookSfxPreset ?? (active.sfx?.trim() ? 'custom' : 'none')}
+                  onChange={(e) =>
+                    updateBrandKit(active.id, {
+                      hookSfxPreset: e.target.value as HookSfxPresetId
+                    })
+                  }
+                >
+                  {HOOK_SFX_PRESETS.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {t(`style.hookSfxPresets.${s.id}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {(active.hookSfxPreset === 'custom' ||
+                (!active.hookSfxPreset && Boolean(active.sfx?.trim()))) && (
+                <div className="field">
+                  <span className="field-label">{t('brand.fieldSfx')}</span>
+                  <input
+                    className="input"
+                    placeholder={t('style.sfxPlaceholder')}
+                    value={active.sfx}
+                    onChange={(e) =>
+                      updateBrandKit(active.id, {
+                        sfx: e.target.value,
+                        hookSfxPreset: e.target.value.trim() ? 'custom' : 'none'
+                      })
+                    }
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="card-sub options-grid-2" style={{ fontSize: 12 }}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="muted">{t('brand.fieldHookTransform')}</span>
+                <span className="mono font-semibold">
+                  {active.hookScale ?? 100}% · X {active.hookPosX ?? 50}% · Y {active.hookPosY ?? 8}%
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="muted">{t('brand.fieldHookTts')}</span>
+                <span className="font-semibold">
+                  {active.hookTtsEnabled
+                    ? `${active.hookTtsProvider === 'elevenlabs' ? 'ElevenLabs' : 'Edge'} · ${
+                        active.hookTtsVoice || 'Default'
+                      } (${((active.hookTtsRate ?? 105) / 100).toFixed(2)}x)`
+                    : t('brand.hookTtsOff')}
+                </span>
               </div>
             </div>
 

@@ -10,6 +10,11 @@ import {
 } from '@/lib/defaults';
 import { enLocale } from '@/i18n/locales/en';
 import { idLocale } from '@/i18n/locales/id';
+import {
+  StyleScreen,
+  clampHookPreviewPosition,
+  computePreviewCaptionPx
+} from '@/screens/StyleScreen';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 import type { ClipItem, Highlight, SubtitleTrack } from '@/types/domain';
@@ -863,5 +868,63 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(idLocale.render.encoderChoiceLabel).toBeTruthy();
     expect(enLocale.render.autoShort).toBeTruthy();
     expect(idLocale.render.autoShort).toBeTruthy();
+  });
+
+  it('scales caption preview linearly across 40..110 without 22px cap or 64 sentinel and clamps hook preview coordinates', () => {
+    expect(typeof StyleScreen).toBe('function');
+
+    const px40 = computePreviewCaptionPx(40, '9:16');
+    const px64 = computePreviewCaptionPx(64, '9:16');
+    const px76 = computePreviewCaptionPx(76, '9:16');
+    const px110 = computePreviewCaptionPx(110, '9:16');
+    expect(px40).toBeLessThan(px64);
+    expect(px64).toBeLessThan(px76);
+    expect(px76).toBeLessThan(px110);
+    expect(px110).toBeGreaterThan(22);
+
+    expect(computePreviewCaptionPx(40, '16:9')).toBeLessThan(
+      computePreviewCaptionPx(64, '16:9')
+    );
+    expect(computePreviewCaptionPx(64, '16:9')).toBeLessThan(
+      computePreviewCaptionPx(110, '16:9')
+    );
+
+    expect(clampHookPreviewPosition(-5, 0)).toEqual({ hookPosX: 10, hookPosY: 4 });
+    expect(clampHookPreviewPosition(120, 99)).toEqual({ hookPosX: 90, hookPosY: 85 });
+    expect(clampHookPreviewPosition(50, 8)).toEqual({ hookPosX: 50, hookPosY: 8 });
+
+    const styleSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/StyleScreen.tsx'),
+      'utf8'
+    );
+    expect(styleSrc).not.toContain('captionSize !== 64');
+    expect(styleSrc).toContain('computePreviewCaptionPx');
+    expect(styleSrc).toContain('clampHookPreviewPosition');
+    expect(styleSrc).toContain('HOOK_SFX_PRESETS');
+    expect(styleSrc).toContain('EDGE_TTS_VOICES');
+    expect(styleSrc).toContain('previewHookTts');
+    expect(styleSrc).toContain('listTtsVoices');
+    expect(styleSrc).toContain('setPointerCapture');
+
+    const settingsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+    expect(settingsSrc).toContain("saveSecretKey('elevenlabs_api_key'");
+    expect(settingsSrc).toContain('hasElevenLabsKey');
+    expect(settingsSrc).toMatch(/listTtsVoices\(\s*'elevenlabs'/);
+
+    const brandSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/BrandKitScreen.tsx'),
+      'utf8'
+    );
+    expect(brandSrc).toContain('captionSize');
+    expect(brandSrc).toContain('hookSfxPreset');
+    expect(brandSrc).toContain('hookTtsEnabled');
+
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/studio.css'), 'utf8');
+    expect(css).toMatch(/\.preview-hook-banner\s*\{[^}]*max-width:\s*86%;/s);
+    expect(css).toMatch(/\.preview-hook-banner\s*\{[^}]*pointer-events:\s*auto;/s);
+    expect(css).toMatch(/\.preview-hook-banner\.is-dragging\s*\{[^}]*cursor:\s*grabbing;/s);
   });
 });
