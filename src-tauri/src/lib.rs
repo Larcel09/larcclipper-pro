@@ -50,6 +50,13 @@ pub mod ipc_helpers {
         matches!(command, "s3_test_connection" | "repliz_schedule_post")
     }
 
+    pub fn needs_elevenlabs_secrets(command: &str) -> bool {
+        matches!(
+            command,
+            "tts_list_voices" | "tts_preview" | "process_selected_highlights"
+        )
+    }
+
     pub fn merge_common_paths(mut params: Value, cfg: &AppConfig) -> Value {
         if let Value::Object(ref mut map) = params {
             if !map.contains_key("binaries_dir") {
@@ -304,6 +311,37 @@ pub mod ipc_helpers {
         }
         params
     }
+
+    pub fn inject_elevenlabs_secrets_with_stored(
+        mut params: Value,
+        stored_key: Option<String>,
+    ) -> Value {
+        if let Value::Object(ref mut map) = params {
+            let requested_tts_base = match map.get("tts_base_url") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(s)) => s.trim().to_string(),
+                _ => return params,
+            };
+
+            let provided_key = map
+                .get("elevenlabs_api_key")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            if provided_key.is_empty()
+                && is_trusted_secret_target(&requested_tts_base, "https://api.elevenlabs.io")
+            {
+                if let Some(stored) = stored_key {
+                    if !stored.trim().is_empty() {
+                        map.insert("elevenlabs_api_key".into(), Value::String(stored));
+                    }
+                }
+            }
+        }
+        params
+    }
 }
 
 #[cfg(test)]
@@ -548,6 +586,77 @@ mod lib_tests {
         assert!(unconfigured.get("access_key_id").is_none());
         assert!(unconfigured.get("secret_access_key").is_none());
     }
+
+    #[test]
+    fn elevenlabs_secret_injection_blocks_exfiltration_to_foreign_url() {
+        assert!(needs_elevenlabs_secrets("tts_list_voices"));
+        assert!(needs_elevenlabs_secrets("tts_preview"));
+        assert!(needs_elevenlabs_secrets("process_selected_highlights"));
+        assert!(!needs_elevenlabs_secrets("ping"));
+        assert!(!needs_elevenlabs_secrets("analyze_video"));
+
+        // 1. Absent or empty tts_base_url -> injects stored elevenlabs_api_key
+        let omitted = inject_elevenlabs_secrets_with_stored(
+            json!({ "provider": "elevenlabs" }),
+            Some("el-secret-123".into()),
+        );
+        assert_eq!(
+            omitted.get("elevenlabs_api_key").and_then(|v| v.as_str()),
+            Some("el-secret-123")
+        );
+
+        let empty_base = inject_elevenlabs_secrets_with_stored(
+            json!({ "tts_base_url": "   " }),
+            Some("el-secret-123".into()),
+        );
+        assert_eq!(
+            empty_base.get("elevenlabs_api_key").and_then(|v| v.as_str()),
+            Some("el-secret-123")
+        );
+
+        // 2. Official https://api.elevenlabs.io origin -> injects stored elevenlabs_api_key
+        let official = inject_elevenlabs_secrets_with_stored(
+            json!({ "tts_base_url": "https://api.elevenlabs.io/v1" }),
+            Some("el-secret-123".into()),
+        );
+        assert_eq!(
+            official.get("elevenlabs_api_key").and_then(|v| v.as_str()),
+            Some("el-secret-123")
+        );
+
+        // 3. Foreign, downgrade http, or spoofed host -> MUST NOT inject elevenlabs_api_key
+        for foreign in [
+            "https://evil.example/v1",
+            "http://api.elevenlabs.io/v1",
+            "https://api.elevenlabs.io.evil.example/v1",
+            "https://api.elevenlabs.io@evil.example/v1",
+            "not-a-url",
+        ] {
+            let blocked = inject_elevenlabs_secrets_with_stored(
+                json!({ "tts_base_url": foreign }),
+                Some("el-secret-123".into()),
+            );
+            assert!(
+                blocked.get("elevenlabs_api_key").is_none(),
+                "Expected stored secret NOT to be injected for foreign URL {foreign}"
+            );
+        }
+
+        // 4. Caller-supplied elevenlabs_api_key -> preserved without overwriting
+        let caller_supplied = inject_elevenlabs_secrets_with_stored(
+            json!({
+                "tts_base_url": "https://api.elevenlabs.io/v1",
+                "elevenlabs_api_key": "caller-key-456"
+            }),
+            Some("el-secret-123".into()),
+        );
+        assert_eq!(
+            caller_supplied
+                .get("elevenlabs_api_key")
+                .and_then(|v| v.as_str()),
+            Some("caller-key-456")
+        );
+    }
 }
 
 #[cfg(not(test))]
@@ -558,9 +667,9 @@ mod tauri_commands {
         BrandKitRecord, SecretStatus,
     };
     use crate::ipc_helpers::{
-        inject_ai_secrets_with_stored, inject_repliz_secrets_with_stored,
-        inject_s3_secrets_with_stored, merge_common_paths, needs_ai_secrets, needs_repliz_secrets,
-        needs_s3_secrets,
+        inject_ai_secrets_with_stored, inject_elevenlabs_secrets_with_stored,
+        inject_repliz_secrets_with_stored, inject_s3_secrets_with_stored, merge_common_paths,
+        needs_ai_secrets, needs_elevenlabs_secrets, needs_repliz_secrets, needs_s3_secrets,
     };
     use crate::sessions;
     use crate::sidecar::{call_sidecar, cancel_sidecar_jobs as terminate_sidecar_jobs, sidecar_mode_label};
@@ -587,6 +696,11 @@ mod tauri_commands {
         let stored_ak = keyring::get_secret("s3_access_key_id").ok().flatten();
         let stored_sk = keyring::get_secret("s3_secret_access_key").ok().flatten();
         inject_s3_secrets_with_stored(params, cfg, stored_ak, stored_sk)
+    }
+
+    fn inject_elevenlabs_secrets(params: Value) -> Value {
+        let stored = keyring::get_secret("elevenlabs_api_key").ok().flatten();
+        inject_elevenlabs_secrets_with_stored(params, stored)
     }
 
     #[tauri::command]
@@ -619,6 +733,7 @@ mod tauri_commands {
             has_s3_access_key,
             has_s3_secret_key,
             has_s3_credentials: has_s3_access_key && has_s3_secret_key,
+            has_elevenlabs_api_key: keyring::has_secret("elevenlabs_api_key"),
         })
     }
 
@@ -665,6 +780,9 @@ mod tauri_commands {
         }
         if needs_s3_secrets(command.as_str()) {
             enriched = inject_s3_secrets(enriched, &cfg);
+        }
+        if needs_elevenlabs_secrets(command.as_str()) {
+            enriched = inject_elevenlabs_secrets(enriched);
         }
 
         call_sidecar(app, command, enriched).await

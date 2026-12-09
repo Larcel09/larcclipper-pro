@@ -21,6 +21,7 @@ hiddenimports = [
     "larcclipper_core.caption_generator",
     "larcclipper_core.fonts",
     "larcclipper_core.sfx",
+    "larcclipper_core.tts_generator",
     "larcclipper_core.watermark",
     "larcclipper_core.session",
     "larcclipper_core.repliz",
@@ -35,6 +36,7 @@ hiddenimports = [
     "PIL.ImageDraw",
     "PIL.ImageFont",
     "openai",
+    "edge_tts",
     "requests",
     "certifi",
 ]
@@ -46,6 +48,7 @@ for pkg in ("cv2", "certifi"):
     hiddenimports += h
 
 datas += collect_data_files("openai")
+datas += collect_data_files("edge_tts")
 _bundled_fonts_dir = ROOT / "assets" / "fonts"
 if _bundled_fonts_dir.is_dir():
     datas.append((str(_bundled_fonts_dir), "assets/fonts"))
@@ -57,6 +60,8 @@ hiddenimports += collect_submodules("openai")
 hiddenimports += collect_submodules("httpx")
 hiddenimports += collect_submodules("httpcore")
 hiddenimports += collect_submodules("pydantic")
+hiddenimports += collect_submodules("edge_tts")
+hiddenimports += collect_submodules("aiohttp")
 
 excludes = [
     "tkinter",

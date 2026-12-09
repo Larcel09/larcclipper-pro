@@ -479,6 +479,7 @@ pub struct SecretStatus {
     pub has_s3_access_key: bool,
     pub has_s3_secret_key: bool,
     pub has_s3_credentials: bool,
+    pub has_elevenlabs_api_key: bool,
 }
 
 #[cfg(test)]

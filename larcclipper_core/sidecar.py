@@ -457,6 +457,33 @@ def dispatch_command(
 
         return {"sfx": sfx.list_bundled_sfx()}
 
+    if cmd == "tts_list_voices":
+        from . import tts_generator
+
+        provider = str(p.get("provider") or "edge").strip().lower()
+        voices = tts_generator.list_tts_voices(
+            provider,
+            elevenlabs_api_key=p.get("elevenlabs_api_key"),
+        )
+        return {"provider": provider, "voices": voices}
+
+    if cmd == "tts_preview":
+        from . import tts_generator
+
+        raw_rate = p.get("rate_pct") if p.get("rate_pct") is not None else p.get("rate")
+        rate_pct = (
+            int(round(float(raw_rate)))
+            if raw_rate is not None and str(raw_rate).strip() != ""
+            else 105
+        )
+        return tts_generator.preview_hook_tts(
+            text=str(p.get("text") or ""),
+            provider=str(p.get("provider") or "edge").strip().lower(),
+            voice=str(p.get("voice") or ""),
+            rate_pct=rate_pct,
+            elevenlabs_api_key=p.get("elevenlabs_api_key"),
+        )
+
     if cmd == "list_clips":
         return {"clips": session.list_all_clips(p.get("sessions_dir") or None)}
 
@@ -523,6 +550,7 @@ def dispatch_command(
             "numpy": "numpy",
             "pil": "PIL.Image",
             "openai": "openai",
+            "edge_tts": "edge_tts",
         }
         modules: Dict[str, bool] = {}
         errors: Dict[str, str] = {}

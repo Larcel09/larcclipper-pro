@@ -5,6 +5,7 @@ const ALLOWED_SECRET_KEYS: &[&str] = &[
     "repliz_secret_key",
     "s3_access_key_id",
     "s3_secret_access_key",
+    "elevenlabs_api_key",
 ];
 
 pub fn is_allowed_secret_key(key: &str) -> bool {
@@ -52,6 +53,7 @@ mod tests {
         assert!(is_allowed_secret_key("repliz_secret_key"));
         assert!(is_allowed_secret_key("s3_access_key_id"));
         assert!(is_allowed_secret_key("s3_secret_access_key"));
+        assert!(is_allowed_secret_key("elevenlabs_api_key"));
         assert!(!is_allowed_secret_key("arbitrary_key"));
         assert!(set_secret("arbitrary_key", "val").is_err());
         assert!(get_secret("arbitrary_key").is_err());
