@@ -482,6 +482,7 @@ export const idLocale = {
     elevenLabsKeyLabel: 'API Key ElevenLabs',
     elevenLabsKeyPh: 'Masukkan API Key ElevenLabs (xi-api-key)...',
     elevenLabsSaveBtn: 'Simpan Kunci',
+    elevenLabsRemoveBtn: 'Hapus Kunci',
     elevenLabsTestBtn: 'Tes & Muat Suara',
     elevenLabsKeySaved: 'API key ElevenLabs tersimpan aman di OS Keyring.',
     elevenLabsKeyRemoved: 'API key ElevenLabs dihapus dari OS Keyring.',

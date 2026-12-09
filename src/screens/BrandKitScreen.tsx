@@ -344,7 +344,7 @@ export function BrandKitScreen() {
                     onChange={(e) =>
                       updateBrandKit(active.id, {
                         sfx: e.target.value,
-                        hookSfxPreset: e.target.value.trim() ? 'custom' : 'none'
+                        hookSfxPreset: 'custom'
                       })
                     }
                   />

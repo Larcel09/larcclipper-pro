@@ -68,6 +68,7 @@ export function SettingsScreen() {
   const [aiKeyInput, setAiKeyInput] = useState(onboarding.apiKey);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [elevenKeyInput, setElevenKeyInput] = useState('');
+  const [savingElevenKey, setSavingElevenKey] = useState(false);
   const [testingEleven, setTestingEleven] = useState(false);
 
   const persistElevenLabsKey = async (key: string) => {
@@ -76,7 +77,7 @@ export function SettingsScreen() {
     setRuntimeSnapshot({
       hasElevenLabsKey: Boolean(status?.has_elevenlabs_api_key)
     });
-    if (key) setElevenKeyInput('');
+    setElevenKeyInput('');
   };
   const [replizAk, setReplizAk] = useState('');
   const [replizSk, setReplizSk] = useState('');
@@ -506,29 +507,55 @@ export function SettingsScreen() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-pill"
+                    disabled={savingElevenKey || !elevenKeyInput.trim()}
                     onClick={async () => {
                       const trimmed = elevenKeyInput.trim();
-                      if (!trimmed && runtime.hasElevenLabsKey) {
-                        pushToast(t('settings.keyStoredBadge'), 'info');
+                      if (!trimmed) {
+                        if (runtime.hasElevenLabsKey) {
+                          pushToast(t('settings.keyStoredBadge'), 'info');
+                        }
                         return;
                       }
+                      setSavingElevenKey(true);
                       try {
                         await persistElevenLabsKey(trimmed);
-                        pushToast(
-                          trimmed ? t('settings.elevenLabsKeySaved') : t('settings.elevenLabsKeyRemoved'),
-                          trimmed ? 'success' : 'info'
-                        );
+                        pushToast(t('settings.elevenLabsKeySaved'), 'success');
                       } catch (err) {
                         pushToast(err instanceof Error ? err.message : String(err), 'danger');
+                      } finally {
+                        setSavingElevenKey(false);
                       }
                     }}
                   >
                     {t('settings.elevenLabsSaveBtn')}
                   </button>
+                  {runtime.hasElevenLabsKey && (
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm btn-pill"
+                      disabled={savingElevenKey || testingEleven}
+                      onClick={async () => {
+                        setSavingElevenKey(true);
+                        try {
+                          await persistElevenLabsKey('');
+                          setElevenKeyInput('');
+                          setRuntimeSnapshot({ hasElevenLabsKey: false });
+                          pushToast(t('settings.elevenLabsKeyRemoved'), 'info');
+                        } catch (err) {
+                          pushToast(err instanceof Error ? err.message : String(err), 'danger');
+                        } finally {
+                          setSavingElevenKey(false);
+                        }
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      {t('settings.elevenLabsRemoveBtn')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-primary btn-pill"
-                    disabled={testingEleven}
+                    disabled={testingEleven || savingElevenKey}
                     onClick={async () => {
                       setTestingEleven(true);
                       try {

@@ -168,7 +168,7 @@ def _format_elevenlabs_http_error(status_code: int, body: str, api_key: str) -> 
             "ElevenLabs quota or rate limit exceeded (HTTP 429). "
             "Please try again later or check your ElevenLabs usage limits."
         )
-    safe_body = _redact_secret((body or "").strip()[:240], api_key)
+    safe_body = _redact_secret((body or "").strip(), api_key)[:240]
     if safe_body:
         return f"ElevenLabs TTS request failed (HTTP {status_code}): {safe_body}"
     return f"ElevenLabs TTS request failed (HTTP {status_code})."

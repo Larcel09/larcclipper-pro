@@ -946,11 +946,9 @@ export function StyleScreen() {
   };
 
   const handlePreviewTts = async () => {
-    const ttsText =
-      hookBannerText.trim() ||
-      activeClip?.hook_text?.trim() ||
-      activeClip?.title?.trim() ||
-      t('style.hookTtsSampleText');
+    const baseHook = activeClip?.hook_text?.trim() || activeClip?.title?.trim() || '';
+    const fullHook = baseHook ? `${st.hookPrefix}${baseHook}${st.hookSuffix}`.trim() : '';
+    const ttsText = fullHook || t('style.hookTtsSampleText');
     const provider = st.hookTtsProvider;
     const voice = st.hookTtsVoice;
     const ratePct = st.hookTtsRate;
@@ -2315,6 +2313,7 @@ export function StyleScreen() {
                 }}
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
                   if (!hookVisible || !previewFrameRef.current) return;
                   e.stopPropagation();
                   e.preventDefault();

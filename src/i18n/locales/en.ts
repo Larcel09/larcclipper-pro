@@ -482,6 +482,7 @@ export const enLocale = {
     elevenLabsKeyLabel: 'ElevenLabs API Key',
     elevenLabsKeyPh: 'Enter ElevenLabs API Key (xi-api-key)...',
     elevenLabsSaveBtn: 'Save Key',
+    elevenLabsRemoveBtn: 'Remove Key',
     elevenLabsTestBtn: 'Test & Load Voices',
     elevenLabsKeySaved: 'ElevenLabs API key saved securely in OS Keyring.',
     elevenLabsKeyRemoved: 'ElevenLabs API key removed from OS Keyring.',

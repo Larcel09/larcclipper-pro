@@ -1044,4 +1044,39 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     ctrl.stop(true);
     expect(pauseCalls.length).toBeGreaterThan(0);
   });
+
+  it('uses full untrimmed hook text for TTS preview, guards non-primary banner drag, keeps BrandKit custom SFX open, and supports explicit ElevenLabs key removal', () => {
+    const styleSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/StyleScreen.tsx'),
+      'utf8'
+    );
+    const previewTtsMatch = styleSrc.match(
+      /const handlePreviewTts = async \(\) => \{([\s\S]*?)\n  \};/
+    );
+    expect(previewTtsMatch).toBeTruthy();
+    const previewTtsBody = previewTtsMatch![1];
+    expect(previewTtsBody).toContain('activeClip?.hook_text');
+    expect(previewTtsBody).toContain('st.hookPrefix');
+    expect(previewTtsBody).toContain('st.hookSuffix');
+    expect(previewTtsBody).not.toContain('hookBannerText');
+    expect(previewTtsBody).not.toContain('shortWords');
+    expect(styleSrc).toContain("if (e.pointerType === 'mouse' && e.button !== 0) return;");
+
+    const brandSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/BrandKitScreen.tsx'),
+      'utf8'
+    );
+    expect(brandSrc).toMatch(/sfx:\s*e\.target\.value,\s*hookSfxPreset:\s*'custom'/);
+    expect(brandSrc).not.toContain("hookSfxPreset: e.target.value.trim() ? 'custom' : 'none'");
+
+    const settingsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+    expect(settingsSrc).toContain('disabled={savingElevenKey || !elevenKeyInput.trim()}');
+    expect(settingsSrc).toContain("t('settings.elevenLabsRemoveBtn')");
+    expect(settingsSrc).toContain("await persistElevenLabsKey('')");
+    expect(enLocale.settings.elevenLabsRemoveBtn).toBeTruthy();
+    expect(idLocale.settings.elevenLabsRemoveBtn).toBeTruthy();
+  });
 });

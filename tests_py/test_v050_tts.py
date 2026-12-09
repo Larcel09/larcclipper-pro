@@ -184,6 +184,32 @@ def test_synthesize_elevenlabs_calls_official_endpoint_and_errors_without_key(
     assert secret_key not in str(net_exc.value)
 
 
+def test_elevenlabs_http_500_redacts_api_key_straddling_slice_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret_key = "sk_straddle_secret_9876543210"
+    err_resp = mock.MagicMock()
+    err_resp.status_code = 500
+    err_resp.content = b""
+    err_resp.text = ("A" * 232) + secret_key + " trailing error details"
+    monkeypatch.setattr(tts_generator.requests, "post", lambda *a, **kw: err_resp)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        tts_generator.synthesize_hook_tts(
+            "Boundary redaction test",
+            tmp_path / "err_500.mp3",
+            provider="elevenlabs",
+            voice="voice_abc",
+            elevenlabs_api_key=secret_key,
+        )
+
+    msg = str(exc_info.value)
+    assert "HTTP 500" in msg
+    assert secret_key not in msg
+    for prefix_len in range(4, len(secret_key) + 1):
+        assert secret_key[:prefix_len] not in msg
+
+
 def test_list_tts_voices_elevenlabs_and_error_sanitization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
