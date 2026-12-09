@@ -938,7 +938,6 @@ html.theme-transitioning *::after {
 
   /* 5. RENDER, PROJECTS, CALENDAR, BRAND KIT, SETTINGS, ONBOARDING */
   .render-grid { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-  .encoder-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .projects-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
   .project-card { display: flex; flex-direction: column; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface); overflow: hidden; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
   .project-card:hover { border-color: var(--border-strong); transform: translateY(-2px); }

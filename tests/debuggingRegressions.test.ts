@@ -848,4 +848,20 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(css).toMatch(/@media\s*\(max-width:\s*1080px\)\s*\{[^}]*--pill-header-height:\s*64px;/s);
     expect(css).toMatch(/\.onboarding-wrap\s*\{[^}]*calc\(100vh\s*-\s*var\(--pill-header-height\)\s*-\s*52px\)/);
   });
+
+  it('uses simplified switch-row GPU acceleration UI on RenderScreen matching Settings card without cramped encoder-grid', () => {
+    const renderSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/RenderScreen.tsx'),
+      'utf8'
+    );
+    expect(renderSrc).not.toContain('className="encoder-grid"');
+    expect(renderSrc).toContain('className="switch-row card-sub"');
+    expect(renderSrc).toContain('setGpuAccelerationEnabled');
+    expect(renderSrc).toContain('setEncoder');
+    expect(renderSrc.toLowerCase()).not.toContain('cuplik');
+    expect(enLocale.render.encoderChoiceLabel).toBeTruthy();
+    expect(idLocale.render.encoderChoiceLabel).toBeTruthy();
+    expect(enLocale.render.autoShort).toBeTruthy();
+    expect(idLocale.render.autoShort).toBeTruthy();
+  });
 });

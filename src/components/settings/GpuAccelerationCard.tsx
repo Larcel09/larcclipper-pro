@@ -7,6 +7,7 @@ import { useStudioStore } from '@/store/useStudioStore';
 export function GpuAccelerationCard() {
   const { t } = useTranslation();
   const gpuEnabled = useStudioStore((s) => s.gpuAccelerationEnabled);
+  const selectedEncoder = useStudioStore((s) => s.renderConfig.encoder);
   const gpuReport = useStudioStore((s) => s.runtime.gpuReport);
   const setGpuAccelerationEnabled = useStudioStore((s) => s.setGpuAccelerationEnabled);
   const setRuntimeSnapshot = useStudioStore((s) => s.setRuntimeSnapshot);
@@ -53,7 +54,10 @@ export function GpuAccelerationCard() {
   }, []);
 
   const hardwareReady = gpuReport?.hardwareReady ?? false;
-  const gpuOn = gpuEnabled && hardwareReady;
+  const gpuOn = gpuEnabled && selectedEncoder !== 'cpu' && hardwareReady;
+  const selectedHw = gpuReport?.encoders.find(
+    (e) => e.detected && e.id !== 'cpu' && e.id === selectedEncoder
+  );
 
   const handleToggle = async (next: boolean) => {
     setGpuAccelerationEnabled(next);
@@ -63,6 +67,8 @@ export function GpuAccelerationCard() {
 
   const statusBadgeText = detecting
     ? t('settings.gpu.detectingShort')
+    : gpuOn && selectedHw
+    ? selectedHw.name
     : gpuOn && gpuReport
     ? gpuReport.recommendedLabel
     : 'CPU (libx264)';
@@ -71,6 +77,10 @@ export function GpuAccelerationCard() {
     ? t('settings.gpu.detecting')
     : !gpuReport
     ? t('settings.gpu.notChecked')
+    : gpuOn && selectedHw
+    ? selectedHw.id === gpuReport.recommendedEncoderId
+      ? `${gpuReport.primaryGpu.name} · ${selectedHw.ffmpegCodec}`
+      : `${selectedHw.name} · ${selectedHw.ffmpegCodec}`
     : gpuOn
     ? `${gpuReport.primaryGpu.name} · ${gpuReport.recommendedCodec}`
     : hardwareReady
@@ -105,7 +115,7 @@ export function GpuAccelerationCard() {
 
       <label
         className="switch-row card-sub"
-        style={{ cursor: hardwareReady ? 'pointer' : 'not-allowed' }}
+        style={{ cursor: hardwareReady && !detecting ? 'pointer' : 'not-allowed' }}
       >
         <div className="flex flex-col gap-0.5 pr-3 min-w-0">
           <strong style={{ fontSize: 13 }}>{t('settings.gpu.toggleTitle')}</strong>

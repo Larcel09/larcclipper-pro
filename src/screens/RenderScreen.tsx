@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronUp, Download, Film, Folder, Layers, RefreshCw, Sparkles } from 'lucide-react';
+import { Check, ChevronUp, Cpu, Download, Film, Folder, Layers, RefreshCw, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { WizardHeader } from '@/components/layout/WizardHeader';
 import { fmtSec, sanitizeFilename } from '@/lib/format';
@@ -18,10 +18,12 @@ export function RenderScreen() {
   const styleOverrides = useStudioStore((s) => s.styleOverrides);
   const runtimeGpus = useStudioStore((s) => s.runtime.gpuEncoders);
   const runtimeGpuReport = useStudioStore((s) => s.runtime.gpuReport);
+  const gpuEnabled = useStudioStore((s) => s.gpuAccelerationEnabled);
   const highlights = useStudioStore((s) => s.highlights);
   const queue = useStudioStore((s) => s.queue);
   const setRenderMode = useStudioStore((s) => s.setRenderMode);
   const setEncoder = useStudioStore((s) => s.setEncoder);
+  const setGpuAccelerationEnabled = useStudioStore((s) => s.setGpuAccelerationEnabled);
   const patchRenderConfig = useStudioStore((s) => s.patchRenderConfig);
   const moveSelectedHighlightUp = useStudioStore((s) => s.moveSelectedHighlightUp);
   const launchBatchRender = useStudioStore((s) => s.launchBatchRender);
@@ -72,31 +74,47 @@ export function RenderScreen() {
   const selClips = highlights.filter((h) => h.selected);
   const totalSec = selClips.reduce((sum, h) => sum + (h.endSec - h.startSec), 0);
 
-  const validEncoderIds = new Set<EncoderId>(['auto', 'nvenc', 'amf', 'qsv', 'videotoolbox', 'cpu']);
-  const detectedEncoders: { id: EncoderId; name: string; sub: string; badge?: string }[] = detectingGpu
+  const validHardwareIds = new Set<EncoderId>(['nvenc', 'amf', 'qsv', 'videotoolbox']);
+  const hardwareReady = runtimeGpuReport?.hardwareReady ?? false;
+  const readyHardwareEncoders = detectingGpu
     ? []
-    : runtimeGpus
-        .filter((g) => validEncoderIds.has(g.id as EncoderId))
-        .map((g) => ({
-          id: g.id as EncoderId,
-          name: g.name,
-          sub: g.detail || g.ffmpegCodec,
-          badge: g.detected ? t('render.detected') : t('settings.gpu.unavailable')
-        }));
+    : runtimeGpus.filter((g) => g.detected && g.id !== 'cpu' && validHardwareIds.has(g.id as EncoderId));
+  const gpuOn = gpuEnabled && rc.encoder !== 'cpu' && hardwareReady;
+  const selectedHw = readyHardwareEncoders.find((g) => g.id === rc.encoder);
+  const effectiveEncoder: EncoderId = selectedHw ? (selectedHw.id as EncoderId) : 'auto';
 
-  const encoders: { id: EncoderId; name: string; sub: string; badge?: string }[] = [
-    {
-      id: 'auto',
-      name: t('render.autoDetect'),
-      sub: detectingGpu
-        ? t('settings.gpu.detectingShort')
-        : runtimeGpuReport?.hardwareReady
-        ? `${runtimeGpuReport.primaryGpu.name} (${runtimeGpuReport.recommendedCodec})`
-        : t('render.autoDetectSub'),
-      badge: !detectingGpu && runtimeGpuReport?.hardwareReady ? runtimeGpuReport.recommendedLabel : undefined
-    },
-    ...detectedEncoders
-  ];
+  const handleGpuToggle = (next: boolean) => {
+    setGpuAccelerationEnabled(next);
+    void studioApi.dbSetSetting('gpu_acceleration_enabled', next ? 'true' : 'false');
+    pushToast(next ? t('settings.gpu.enabledToast') : t('settings.gpu.disabledToast'), 'success');
+  };
+
+  const selectHardwareEncoder = (encoder: EncoderId) => {
+    setEncoder(encoder);
+    void studioApi.dbSetSetting('gpu_acceleration_enabled', encoder === 'cpu' ? 'false' : 'true');
+  };
+
+  const statusBadgeText = detectingGpu
+    ? t('settings.gpu.detectingShort')
+    : gpuOn && selectedHw
+    ? selectedHw.name
+    : gpuOn && runtimeGpuReport
+    ? runtimeGpuReport.recommendedLabel
+    : 'CPU (libx264)';
+
+  const summaryLine = detectingGpu
+    ? t('settings.gpu.detecting')
+    : !runtimeGpuReport
+    ? t('settings.gpu.notChecked')
+    : gpuOn && selectedHw
+    ? selectedHw.id === runtimeGpuReport.recommendedEncoderId
+      ? `${runtimeGpuReport.primaryGpu.name} · ${selectedHw.ffmpegCodec}`
+      : `${selectedHw.name} · ${selectedHw.ffmpegCodec}`
+    : gpuOn
+    ? `${runtimeGpuReport.primaryGpu.name} · ${runtimeGpuReport.recommendedCodec}`
+    : hardwareReady
+    ? t('settings.gpu.disabledLine')
+    : runtimeGpuReport.reason || t('settings.gpu.noGpu');
 
   const baseTitle = selClips[0] ? sanitizeFilename(selClips[0].title, 26) : 'Clip_1';
   const sampleFile = `${rc.filePrefix}${baseTitle}${rc.fileSuffix}.mp4`;
@@ -295,10 +313,21 @@ export function RenderScreen() {
 
             <div className="card flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h2 className="h3">{t('render.encoderTitle')}</h2>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Cpu size={16} className="shrink-0" style={{ color: 'var(--accent-text)' }} />
+                  <h2 className="h3 m-0">{t('render.encoderTitle')}</h2>
+                  <span
+                    className={`badge ${
+                      detectingGpu ? 'badge-accent' : gpuOn ? 'badge-success' : ''
+                    }`}
+                  >
+                    {statusBadgeText}
+                  </span>
+                </div>
+
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm btn-pill"
+                  className="btn btn-secondary btn-sm btn-pill shrink-0"
                   disabled={detectingGpu}
                   onClick={() => void runGpuRedetect(true)}
                 >
@@ -306,48 +335,57 @@ export function RenderScreen() {
                   {detectingGpu ? t('settings.gpu.detectingShort') : t('settings.gpu.redetectBtn')}
                 </button>
               </div>
-              <div className="encoder-grid">
-                {encoders.map((en) => {
-                  const on = rc.encoder === en.id;
-                  const isUnavailable = en.badge === t('settings.gpu.unavailable');
-                  return (
+
+              <label
+                className="switch-row card-sub"
+                style={{ cursor: hardwareReady && !detectingGpu ? 'pointer' : 'not-allowed' }}
+              >
+                <div className="flex flex-col gap-0.5 pr-3 min-w-0">
+                  <strong style={{ fontSize: 13 }}>{t('settings.gpu.toggleTitle')}</strong>
+                  <span className="muted truncate" style={{ fontSize: 12, lineHeight: 1.4 }} title={summaryLine}>
+                    {summaryLine}
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  className="switch-input"
+                  checked={gpuOn}
+                  disabled={!hardwareReady || detectingGpu}
+                  onChange={(e) => handleGpuToggle(e.target.checked)}
+                />
+                <span className="switch-track" />
+              </label>
+
+              {gpuOn && readyHardwareEncoders.length > 1 && (
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {t('render.encoderChoiceLabel')}
+                  </span>
+                  <div className="chip-row">
                     <button
-                      key={en.id}
                       type="button"
-                      className={`choice-card${on ? ' is-active' : ''}`}
-                      style={{ padding: '9px 11px' }}
-                      onClick={() => {
-                        setEncoder(en.id);
-                        void studioApi.dbSetSetting('gpu_acceleration_enabled', en.id === 'cpu' ? 'false' : 'true');
-                      }}
+                      className={`chip${effectiveEncoder === 'auto' ? ' is-active' : ''}`}
+                      style={{ height: 28, padding: '0 11px' }}
+                      onClick={() => selectHardwareEncoder('auto')}
                     >
-                      <span className="flex-1 min-w-0">
-                        <span className="flex items-center gap-2">
-                          <strong style={{ fontSize: 12.5 }}>{en.name}</strong>
-                          {en.badge && (
-                            <span
-                              className={`badge ${isUnavailable ? '' : 'badge-success'}`}
-                              style={{ height: 18, fontSize: 10 }}
-                            >
-                              {en.badge}
-                            </span>
-                          )}
-                        </span>
-                        <span className="muted block mt-0.5" style={{ fontSize: 11 }}>
-                          {en.sub}
-                        </span>
-                      </span>
+                      {t('render.autoShort')}
                     </button>
-                  );
-                })}
-              </div>
-              {!detectingGpu && detectedEncoders.length === 0 && (
-                <div className="subtle" style={{ fontSize: 11.5 }}>
-                  {t('render.encodersEmptyHint')}
+                    {readyHardwareEncoders.map((enc) => (
+                      <button
+                        key={enc.id}
+                        type="button"
+                        className={`chip${effectiveEncoder === enc.id ? ' is-active' : ''}`}
+                        style={{ height: 28, padding: '0 11px' }}
+                        onClick={() => selectHardwareEncoder(enc.id as EncoderId)}
+                      >
+                        {enc.name}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
-              <div className="field">
+              <div className="field mt-1">
                 <span className="field-label">{t('render.outputFolder')}</span>
                 <div className="input-group">
                   <input
