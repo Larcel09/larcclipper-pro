@@ -452,6 +452,11 @@ def dispatch_command(
 
         return {"fonts": fonts.list_bundled_fonts()}
 
+    if cmd == "list_sfx":
+        from . import sfx
+
+        return {"sfx": sfx.list_bundled_sfx()}
+
     if cmd == "list_clips":
         return {"clips": session.list_all_clips(p.get("sessions_dir") or None)}
 
@@ -510,7 +515,7 @@ def dispatch_command(
 
     if cmd == "self_check":
         import importlib
-        from . import fonts
+        from . import fonts, sfx
 
         checks = {
             "mediapipe_vision": "mediapipe.tasks.python.vision",
@@ -534,11 +539,19 @@ def dispatch_command(
             errors["bundled_fonts"] = (
                 f"Expected at least 5 bundled OFL fonts, found {bundled_fonts_count}"
             )
+        bundled_sfx = sfx.list_bundled_sfx()
+        bundled_sfx_count = len(bundled_sfx)
+        if bundled_sfx_count < 7:
+            errors["bundled_sfx"] = (
+                f"Expected at least 7 bundled SFX WAVs, found {bundled_sfx_count}"
+            )
         return {
-            "ok": all(modules.values()) and bundled_fonts_count >= 5,
+            "ok": all(modules.values()) and bundled_fonts_count >= 5 and bundled_sfx_count >= 7,
             "modules": modules,
             "bundled_fonts_count": bundled_fonts_count,
             "bundled_fonts": [f["filename"] for f in bundled_fonts],
+            "bundled_sfx_count": bundled_sfx_count,
+            "bundled_sfx": [s["filename"] for s in bundled_sfx],
             "errors": errors,
         }
 

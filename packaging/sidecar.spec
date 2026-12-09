@@ -20,6 +20,7 @@ hiddenimports = [
     "larcclipper_core.hook_generator",
     "larcclipper_core.caption_generator",
     "larcclipper_core.fonts",
+    "larcclipper_core.sfx",
     "larcclipper_core.watermark",
     "larcclipper_core.session",
     "larcclipper_core.repliz",
@@ -48,6 +49,9 @@ datas += collect_data_files("openai")
 _bundled_fonts_dir = ROOT / "assets" / "fonts"
 if _bundled_fonts_dir.is_dir():
     datas.append((str(_bundled_fonts_dir), "assets/fonts"))
+_bundled_sfx_dir = ROOT / "assets" / "sfx"
+if _bundled_sfx_dir.is_dir():
+    datas.append((str(_bundled_sfx_dir), "assets/sfx"))
 hiddenimports += collect_submodules("larcclipper_core")
 hiddenimports += collect_submodules("openai")
 hiddenimports += collect_submodules("httpx")
