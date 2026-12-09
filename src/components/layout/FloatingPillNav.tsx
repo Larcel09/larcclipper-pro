@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { Minus, Moon, Palette, Settings, Square, Sun, X } from 'lucide-react';
+import { ArrowUpCircle, Minus, Moon, Palette, Settings, Square, Sun, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BrandMark } from '@/components/brand/BrandMark';
 import { studioApi } from '@/services/api';
@@ -21,12 +21,14 @@ export function FloatingPillNav() {
   const lang = useStudioStore((s) => s.lang);
   const queue = useStudioStore((s) => s.queue);
   const queueDrawerOpen = useStudioStore((s) => s.queueDrawerOpen);
+  const updater = useStudioStore((s) => s.updater);
   const navigate = useStudioStore((s) => s.navigate);
   const setTheme = useStudioStore((s) => s.setTheme);
   const setMode = useStudioStore((s) => s.setMode);
   const toggleMode = useStudioStore((s) => s.toggleMode);
   const toggleLang = useStudioStore((s) => s.toggleLang);
   const setQueueDrawerOpen = useStudioStore((s) => s.setQueueDrawerOpen);
+  const setUpdaterState = useStudioStore((s) => s.setUpdaterState);
 
   const navItems: { id: AppRoute; label: string; match: AppRoute[] }[] = [
     { id: 'create', label: t('nav.create'), match: ['create', 'analyzing', 'highlights', 'style', 'render'] },
@@ -199,6 +201,19 @@ export function FloatingPillNav() {
           >
             {lang.toUpperCase()}
           </button>
+
+          {updater.info?.updateAvailable && (
+            <button
+              type="button"
+              className="pill-update-badge"
+              title={t('updater.navBadgeTitle', { version: updater.info.latestVersion })}
+              aria-label={t('updater.navBadgeTitle', { version: updater.info.latestVersion })}
+              onClick={() => setUpdaterState({ modalOpen: true })}
+            >
+              <ArrowUpCircle size={13} />
+              <span className="mono">v{updater.info.latestVersion}</span>
+            </button>
+          )}
 
           <button
             type="button"

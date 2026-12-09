@@ -3,6 +3,9 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import type {
+  AppUpdateApplyResult,
+  AppUpdateInfo,
+  AppUpdateProgress,
   ClipItem,
   DurationPreset,
   EncoderId,
@@ -69,6 +72,8 @@ export interface AppConfigDto {
   s3_region: string;
   s3_public_base_url: string;
   s3_key_prefix: string;
+  auto_check_updates?: boolean;
+  skipped_update_version?: string;
 }
 
 export interface SecretStatusDto {
@@ -1306,7 +1311,9 @@ export const studioApi = {
       gpu_acceleration_enabled: { use_gpu: value !== 'false' },
       language: { language: value },
       theme: { theme: value },
-      color_mode: { color_mode: value }
+      color_mode: { color_mode: value },
+      auto_check_updates: { auto_check_updates: value !== 'false' },
+      skipped_update_version: { skipped_update_version: value }
     };
     const patch = patchMap[key];
     if (patch) {
@@ -1393,6 +1400,46 @@ export const studioApi = {
     }
     const list = await this.dbListBrandKits();
     safeLocalSet('lc_brand_kits', JSON.stringify(list.filter((k) => k.id !== id)));
+  },
+
+  async checkAppUpdate(): Promise<AppUpdateInfo> {
+    if (!hasTauri()) throw requireDesktopError();
+    return invoke<AppUpdateInfo>('check_app_update');
+  },
+
+  async downloadAndApplyUpdate(
+    info: Pick<
+      AppUpdateInfo,
+      'latestVersion' | 'assetName' | 'assetDownloadUrl' | 'sha256Url' | 'releaseUrl'
+    >
+  ): Promise<AppUpdateApplyResult> {
+    if (!hasTauri()) throw requireDesktopError();
+    return invoke<AppUpdateApplyResult>('download_and_apply_update', {
+      info: {
+        latestVersion: info.latestVersion,
+        assetName: info.assetName,
+        assetDownloadUrl: info.assetDownloadUrl,
+        sha256Url: info.sha256Url,
+        releaseUrl: info.releaseUrl
+      }
+    });
+  },
+
+  async cancelAppUpdate(): Promise<boolean> {
+    if (!hasTauri()) return false;
+    return invoke<boolean>('cancel_app_update');
+  },
+
+  async openReleaseUrl(url: string): Promise<void> {
+    if (!hasTauri() || !url.trim()) return;
+    await invoke('open_release_url', { url });
+  },
+
+  async onAppUpdateProgress(cb: (ev: AppUpdateProgress) => void): Promise<UnlistenFn> {
+    if (!hasTauri()) return () => {};
+    return listen<AppUpdateProgress>('app-update-progress', (ev) => {
+      if (ev.payload) cb(ev.payload);
+    });
   },
 
   async onSidecarLog(cb: (msg: string) => void): Promise<UnlistenFn> {

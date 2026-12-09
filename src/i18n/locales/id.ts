@@ -545,7 +545,18 @@ export const idLocale = {
       engineLabel: 'Teknologi Inti',
       copyDiagBtn: 'Salin Info Sistem',
       copiedToast: 'Info sistem disalin ke clipboard.',
-      copyright: '© 2026 LarcClipper Pro · Lisensi MIT'
+      copyright: '© 2026 LarcClipper Pro · Lisensi MIT',
+      updatesTitle: 'Pembaruan Aplikasi',
+      checkUpdatesBtn: 'Periksa Pembaruan',
+      checkingBadge: 'Memeriksa...',
+      upToDateBadge: 'Sudah terbaru',
+      notCheckedBadge: 'Belum diperiksa',
+      updateAvailableBadge: 'v{{version}} tersedia',
+      viewUpdateBtn: 'Lihat Pembaruan',
+      upToDateToast: 'LarcClipper Pro v{{version}} sudah versi terbaru.',
+      autoCheckTitle: 'Periksa pembaruan otomatis saat aplikasi dibuka',
+      autoCheckDesc: 'Memeriksa GitHub Releases secara diam-diam saat aplikasi dijalankan.',
+      lastChecked: 'Terakhir diperiksa: {{time}}'
     }
   },
   onboarding: {
@@ -598,5 +609,32 @@ export const idLocale = {
     title: 'Antrian Render Latar Belakang',
     empty: 'Tidak ada antrian render aktif.',
     clearDone: 'Bersihkan Yang Selesai'
+  },
+  updater: {
+    modalTitle: 'Pembaruan Tersedia',
+    navBadgeTitle: 'Pembaruan tersedia: v{{version}}',
+    releaseNotesLabel: 'Catatan Rilis',
+    noReleaseNotes: 'Tidak ada catatan rilis untuk versi ini.',
+    packageSize: 'Ukuran paket: {{size}} MB',
+    publishedOn: 'Dirilis {{date}}',
+    renderInProgressBanner:
+      'Proses render klip sedang berjalan. Tunggu hingga antrian render selesai sebelum memasang pembaruan.',
+    fallbackHint:
+      'Terpasang di folder read-only atau mode dev — Perbarui Sekarang akan mengunduh dan memverifikasi installer ke folder Downloads Anda.',
+    startingDownload: 'Menyiapkan unduhan pembaruan...',
+    stageDownloading: 'Mengunduh pembaruan terverifikasi...',
+    stageVerifying: 'Memverifikasi checksum SHA-256 & integritas paket...',
+    stageApplying: 'Mengganti executable aplikasi...',
+    stageRelaunching: 'Memulai ulang LarcClipper Pro...',
+    stageFallbackSaved: 'Installer terverifikasi tersimpan di Downloads',
+    downloadedTitle: 'Installer Terverifikasi Siap',
+    downloadedBody: 'Pembaruan telah lolos verifikasi SHA-256 serta integritas paket dan disimpan di:',
+    openReleaseBtn: 'Buka Rilis GitHub',
+    updateNowBtn: 'Perbarui Sekarang',
+    laterBtn: 'Nanti',
+    skipVersionBtn: 'Lewati Versi Ini',
+    cancellingBtn: 'Membatalkan...',
+    cancelledToast: 'Unduhan pembaruan dibatalkan.',
+    skippedToast: 'Pembaruan v{{version}} dilewati.'
   }
 } as const;

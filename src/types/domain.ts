@@ -280,3 +280,41 @@ export interface ModalConfig {
   danger?: boolean;
   onConfirm?: () => void;
 }
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  publishedAt: string;
+  assetName: string;
+  assetDownloadUrl: string;
+  sha256Url: string;
+  assetSizeBytes: number;
+  canSelfReplace: boolean;
+}
+
+export type AppUpdateProgressStage =
+  | 'downloading'
+  | 'verifying'
+  | 'applying'
+  | 'relaunching'
+  | 'fallback_saved'
+  | 'cancelled'
+  | 'error';
+
+export interface AppUpdateProgress {
+  stage: AppUpdateProgressStage | string;
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  message: string;
+}
+
+export interface AppUpdateApplyResult {
+  mode: 'relaunching' | 'downloaded';
+  savedPath: string | null;
+  releaseUrl: string;
+}

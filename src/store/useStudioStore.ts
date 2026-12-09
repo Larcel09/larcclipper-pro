@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type {
   AppRoute,
+  AppUpdateInfo,
+  AppUpdateProgress,
   BrandKit,
   CalendarPost,
   ClipItem,
@@ -268,6 +270,30 @@ export interface StudioState {
   applyRenderProgressEvent: (ev: RenderJobEventDto) => void;
   applyPipelineProgressEvent: (ev: PipelineProgressEventDto) => void;
   applyDependencyProgressEvent: (ev: DependencyProgressEventDto) => void;
+
+  updater: {
+    checking: boolean;
+    info: AppUpdateInfo | null;
+    modalOpen: boolean;
+    applying: boolean;
+    progress: AppUpdateProgress | null;
+    lastCheckedAt: string | null;
+    lastError: string | null;
+    autoCheckUpdates: boolean;
+    skippedVersion: string;
+    savedDownloadPath: string | null;
+  };
+  setUpdaterState: (patch: Partial<StudioState['updater']>) => void;
+  applyUpdateCheckResult: (info: AppUpdateInfo, opts: { manual: boolean }) => void;
+  skipUpdateVersion: (version: string) => void;
+  applyUpdateProgressEvent: (ev: AppUpdateProgress) => void;
+}
+
+/** Returns true when any queued render job is still active or waiting. */
+export function hasActiveRenderJobs(queue: RenderJob[]): boolean {
+  return queue.some(
+    (j) => j.status === 'rendering' || j.status === 'captions' || j.status === 'waiting'
+  );
 }
 
 function clone<T>(v: T): T {
@@ -474,6 +500,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     s3Region: 'auto',
     s3PublicBaseUrl: '',
     s3KeyPrefix: 'larcclipper'
+  },
+
+  updater: {
+    checking: false,
+    info: null,
+    modalOpen: false,
+    applying: false,
+    progress: null,
+    lastCheckedAt: null,
+    lastError: null,
+    autoCheckUpdates: true,
+    skippedVersion: '',
+    savedDownloadPath: null
   },
 
   setTheme: (theme) => {
@@ -1023,5 +1062,80 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           [ev.name]: ev
         }
       }
-    }))
+    })),
+
+  setUpdaterState: (patch) =>
+    set((s) => ({
+      updater: { ...s.updater, ...patch }
+    })),
+
+  applyUpdateCheckResult: (info, { manual }) =>
+    set((s) => {
+      const shouldOpen =
+        info.updateAvailable &&
+        (manual || info.latestVersion !== s.updater.skippedVersion) &&
+        !hasActiveRenderJobs(s.queue);
+      return {
+        updater: {
+          ...s.updater,
+          checking: false,
+          info,
+          lastCheckedAt: new Date().toISOString(),
+          lastError: null,
+          modalOpen: shouldOpen ? true : s.updater.modalOpen,
+          ...(s.updater.applying ? {} : { savedDownloadPath: null, progress: null })
+        }
+      };
+    }),
+
+  skipUpdateVersion: (version) =>
+    set((s) => ({
+      updater: {
+        ...s.updater,
+        skippedVersion: version,
+        modalOpen: false
+      }
+    })),
+
+  applyUpdateProgressEvent: (ev) =>
+    set((s) => {
+      if (ev.stage === 'cancelled') {
+        return {
+          updater: {
+            ...s.updater,
+            applying: false,
+            progress: null,
+            lastError: null
+          }
+        };
+      }
+      if (ev.stage === 'error') {
+        return {
+          updater: {
+            ...s.updater,
+            applying: false,
+            progress: ev,
+            lastError: ev.message || 'Update failed.'
+          }
+        };
+      }
+      if (ev.stage === 'fallback_saved') {
+        return {
+          updater: {
+            ...s.updater,
+            applying: false,
+            progress: ev,
+            lastError: null
+          }
+        };
+      }
+      return {
+        updater: {
+          ...s.updater,
+          applying: true,
+          progress: ev,
+          lastError: null
+        }
+      };
+    })
 }));

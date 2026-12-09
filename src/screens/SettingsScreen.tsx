@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowUpCircle,
   Check,
   Cloud,
   Copy,
@@ -44,6 +45,7 @@ export function SettingsScreen() {
   const runtime = useStudioStore((s) => s.runtime);
   const settingsUi = useStudioStore((s) => s.settingsUi);
   const promptOverride = useStudioStore((s) => s.settingsPromptOverride);
+  const updater = useStudioStore((s) => s.updater);
 
   const navigate = useStudioStore((s) => s.navigate);
   const setTheme = useStudioStore((s) => s.setTheme);
@@ -59,6 +61,8 @@ export function SettingsScreen() {
   const openModal = useStudioStore((s) => s.openModal);
   const clearTempCache = useStudioStore((s) => s.clearTempCache);
   const pushToast = useStudioStore((s) => s.pushToast);
+  const setUpdaterState = useStudioStore((s) => s.setUpdaterState);
+  const applyUpdateCheckResult = useStudioStore((s) => s.applyUpdateCheckResult);
 
   const [aiKeyInput, setAiKeyInput] = useState(onboarding.apiKey);
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -929,103 +933,201 @@ export function SettingsScreen() {
           )}
 
           {sec === 'about' && (
-            <div className="card flex flex-col gap-5">
-              <div className="flex items-center gap-3.5">
-                <BrandMark size={52} tile />
-                <div className="flex flex-col gap-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="h2 m-0">LarcClipper Pro</h2>
-                    <span className="badge badge-accent mono">v{runtime.version || '0.4.1'}</span>
+            <div className="flex flex-col gap-5">
+              <div className="card flex flex-col gap-5">
+                <div className="flex items-center gap-3.5">
+                  <BrandMark size={52} tile />
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="h2 m-0">LarcClipper Pro</h2>
+                      <span className="badge badge-accent mono">v{runtime.version || '0.4.1'}</span>
+                    </div>
+                    <div className="muted" style={{ fontSize: 13 }}>
+                      {t('settings.aboutTagline')}
+                    </div>
                   </div>
-                  <div className="muted" style={{ fontSize: 13 }}>
-                    {t('settings.aboutTagline')}
+                </div>
+
+                <p className="muted m-0" style={{ fontSize: 13, lineHeight: 1.6 }}>
+                  {t('settings.aboutDesc')}
+                </p>
+
+                <div
+                  className="flex flex-col"
+                  style={{
+                    borderTop: '1px solid var(--border-subtle)',
+                    borderBottom: '1px solid var(--border-subtle)',
+                    fontSize: 12.5
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-4 py-2.5">
+                    <span className="muted">{t('settings.about.versionLabel')}</span>
+                    <span className="mono font-medium">v{runtime.version || '0.4.1'}</span>
                   </div>
-                </div>
-              </div>
-
-              <p className="muted m-0" style={{ fontSize: 13, lineHeight: 1.6 }}>
-                {t('settings.aboutDesc')}
-              </p>
-
-              <div
-                className="flex flex-col"
-                style={{
-                  borderTop: '1px solid var(--border-subtle)',
-                  borderBottom: '1px solid var(--border-subtle)',
-                  fontSize: 12.5
-                }}
-              >
-                <div className="flex items-center justify-between gap-4 py-2.5">
-                  <span className="muted">{t('settings.about.versionLabel')}</span>
-                  <span className="mono font-medium">v{runtime.version || '0.4.1'}</span>
-                </div>
-                <div
-                  className="flex items-center justify-between gap-4 py-2.5"
-                  style={{ borderTop: '1px solid var(--border-subtle)' }}
-                >
-                  <span className="muted">{t('settings.about.licenseLabel')}</span>
-                  <span className="font-medium">{t('settings.about.licenseValue')}</span>
-                </div>
-                <div
-                  className="flex items-center justify-between gap-4 py-2.5"
-                  style={{ borderTop: '1px solid var(--border-subtle)' }}
-                >
-                  <span className="muted">{t('settings.about.engineLabel')}</span>
-                  <span className="font-medium text-right">
-                    Tauri 2 · React · Python · MediaPipe · FFmpeg
-                  </span>
-                </div>
-                {runtime.binariesDir && (
                   <div
                     className="flex items-center justify-between gap-4 py-2.5"
                     style={{ borderTop: '1px solid var(--border-subtle)' }}
                   >
-                    <span className="muted shrink-0">{t('settings.binariesFolderLabel')}</span>
-                    <span className="mono truncate" title={runtime.binariesDir}>
-                      {runtime.binariesDir}
+                    <span className="muted">{t('settings.about.licenseLabel')}</span>
+                    <span className="font-medium">{t('settings.about.licenseValue')}</span>
+                  </div>
+                  <div
+                    className="flex items-center justify-between gap-4 py-2.5"
+                    style={{ borderTop: '1px solid var(--border-subtle)' }}
+                  >
+                    <span className="muted">{t('settings.about.engineLabel')}</span>
+                    <span className="font-medium text-right">
+                      Tauri 2 · React · Python · MediaPipe · FFmpeg
                     </span>
                   </div>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm btn-pill"
-                    onClick={async () => {
-                      const diag = [
-                        `LarcClipper Pro v${runtime.version || '0.4.1'}`,
-                        `Runtime: ${runtime.sidecarMode || (runtime.isNative ? 'Tauri Desktop' : 'Web Preview')}`,
-                        `Encoder: ${runtime.gpuReport?.recommendedCodec || 'Not detected'} (${runtime.gpuReport?.primaryGpu?.name || 'CPU'})`,
-                        `Bin Dir: ${runtime.binariesDir || 'N/A'}`,
-                        `App Data: ${runtime.appDataDir || 'N/A'}`
-                      ].join('\n');
-                      try {
-                        await navigator.clipboard.writeText(diag);
-                        pushToast(t('settings.about.copiedToast'), 'success');
-                      } catch {
-                        pushToast(diag, 'info');
-                      }
-                    }}
-                  >
-                    <Copy size={13} />
-                    {t('settings.about.copyDiagBtn')}
-                  </button>
                   {runtime.binariesDir && (
+                    <div
+                      className="flex items-center justify-between gap-4 py-2.5"
+                      style={{ borderTop: '1px solid var(--border-subtle)' }}
+                    >
+                      <span className="muted shrink-0">{t('settings.binariesFolderLabel')}</span>
+                      <span className="mono truncate" title={runtime.binariesDir}>
+                        {runtime.binariesDir}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm btn-pill"
-                      onClick={() => void studioApi.openFolder(runtime.binariesDir)}
+                      onClick={async () => {
+                        const diag = [
+                          `LarcClipper Pro v${runtime.version || '0.4.1'}`,
+                          `Runtime: ${runtime.sidecarMode || (runtime.isNative ? 'Tauri Desktop' : 'Web Preview')}`,
+                          `Encoder: ${runtime.gpuReport?.recommendedCodec || 'Not detected'} (${runtime.gpuReport?.primaryGpu?.name || 'CPU'})`,
+                          `Bin Dir: ${runtime.binariesDir || 'N/A'}`,
+                          `App Data: ${runtime.appDataDir || 'N/A'}`
+                        ].join('\n');
+                        try {
+                          await navigator.clipboard.writeText(diag);
+                          pushToast(t('settings.about.copiedToast'), 'success');
+                        } catch {
+                          pushToast(diag, 'info');
+                        }
+                      }}
                     >
-                      <Folder size={13} />
-                      {t('common.openFolder')}
+                      <Copy size={13} />
+                      {t('settings.about.copyDiagBtn')}
                     </button>
-                  )}
+                    {runtime.binariesDir && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm btn-pill"
+                        onClick={() => void studioApi.openFolder(runtime.binariesDir)}
+                      >
+                        <Folder size={13} />
+                        {t('common.openFolder')}
+                      </button>
+                    )}
+                  </div>
+                  <span className="subtle" style={{ fontSize: 11.5 }}>
+                    {t('settings.about.copyright')}
+                  </span>
                 </div>
-                <span className="subtle" style={{ fontSize: 11.5 }}>
-                  {t('settings.about.copyright')}
-                </span>
+              </div>
+
+              <div className="card flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <ArrowUpCircle size={16} style={{ color: 'var(--accent-text)' }} />
+                    <h2 className="h3 m-0">{t('settings.about.updatesTitle')}</h2>
+                    {updater.checking ? (
+                      <span className="badge badge-accent">{t('settings.about.checkingBadge')}</span>
+                    ) : updater.info?.updateAvailable ? (
+                      <span className="badge badge-accent mono">
+                        {t('settings.about.updateAvailableBadge', {
+                          version: updater.info.latestVersion
+                        })}
+                      </span>
+                    ) : updater.info ? (
+                      <span className="badge badge-success">{t('settings.about.upToDateBadge')}</span>
+                    ) : (
+                      <span className="badge">{t('settings.about.notCheckedBadge')}</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {updater.info?.updateAvailable && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm btn-pill"
+                        onClick={() => setUpdaterState({ modalOpen: true })}
+                      >
+                        <ArrowUpCircle size={13} />
+                        {t('settings.about.viewUpdateBtn')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-pill"
+                      disabled={updater.checking || updater.applying}
+                      onClick={async () => {
+                        if (!studioApi.isTauriRuntime()) {
+                          pushToast(t('common.desktopRequired'), 'info');
+                          return;
+                        }
+                        setUpdaterState({ checking: true, lastError: null });
+                        try {
+                          const res = await studioApi.checkAppUpdate();
+                          applyUpdateCheckResult(res, { manual: true });
+                          if (res.updateAvailable) {
+                            setUpdaterState({ modalOpen: true });
+                          } else {
+                            pushToast(
+                              t('settings.about.upToDateToast', { version: res.currentVersion }),
+                              'success'
+                            );
+                          }
+                        } catch (err) {
+                          const msg = err instanceof Error ? err.message : String(err);
+                          setUpdaterState({ checking: false, lastError: msg });
+                          pushToast(msg, 'danger');
+                        }
+                      }}
+                    >
+                      <RefreshCw size={12} className={updater.checking ? 'animate-spin' : undefined} />
+                      {updater.checking
+                        ? t('settings.about.checkingBadge')
+                        : t('settings.about.checkUpdatesBtn')}
+                    </button>
+                  </div>
+                </div>
+
+                <label className="switch-row card-sub">
+                  <div className="flex flex-col gap-0.5 pr-3 min-w-0">
+                    <strong style={{ fontSize: 13 }}>{t('settings.about.autoCheckTitle')}</strong>
+                    <span className="muted truncate" style={{ fontSize: 12, lineHeight: 1.4 }}>
+                      {updater.lastCheckedAt
+                        ? t('settings.about.lastChecked', {
+                            time: new Date(updater.lastCheckedAt).toLocaleString()
+                          })
+                        : t('settings.about.autoCheckDesc')}
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="switch-input"
+                    checked={updater.autoCheckUpdates}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setUpdaterState({ autoCheckUpdates: next });
+                      void studioApi
+                        .patchConfig({ auto_check_updates: next })
+                        .catch((err) =>
+                          pushToast(err instanceof Error ? err.message : String(err), 'danger')
+                        );
+                    }}
+                  />
+                  <span className="switch-track" />
+                </label>
               </div>
             </div>
           )}

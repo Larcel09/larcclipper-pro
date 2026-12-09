@@ -545,7 +545,18 @@ export const enLocale = {
       engineLabel: 'Core Stack',
       copyDiagBtn: 'Copy System Info',
       copiedToast: 'System info copied to clipboard.',
-      copyright: '© 2026 LarcClipper Pro · MIT License'
+      copyright: '© 2026 LarcClipper Pro · MIT License',
+      updatesTitle: 'Software Updates',
+      checkUpdatesBtn: 'Check for Updates',
+      checkingBadge: 'Checking...',
+      upToDateBadge: 'Up to date',
+      notCheckedBadge: 'Not checked',
+      updateAvailableBadge: 'v{{version}} available',
+      viewUpdateBtn: 'View Update',
+      upToDateToast: 'LarcClipper Pro v{{version}} is up to date.',
+      autoCheckTitle: 'Automatically check for updates on startup',
+      autoCheckDesc: 'Checks GitHub Releases silently in the background once per launch.',
+      lastChecked: 'Last checked: {{time}}'
     }
   },
   onboarding: {
@@ -598,5 +609,32 @@ export const enLocale = {
     title: 'Background Render Queue',
     empty: 'No active render jobs.',
     clearDone: 'Clear Completed'
+  },
+  updater: {
+    modalTitle: 'Update Available',
+    navBadgeTitle: 'Update available: v{{version}}',
+    releaseNotesLabel: 'Release Notes',
+    noReleaseNotes: 'No release notes provided for this release.',
+    packageSize: 'Package size: {{size}} MB',
+    publishedOn: 'Published {{date}}',
+    renderInProgressBanner:
+      'A clip render is currently in progress. Wait for active render jobs to finish before installing the update.',
+    fallbackHint:
+      'Installed in a read-only or development folder — Update Now will download and verify the installer to your Downloads folder.',
+    startingDownload: 'Preparing update download...',
+    stageDownloading: 'Downloading verified update...',
+    stageVerifying: 'Verifying SHA-256 checksum & package integrity...',
+    stageApplying: 'Replacing application executable...',
+    stageRelaunching: 'Relaunching LarcClipper Pro...',
+    stageFallbackSaved: 'Verified installer saved to Downloads',
+    downloadedTitle: 'Verified Installer Ready',
+    downloadedBody: 'The update passed SHA-256 and package verification and was saved to:',
+    openReleaseBtn: 'Open GitHub Release',
+    updateNowBtn: 'Update Now',
+    laterBtn: 'Later',
+    skipVersionBtn: 'Skip This Version',
+    cancellingBtn: 'Cancelling...',
+    cancelledToast: 'Update download cancelled.',
+    skippedToast: 'Skipped update v{{version}}.'
   }
 } as const;

@@ -4,6 +4,7 @@ import { FloatingPillNav } from '@/components/layout/FloatingPillNav';
 import { GlobalModal } from '@/components/layout/GlobalModal';
 import { QueueDrawer } from '@/components/layout/QueueDrawer';
 import { ToastStack } from '@/components/layout/ToastStack';
+import { UpdateModal } from '@/components/layout/UpdateModal';
 import {
   AI_PROVIDER_BASE_URLS,
   DEFAULT_BRAND_KIT,
@@ -65,6 +66,7 @@ export function App() {
   const setTempSizeMb = useStudioStore((s) => s.setTempSizeMb);
   const appearanceMountedRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
+  const startupUpdateCheckedRef = useRef(false);
   const patchOnboarding = useStudioStore((s) => s.patchOnboarding);
   const patchCreate = useStudioStore((s) => s.patchCreate);
   const patchRenderConfig = useStudioStore((s) => s.patchRenderConfig);
@@ -76,10 +78,14 @@ export function App() {
   const applyRenderProgressEvent = useStudioStore((s) => s.applyRenderProgressEvent);
   const applyPipelineProgressEvent = useStudioStore((s) => s.applyPipelineProgressEvent);
   const applyDependencyProgressEvent = useStudioStore((s) => s.applyDependencyProgressEvent);
+  const setUpdaterState = useStudioStore((s) => s.setUpdaterState);
+  const applyUpdateCheckResult = useStudioStore((s) => s.applyUpdateCheckResult);
+  const applyUpdateProgressEvent = useStudioStore((s) => s.applyUpdateProgressEvent);
 
   useEffect(() => {
     if (!studioApi.isTauriRuntime()) return;
     let active = true;
+    let updateTimer: number | null = null;
     setRuntimeSnapshot({ isNative: true });
 
     Promise.allSettled([
@@ -217,6 +223,34 @@ export function App() {
           if (outFolder) {
             patchRenderConfig({ outputFolder: outFolder });
           }
+
+          setUpdaterState({
+            autoCheckUpdates: cfg.auto_check_updates !== false,
+            skippedVersion: cfg.skipped_update_version ?? ''
+          });
+        }
+
+        const shouldAutoCheck = cfg
+          ? cfg.auto_check_updates !== false
+          : useStudioStore.getState().updater.autoCheckUpdates;
+        if (shouldAutoCheck && !startupUpdateCheckedRef.current) {
+          updateTimer = window.setTimeout(() => {
+            if (!active || startupUpdateCheckedRef.current) return;
+            const st = useStudioStore.getState();
+            if (!st.updater.autoCheckUpdates) return;
+            startupUpdateCheckedRef.current = true;
+            setUpdaterState({ checking: true });
+            void studioApi
+              .checkAppUpdate()
+              .then((res) => {
+                if (!active) return;
+                applyUpdateCheckResult(res, { manual: false });
+              })
+              .catch(() => {
+                if (!active) return;
+                setUpdaterState({ checking: false });
+              });
+          }, 3000);
         }
 
         if (sessions.length > 0) setProjects(sessions);
@@ -249,11 +283,15 @@ export function App() {
       studioApi.onSidecarLog((msg) => appendAnalyzingLog(`[python-core] ${msg}`)),
       studioApi.onRenderProgress((ev) => applyRenderProgressEvent(ev)),
       studioApi.onPipelineProgress((ev) => applyPipelineProgressEvent(ev)),
-      studioApi.onDependencyProgress((ev) => applyDependencyProgressEvent(ev))
+      studioApi.onDependencyProgress((ev) => applyDependencyProgressEvent(ev)),
+      studioApi.onAppUpdateProgress((ev) => applyUpdateProgressEvent(ev))
     ];
 
     return () => {
       active = false;
+      if (updateTimer !== null) {
+        window.clearTimeout(updateTimer);
+      }
       unlistenPromises.forEach((p) => p.then((fn) => fn()).catch(() => {}));
     };
   }, [
@@ -276,7 +314,10 @@ export function App() {
     appendAnalyzingLog,
     applyRenderProgressEvent,
     applyPipelineProgressEvent,
-    applyDependencyProgressEvent
+    applyDependencyProgressEvent,
+    setUpdaterState,
+    applyUpdateCheckResult,
+    applyUpdateProgressEvent
   ]);
 
   useEffect(() => {
@@ -392,6 +433,7 @@ export function App() {
       <main className="app-main">{renderScreen()}</main>
       <QueueDrawer />
       <GlobalModal />
+      <UpdateModal />
       <ToastStack />
     </div>
   );

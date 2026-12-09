@@ -356,6 +356,27 @@ html.theme-transitioning *::after {
     color: var(--text);
   }
 
+  .pill-update-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--radius-full);
+    border: 1px solid color-mix(in srgb, var(--accent-text) 35%, transparent);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+  }
+
+  .pill-update-badge:hover {
+    background: color-mix(in srgb, var(--accent-soft) 82%, var(--accent) 18%);
+    border-color: var(--accent-text);
+  }
+
   .corner-window-controls {
     position: absolute;
     right: 16px;
@@ -769,6 +790,64 @@ html.theme-transitioning *::after {
   .drawer-body, .modal-body { flex: 1; overflow-y: auto; padding: var(--space-5); }
   .drawer-footer, .modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); padding: var(--space-4) var(--space-5); border-top: 1px solid var(--border-subtle); background: var(--surface); }
 
+  .update-modal { width: 560px; }
+  .update-notes-box {
+    max-height: 220px;
+    overflow-y: auto;
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .update-warning-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 13px;
+    border-radius: var(--radius-md);
+    background: var(--warning-soft);
+    color: var(--warning);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 1.45;
+  }
+  .update-error-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 13px;
+    border-radius: var(--radius-md);
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 1.45;
+  }
+  .update-success-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+    border: 1px solid color-mix(in srgb, var(--success-text) 28%, transparent);
+    background: var(--success-soft);
+  }
+  .update-path-code {
+    display: block;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 11.5px;
+    word-break: break-all;
+  }
+
   .toast-stack { position: fixed; top: 66px; right: 22px; display: flex; flex-direction: column; gap: 8px; z-index: 200; pointer-events: none; }
   .toast {
     pointer-events: auto;
@@ -1028,6 +1107,7 @@ html.theme-transitioning *::after {
   .queue-pill { padding: 0 9px; gap: 5px; }
   .pill-icon-btn { width: 30px; height: 30px; }
   .pill-lang-btn { height: 30px; padding: 0 7px; }
+  .pill-update-badge { height: 28px; padding: 0 8px; font-size: 11px; }
   .render-grid { grid-template-columns: minmax(0, 1fr); }
   .calendar-workspace { grid-template-columns: 216px minmax(0, 1fr); gap: 12px; padding: 0 14px 14px; }
 }
