@@ -2,6 +2,7 @@ pub mod config_store;
 pub mod sessions;
 pub mod sidecar;
 pub mod storage;
+pub mod updater;
 
 pub mod ipc_helpers {
     use crate::config_store::AppConfig;
@@ -564,6 +565,10 @@ mod tauri_commands {
     use crate::sessions;
     use crate::sidecar::{call_sidecar, cancel_sidecar_jobs as terminate_sidecar_jobs, sidecar_mode_label};
     use crate::storage::keyring;
+    use crate::updater::{
+        check_app_update_async, download_and_apply_update_async, open_release_url_in_browser,
+        request_cancel_app_update, UpdateApplyResult, UpdateCheckResult, UpdateDownloadRequest,
+    };
     use serde_json::{json, Map, Value};
     use tauri::AppHandle;
 
@@ -745,6 +750,29 @@ mod tauri_commands {
         Ok(cfg)
     }
 
+    #[tauri::command]
+    pub async fn check_app_update() -> Result<UpdateCheckResult, String> {
+        check_app_update_async().await
+    }
+
+    #[tauri::command]
+    pub async fn download_and_apply_update(
+        app: AppHandle,
+        info: UpdateDownloadRequest,
+    ) -> Result<UpdateApplyResult, String> {
+        download_and_apply_update_async(app, info).await
+    }
+
+    #[tauri::command]
+    pub fn cancel_app_update() -> Result<bool, String> {
+        Ok(request_cancel_app_update())
+    }
+
+    #[tauri::command]
+    pub fn open_release_url(url: String) -> Result<(), String> {
+        open_release_url_in_browser(&url)
+    }
+
     #[cfg(windows)]
     fn show_startup_error_dialog(message: &str) {
         #[link(name = "user32")]
@@ -788,6 +816,10 @@ mod tauri_commands {
                 save_brand_kit,
                 delete_brand_kit,
                 reset_binaries_dir,
+                check_app_update,
+                download_and_apply_update,
+                cancel_app_update,
+                open_release_url,
             ])
             .run(tauri::generate_context!());
 

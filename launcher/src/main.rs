@@ -185,8 +185,19 @@ fn sanitize_tag(raw: &str) -> String {
     }
 }
 
+pub fn cleanup_previous_launcher_backup(self_exe: &Path) {
+    let Some(fname) = self_exe.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let old_backup = self_exe.with_file_name(format!("{fname}.old"));
+    if old_backup.is_file() {
+        let _ = fs::remove_file(&old_backup);
+    }
+}
+
 fn launch() -> Result<(), String> {
     let self_exe = env::current_exe().map_err(|e| e.to_string())?;
+    cleanup_previous_launcher_backup(&self_exe);
     let root = runtime_root_dir();
     let app_exe = ensure_runtime_extracted(&self_exe, &root)?;
 
@@ -313,6 +324,32 @@ mod tests {
             leaked_staging.is_empty(),
             "Failed extraction leaked staging directory: {leaked_staging:?}"
         );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn startup_cleanup_removes_sibling_old_backup() {
+        let tmp = env::temp_dir().join(format!(
+            "larc_cleanup_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+
+        let exe = tmp.join("LarcClipper Pro.exe");
+        let old_backup = tmp.join("LarcClipper Pro.exe.old");
+        fs::write(&exe, b"NEW_LAUNCHER").unwrap();
+        fs::write(&old_backup, b"OLD_LAUNCHER").unwrap();
+
+        cleanup_previous_launcher_backup(&exe);
+
+        assert!(!old_backup.exists(), "Expected .old backup to be removed");
+        assert!(exe.is_file(), "Expected active launcher exe to remain untouched");
+        assert_eq!(fs::read(&exe).unwrap(), b"NEW_LAUNCHER");
 
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -213,6 +213,10 @@ pub struct AppConfig {
     pub s3_region: String,
     pub s3_public_base_url: String,
     pub s3_key_prefix: String,
+
+    // App auto-updater preferences
+    pub auto_check_updates: bool,
+    pub skipped_update_version: String,
 }
 
 impl Default for AppConfig {
@@ -271,6 +275,9 @@ impl Default for AppConfig {
             s3_region: "auto".to_string(),
             s3_public_base_url: String::new(),
             s3_key_prefix: "larcclipper".to_string(),
+
+            auto_check_updates: true,
+            skipped_update_version: String::new(),
         }
     }
 }
@@ -489,20 +496,31 @@ mod tests {
 
         let initial = load_config();
         assert!(!initial.onboarding_completed);
+        assert!(initial.auto_check_updates);
+        assert!(initial.skipped_update_version.is_empty());
         assert_eq!(initial.language, "en");
         assert_eq!(initial.theme, "graphite");
         assert!(initial.ai_model.is_empty());
 
         let mut updated = initial.clone();
         updated.onboarding_completed = true;
+        updated.auto_check_updates = false;
+        updated.skipped_update_version = "0.5.1".to_string();
         updated.use_gpu = false;
         updated.clip_padding_before = 1.5;
         save_config(&updated).unwrap();
 
         let reloaded = load_config();
         assert!(reloaded.onboarding_completed);
+        assert!(!reloaded.auto_check_updates);
+        assert_eq!(reloaded.skipped_update_version, "0.5.1");
         assert!(!reloaded.use_gpu);
         assert!((reloaded.clip_padding_before - 1.5).abs() < 1e-6);
+
+        // Legacy config JSON lacking updater fields must deserialize with safe defaults
+        let legacy: AppConfig = serde_json::from_str(r#"{"schema_version":2}"#).unwrap();
+        assert!(legacy.auto_check_updates);
+        assert!(legacy.skipped_update_version.is_empty());
 
         let _ = fs::remove_dir_all(&tmp);
         std::env::remove_var("LARCCLIPPER_DATA_DIR");
