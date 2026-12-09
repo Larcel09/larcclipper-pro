@@ -249,6 +249,7 @@ def test_all_six_redesigned_hook_styles_render_within_safe_bounds(tmp_path: Path
             tmp_path / f"hook_{s}.png",
             canvas_width=canvas_w,
             style=s,
+            tight_crop=False,
         )
         assert out is not None and out.is_file()
         img = Image.open(out)
@@ -282,6 +283,7 @@ def test_all_six_redesigned_hook_styles_render_within_safe_bounds(tmp_path: Path
         canvas_width=narrow_w,
         style="breaking_banner",
         font_scale=0.6,
+        tight_crop=False,
     )
     narrow_yellow = hook_generator.generate_hook_overlay(
         long_narrow,
@@ -290,6 +292,7 @@ def test_all_six_redesigned_hook_styles_render_within_safe_bounds(tmp_path: Path
         style="breaking_banner",
         font_scale=0.6,
         text_color="#FACC15",
+        tight_crop=False,
     )
     narrow_light_bg = hook_generator.generate_hook_overlay(
         long_narrow,
@@ -298,6 +301,7 @@ def test_all_six_redesigned_hook_styles_render_within_safe_bounds(tmp_path: Path
         style="breaking_banner",
         font_scale=0.6,
         bg_color="#F8FAFC",
+        tight_crop=False,
     )
     assert narrow_default and narrow_yellow and narrow_light_bg
     im_def = Image.open(narrow_default)
@@ -364,7 +368,10 @@ def test_composite_escapes_ass_and_fontsdir_with_windows_apostrophes_and_fades_h
 
     assert "fade=t=in:st=0:d=0.22:alpha=1" in fgraph
     assert "fade=t=out:st=3.20:d=0.30:alpha=1" in fgraph
-    assert "overlay=(W-w)/2:H*0.075:shortest=0:eof_action=pass" in fgraph
+    assert (
+        "overlay='max(W*0.04,min(W-w-W*0.04,W*0.5000-w/2))':"
+        "'max(H*0.02,min(H-h-H*0.02,H*0.0800))':shortest=0:eof_action=pass"
+    ) in fgraph
 
     expected_ass = caption_generator.escape_ffmpeg_filter_path(ass_path)
     expected_fonts = caption_generator.escape_ffmpeg_filter_path(tricky_fonts)

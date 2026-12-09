@@ -405,6 +405,7 @@ def test_facecam_crop_keeps_edge_streamer_centered_with_headroom_and_compact_pip
         canvas_width=1920,
         canvas_height=1080,
         style="bold_headline",
+        tight_crop=False,
     )
     assert out_png is not None
     with Image.open(out_png) as im:

@@ -30,11 +30,14 @@ from .helpers import (
 )
 from .hook_generator import generate_hook_overlay
 from .json3_parser import slice_words
+from .sfx import resolve_sfx_path
 from .srt_parser import slice_segments
+from .tts_generator import synthesize_hook_tts
 from .video_processor import (
     composite_overlays_and_captions,
     generate_clip_thumbnail,
     merge_clips,
+    probe_media_info,
     reframe_video,
 )
 from .watermark import generate_credit_watermark, prepare_logo_watermark, resolve_credit_text
@@ -60,6 +63,11 @@ def compute_render_fingerprint(
     raw_credit_op = opts.get("credit_opacity")
     raw_smoothing = opts.get("smoothing")
     raw_voice_boost = opts.get("voice_boost")
+    raw_hook_scale = opts.get("hook_scale")
+    raw_hook_pos_x = opts.get("hook_pos_x")
+    raw_hook_pos_y = opts.get("hook_pos_y")
+    raw_hook_tts_rate = opts.get("hook_tts_rate")
+    raw_hook_tts_vol = opts.get("hook_tts_volume")
 
     payload = {
         "win_start": round(float(start_sec), 3),
@@ -92,6 +100,15 @@ def compute_render_fingerprint(
         "hook_style": str(opts.get("hook_style") or "bold_headline").strip().lower(),
         "hook_duration": round(float(3.5 if raw_hook_dur is None else raw_hook_dur), 3),
         "hook_accent_color": str(opts.get("hook_accent_color") or "#FACC15").strip().upper(),
+        "hook_scale": round(float(100.0 if raw_hook_scale is None else raw_hook_scale), 3),
+        "hook_pos_x": round(float(50.0 if raw_hook_pos_x is None else raw_hook_pos_x), 3),
+        "hook_pos_y": round(float(8.0 if raw_hook_pos_y is None else raw_hook_pos_y), 3),
+        "hook_sfx_preset": str(opts.get("hook_sfx_preset") or "").strip().lower(),
+        "hook_tts_enabled": bool(opts.get("hook_tts_enabled", False)),
+        "hook_tts_provider": str(opts.get("hook_tts_provider") or "edge").strip().lower(),
+        "hook_tts_voice": str(opts.get("hook_tts_voice") or "").strip(),
+        "hook_tts_rate": int(round(float(105 if raw_hook_tts_rate is None else raw_hook_tts_rate))),
+        "hook_tts_volume": round(float(1.1 if raw_hook_tts_vol is None else raw_hook_tts_vol), 3),
         "logo_path": str(opts.get("logo_path") or "").strip(),
         "logo_position": str(opts.get("logo_position") or "top-right").strip().lower(),
         "logo_scale": round(float(14.0 if raw_logo_scale is None else raw_logo_scale), 3),
@@ -470,6 +487,7 @@ def process_selected_highlights(
     ai_base_url: Optional[str] = None,
     ai_api_key: Optional[str] = None,
     ai_model: Optional[str] = None,
+    elevenlabs_api_key: Optional[str] = None,
     on_log: Optional[LogFn] = None,
     on_progress: Optional[ClipProgressFn] = None,
 ) -> Dict[str, Any]:
@@ -569,6 +587,12 @@ def process_selected_highlights(
         raw_hook_dur = hl_opts.get("hook_duration")
         hook_duration = 3.5 if raw_hook_dur is None else float(raw_hook_dur)
         hook_accent = str(hl_opts.get("hook_accent_color") or "#FACC15")
+        raw_hook_scale = hl_opts.get("hook_scale")
+        hook_scale = 100.0 if raw_hook_scale is None else float(raw_hook_scale)
+        raw_hook_pos_x = hl_opts.get("hook_pos_x")
+        hook_pos_x = 50.0 if raw_hook_pos_x is None else float(raw_hook_pos_x)
+        raw_hook_pos_y = hl_opts.get("hook_pos_y")
+        hook_pos_y = 8.0 if raw_hook_pos_y is None else float(raw_hook_pos_y)
 
         logo_path = hl_opts.get("logo_path") or ""
         logo_position = str(hl_opts.get("logo_position") or "top-right")
@@ -588,7 +612,29 @@ def process_selected_highlights(
         bgm_start = float(hl_opts.get("bgm_start", 0.0))
         bgm_fade = bool(hl_opts.get("bgm_fade", True))
         sfx_path = str(hl_opts.get("sfx_path") or "").strip() or None
-        sfx_volume = float(hl_opts.get("sfx_volume", 0.0))
+        hook_sfx_preset = str(hl_opts.get("hook_sfx_preset") or "").strip().lower() or None
+        effective_sfx_path_obj = resolve_sfx_path(hook_sfx_preset, sfx_path)
+        effective_sfx_path = str(effective_sfx_path_obj) if effective_sfx_path_obj else None
+        if "sfx_volume" in hl_opts and hl_opts.get("sfx_volume") is not None:
+            sfx_volume = float(hl_opts.get("sfx_volume"))
+        elif (
+            hook_sfx_preset
+            and hook_sfx_preset not in ("none", "off", "custom")
+            and effective_sfx_path is not None
+        ):
+            sfx_volume = 0.55
+        else:
+            sfx_volume = 0.0
+
+        hook_tts_enabled = bool(hl_opts.get("hook_tts_enabled", False))
+        hook_tts_provider = str(hl_opts.get("hook_tts_provider") or "edge").strip().lower()
+        hook_tts_voice = str(hl_opts.get("hook_tts_voice") or "").strip()
+        raw_tts_rate = hl_opts.get("hook_tts_rate")
+        hook_tts_rate = 105 if raw_tts_rate is None else int(round(float(raw_tts_rate)))
+        raw_tts_vol = hl_opts.get("hook_tts_volume")
+        hook_tts_volume = 1.1 if raw_tts_vol is None else float(raw_tts_vol)
+        if hook_tts_volume > 3.0:
+            hook_tts_volume = hook_tts_volume / 100.0
         voice_boost = float(hl_opts.get("voice_boost", 1.0))
 
         clip_id = str(hl.get("id") or f"clip_{idx}")
@@ -706,6 +752,28 @@ def process_selected_highlights(
             if on_progress:
                 on_progress(clip_id, idx, total, 72.0, "compositing", f"[{idx}/{total}] Burning captions & overlays...")
 
+            # Synthesize optional Hook TTS & compute intro video freeze hold duration
+            tts_audio_path: Optional[Path] = None
+            intro_hold = 0.0
+            if hook_tts_enabled and hook_txt:
+                if on_log:
+                    on_log(f"Synthesizing Hook TTS ({hook_tts_provider})...")
+                tts_audio_path = synthesize_hook_tts(
+                    hook_txt,
+                    clip_dir / "hook_tts.mp3",
+                    provider=hook_tts_provider,
+                    voice=hook_tts_voice,
+                    rate_pct=hook_tts_rate,
+                    elevenlabs_api_key=elevenlabs_api_key,
+                )
+                tts_info = probe_media_info(tts_audio_path, bin_dir=bin_dir)
+                tts_dur = float(tts_info.get("duration") or 0.0)
+                if tts_dur <= 0.05:
+                    raise RuntimeError("Hook TTS audio duration could not be probed or is empty.")
+                intro_hold = round(tts_dur + 0.25, 3)
+            else:
+                (clip_dir / "hook_tts.mp3").unlink(missing_ok=True)
+
             # Build clip-local word-level captions
             ass_file: Optional[Path] = None
             clip_words = slice_words(all_words, win_start, win_end, shift_to_zero=True)
@@ -759,7 +827,7 @@ def process_selected_highlights(
                     words_per_line=caption_words_per_line,
                     uppercase=caption_uppercase,
                     caption_case=caption_case or None,
-                    sync_offset=sync_offset,
+                    sync_offset=sync_offset + intro_hold,
                     auto_emoji=auto_emoji,
                     highlight_keywords=highlight_keywords,
                     one_line_strict=one_line_strict,
@@ -776,6 +844,8 @@ def process_selected_highlights(
                     canvas_height=target_h,
                     style=hook_style,
                     accent_color=hook_accent,
+                    font_scale=hook_scale / 100.0,
+                    tight_crop=True,
                 )
             else:
                 (clip_dir / "hook.png").unlink(missing_ok=True)
@@ -825,6 +895,8 @@ def process_selected_highlights(
                 ass_path=ass_file,
                 hook_png=hook_png,
                 hook_duration=hook_duration,
+                hook_pos_x=hook_pos_x,
+                hook_pos_y=hook_pos_y,
                 logo_png=logo_png,
                 logo_position=effective_logo_pos,
                 credit_png=credit_png,
@@ -833,8 +905,11 @@ def process_selected_highlights(
                 bgm_volume=bgm_volume,
                 bgm_start=bgm_start,
                 bgm_fade=bgm_fade,
-                sfx_path=sfx_path,
+                sfx_path=effective_sfx_path,
                 sfx_volume=sfx_volume,
+                tts_audio_path=tts_audio_path,
+                tts_volume=hook_tts_volume,
+                intro_hold_seconds=intro_hold,
                 voice_boost=voice_boost,
                 encoder=encoder,
                 quality=quality,
@@ -880,7 +955,7 @@ def process_selected_highlights(
                 "virality_score": int(hl.get("virality_score") or 7),
                 "start_seconds": win_start,
                 "end_seconds": win_end,
-                "duration_seconds": round(win_end - win_start, 2),
+                "duration_seconds": round((win_end - win_start) + intro_hold, 2),
                 "aspect_ratio": aspect_ratio,
                 "reframe_mode": reframe_mode,
                 "encoder_used": comp_encoder if comp_encoder != "copy" else reframe_res["encoder_used"],
@@ -909,6 +984,9 @@ def process_selected_highlights(
 
         except Exception as exc:
             err_msg = str(exc)
+            el_secret = (elevenlabs_api_key or "").strip()
+            if el_secret and len(el_secret) >= 4 and el_secret in err_msg:
+                err_msg = err_msg.replace(el_secret, "[REDACTED]")
             failed_clips.append({"id": clip_id, "title": title, "error": err_msg, "status": "failed"})
             if on_progress:
                 on_progress(clip_id, idx, total, 100.0, "failed", f"[{idx}/{total}] Failed: {err_msg[:120]}")

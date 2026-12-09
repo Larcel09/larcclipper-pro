@@ -240,6 +240,7 @@ def generate_hook_overlay(
     text_color: str = "#FFFFFF",
     bg_color: str = "#0E1016",
     font_scale: float = 1.0,
+    tight_crop: bool = True,
 ) -> Optional[Path]:
     """Render a 2x-supersampled transparent PNG hook title banner within strict safe margins."""
     clean = " ".join((text or "").strip().split())
@@ -270,7 +271,7 @@ def generate_hook_overlay(
     max_text_w_2x = max(160, max_card_w_2x - pad_x_2x * 2)
 
     ref_dim = min(canvas_width, int(canvas_height)) if canvas_height else canvas_width
-    base_fs_1x = max(14, int(round(ref_dim * 0.044 * max(0.6, min(1.6, float(font_scale or 1.0))))))
+    base_fs_1x = max(14, int(round(ref_dim * 0.044 * max(0.55, min(1.65, float(font_scale or 1.0))))))
     stroke_ratio = 0.09 if canonical == "clean_outline" else 0.0
     font, fs_2x, lines, boxes = _fit_wrapped_lines(
         render_text,
@@ -310,8 +311,8 @@ def generate_hook_overlay(
     top_pad_2x = effect_pad_1x * scale + (24 if canonical == "neon_pill" else 0)
     bot_pad_2x = (effect_pad_1x + 22) * scale + (20 if canonical == "neon_pill" else 0)
     img_h_2x = box_h_2x + top_pad_2x + bot_pad_2x
-    # Ensure even height so 1x height is integer without rounding distortion
-    if img_h_2x % 2 != 0:
+    # Ensure height divisible by 4 so 1x height is an even integer for video compositing
+    while img_h_2x % 4 != 0:
         img_h_2x += 1
 
     img2 = Image.new("RGBA", (w2, img_h_2x), (0, 0, 0, 0))
@@ -611,6 +612,22 @@ def generate_hook_overlay(
         clear_left = Image.new("RGBA", (guard_px, img1.height), (0, 0, 0, 0))
         img1.paste(clear_left, (0, 0))
         img1.paste(clear_left, (canvas_width - guard_px, 0))
+
+    if tight_crop:
+        bbox = img1.getchannel("A").getbbox()
+        if bbox is not None:
+            pad = 8
+            x0 = max(0, bbox[0] - pad)
+            x1 = min(canvas_width, bbox[2] + pad)
+            if (x1 - x0) % 2 != 0:
+                if x1 < canvas_width:
+                    x1 += 1
+                elif x0 > 0:
+                    x0 -= 1
+                else:
+                    x1 -= 1
+            if (x1 - x0) >= 2:
+                img1 = img1.crop((x0, 0, x1, img1.height))
 
     img1.save(str(out), format="PNG")
     return out

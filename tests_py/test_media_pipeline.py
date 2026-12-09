@@ -44,6 +44,7 @@ def test_hook_overlay_generates_valid_rgba_png(tmp_path: Path) -> None:
         tmp_path / "hook.png",
         canvas_width=1080,
         style="viral_box",
+        tight_crop=False,
     )
     assert out is not None and out.is_file()
     img = Image.open(out)

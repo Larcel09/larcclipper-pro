@@ -371,6 +371,7 @@ def dispatch_command(
             ai_base_url=p.get("base_url"),
             ai_api_key=p.get("api_key"),
             ai_model=str(p.get("model") or p.get("ai_model") or "").strip() or None,
+            elevenlabs_api_key=p.get("elevenlabs_api_key"),
             on_log=log,
             on_progress=on_clip_progress,
         )

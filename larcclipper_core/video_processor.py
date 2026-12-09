@@ -458,6 +458,8 @@ def composite_overlays_and_captions(
     ass_path: Optional[str | Path] = None,
     hook_png: Optional[str | Path] = None,
     hook_duration: float = 3.5,
+    hook_pos_x: float = 50.0,
+    hook_pos_y: float = 8.0,
     logo_png: Optional[str | Path] = None,
     logo_position: str = "top-right",
     credit_png: Optional[str | Path] = None,
@@ -468,6 +470,9 @@ def composite_overlays_and_captions(
     bgm_fade: bool = True,
     sfx_path: Optional[str | Path] = None,
     sfx_volume: float = 0.0,
+    tts_audio_path: Optional[str | Path] = None,
+    tts_volume: float = 1.1,
+    intro_hold_seconds: float = 0.0,
     voice_boost: float = 1.0,
     encoder: str = "libx264",
     quality: str = "balanced",
@@ -487,12 +492,24 @@ def composite_overlays_and_captions(
     cur_label = "[0:v]"
     next_input_idx = 1
 
-    # 1. Hook banner (timed overlay near top of frame; hook_duration <= 0 means entire clip)
+    # 0. Intro freeze-frame hold for Hook TTS narration (before overlays & captions)
+    intro_hold = max(0.0, float(intro_hold_seconds or 0.0))
+    if intro_hold > 0.0:
+        filters.append(f"[0:v]tpad=start_duration={intro_hold:.3f}:start_mode=clone[vtpad]")
+        cur_label = "[vtpad]"
+
+    # 1. Hook banner (timed overlay with clamped X/Y anchor; hook_duration <= 0 means entire clip)
     if hook_png and Path(str(hook_png)).is_file():
         out_label = f"[v{next_input_idx}]"
+        hx = max(0.10, min(0.90, float(50.0 if hook_pos_x is None else hook_pos_x) / 100.0))
+        hy = max(0.04, min(0.85, float(8.0 if hook_pos_y is None else hook_pos_y) / 100.0))
+        overlay_xy = (
+            f"'max(W*0.04,min(W-w-W*0.04,W*{hx:.4f}-w/2))':"
+            f"'max(H*0.02,min(H-h-H*0.02,H*{hy:.4f}))'"
+        )
         raw_dur = 3.5 if hook_duration is None else float(hook_duration)
         if raw_dur > 0:
-            dur = max(1.0, raw_dur)
+            dur = max(1.0, raw_dur, intro_hold + 0.4) if intro_hold > 0.0 else max(1.0, raw_dur)
             fade_out_st = max(0.30, dur - 0.30)
             inputs.extend(["-loop", "1", "-t", f"{dur + 0.1:.2f}", "-i", str(hook_png)])
             hk_label = f"[hk{next_input_idx}]"
@@ -502,11 +519,11 @@ def composite_overlays_and_captions(
                 f"fade=t=out:st={fade_out_st:.2f}:d=0.30:alpha=1{hk_label}"
             )
             filters.append(
-                f"{cur_label}{hk_label}overlay=(W-w)/2:H*0.075:shortest=0:eof_action=pass{out_label}"
+                f"{cur_label}{hk_label}overlay={overlay_xy}:shortest=0:eof_action=pass{out_label}"
             )
         else:
             inputs.extend(["-i", str(hook_png)])
-            filters.append(f"{cur_label}[{next_input_idx}:v]overlay=(W-w)/2:H*0.075{out_label}")
+            filters.append(f"{cur_label}[{next_input_idx}:v]overlay={overlay_xy}{out_label}")
         cur_label = out_label
         next_input_idx += 1
 
@@ -540,18 +557,45 @@ def composite_overlays_and_captions(
             filters.append(f"{cur_label}ass='{escaped}'{out_label}")
         cur_label = out_label
 
-    # 5. Optional Audio Mixing (Voice Boost + BGM loop/fade + Intro SFX)
+    # 5. Optional Audio Mixing (Voice Boost + Hook TTS + BGM loop/fade + Intro SFX)
     has_bgm = bool(bgm_path and Path(str(bgm_path)).is_file() and float(bgm_volume or 0.0) > 0.001)
     has_sfx = bool(sfx_path and Path(str(sfx_path)).is_file() and float(sfx_volume or 0.0) > 0.001)
+    tvol_raw = 1.1 if tts_volume is None else float(tts_volume)
+    has_tts = bool(tts_audio_path and Path(str(tts_audio_path)).is_file() and tvol_raw > 0.001)
     vb = max(0.1, min(3.0, float(voice_boost if voice_boost is not None else 1.0)))
-    needs_audio_filter = has_bgm or has_sfx or (info["has_audio"] and abs(vb - 1.0) > 0.01)
+    needs_audio_filter = (
+        has_bgm
+        or has_sfx
+        or has_tts
+        or (info["has_audio"] and (intro_hold > 0.0 or abs(vb - 1.0) > 0.01))
+    )
     audio_map: Optional[str] = None
 
     if needs_audio_filter:
+        clip_dur = float(info.get("duration") or 0.0)
+        total_dur = clip_dur + intro_hold
         audio_labels: List[str] = []
+
         if info["has_audio"]:
-            filters.append(f"[0:a]volume={vb:.3f}[va]")
+            va_chain = f"[0:a]volume={vb:.3f}"
+            if intro_hold > 0.0:
+                delay_ms = int(round(intro_hold * 1000))
+                va_chain += f",adelay={delay_ms}:all=1"
+            va_chain += ",aresample=48000,aformat=channel_layouts=stereo[va]"
+            filters.append(va_chain)
             audio_labels.append("[va]")
+        elif has_bgm or has_sfx or has_tts:
+            filters.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={max(0.5, total_dur):.3f}[va]")
+            audio_labels.append("[va]")
+
+        if has_tts:
+            inputs.extend(["-i", str(tts_audio_path)])
+            tvol = max(0.1, min(2.0, tvol_raw))
+            filters.append(
+                f"[{next_input_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={tvol:.3f}[tts]"
+            )
+            audio_labels.append("[tts]")
+            next_input_idx += 1
 
         if has_bgm:
             inputs.extend(["-stream_loop", "-1"])
@@ -560,12 +604,11 @@ def composite_overlays_and_captions(
                 inputs.extend(["-ss", f"{bstart:.2f}"])
             inputs.extend(["-i", str(bgm_path)])
             bvol = max(0.01, min(1.0, float(bgm_volume)))
-            bgm_chain = f"[{next_input_idx}:a]volume={bvol:.3f}"
+            bgm_chain = f"[{next_input_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={bvol:.3f}"
             if bgm_fade:
                 bgm_chain += ",afade=t=in:st=0:d=1.5"
-                clip_dur = float(info.get("duration") or 0.0)
-                if clip_dur > 3.0:
-                    bgm_chain += f",afade=t=out:st={max(0.0, clip_dur - 2.0):.2f}:d=2.0"
+                if total_dur > 3.0:
+                    bgm_chain += f",afade=t=out:st={max(0.0, total_dur - 2.0):.2f}:d=2.0"
             bgm_chain += "[bgm]"
             filters.append(bgm_chain)
             audio_labels.append("[bgm]")
@@ -574,13 +617,15 @@ def composite_overlays_and_captions(
         if has_sfx:
             inputs.extend(["-i", str(sfx_path)])
             svol = max(0.01, min(1.5, float(sfx_volume)))
-            filters.append(f"[{next_input_idx}:a]volume={svol:.3f}[sfx]")
+            filters.append(
+                f"[{next_input_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={svol:.3f}[sfx]"
+            )
             audio_labels.append("[sfx]")
             next_input_idx += 1
 
         if len(audio_labels) >= 2:
             filters.append(
-                f"{''.join(audio_labels)}amix=inputs={len(audio_labels)}:duration=first:dropout_transition=2:normalize=0[aout]"
+                f"{''.join(audio_labels)}amix=inputs={len(audio_labels)}:duration=first:dropout_transition=0:normalize=0[aout]"
             )
             audio_map = "[aout]"
         elif len(audio_labels) == 1:
