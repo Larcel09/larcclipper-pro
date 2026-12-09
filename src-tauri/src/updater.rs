@@ -1,16 +1,13 @@
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-#[cfg(not(test))]
-use futures_util::StreamExt;
-#[cfg(not(test))]
-use std::io::Write;
 #[cfg(not(test))]
 use tauri::{AppHandle, Emitter};
 
@@ -18,8 +15,44 @@ pub const DEFAULT_GITHUB_REPO: &str = "Larcel09/larcclipper-pro";
 pub const DEFAULT_LATEST_API_URL: &str =
     "https://api.github.com/repos/Larcel09/larcclipper-pro/releases/latest";
 const TRUSTED_RELEASE_URL_PREFIX: &str = "https://github.com/Larcel09/larcclipper-pro/";
+const TRUSTED_DOWNLOAD_URL_PREFIX: &str =
+    "https://github.com/Larcel09/larcclipper-pro/releases/download/";
 
 static CANCEL_DOWNLOAD: AtomicBool = AtomicBool::new(false);
+#[cfg(not(test))]
+static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+pub struct UpdateRunGuard<'a> {
+    flag: &'a AtomicBool,
+    release_on_drop: bool,
+}
+
+impl<'a> UpdateRunGuard<'a> {
+    pub fn acquire(flag: &'a AtomicBool) -> Result<Self, String> {
+        if flag
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("An app update is already in progress.".into());
+        }
+        Ok(Self {
+            flag,
+            release_on_drop: true,
+        })
+    }
+
+    pub fn keep_locked_until_exit(&mut self) {
+        self.release_on_drop = false;
+    }
+}
+
+impl Drop for UpdateRunGuard<'_> {
+    fn drop(&mut self) {
+        if self.release_on_drop {
+            self.flag.store(false, Ordering::SeqCst);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -431,16 +464,54 @@ pub fn validate_safe_asset_name(name: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-pub fn validate_download_url(raw: &str) -> Result<String, String> {
+fn url_origin_prefix(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.starts_with("https://")
-        || trimmed.starts_with("http://127.0.0.1:")
-        || trimmed.starts_with("http://localhost:")
-    {
-        Ok(trimmed.to_string())
-    } else {
-        Err("Update download URL must use HTTPS.".into())
+    let (scheme, rest) = trimmed.split_once("://")?;
+    let authority = rest.split('/').next()?.split('?').next()?.split('#').next()?;
+    if authority.is_empty() {
+        return None;
     }
+    Some(format!(
+        "{}://{}/",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase()
+    ))
+}
+
+pub fn validate_download_url_with_override(
+    raw: &str,
+    api_override: Option<&str>,
+) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || lower.contains("%2e%2e")
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("Update download URL is invalid.".into());
+    }
+    if trimmed.starts_with(TRUSTED_DOWNLOAD_URL_PREFIX) {
+        return Ok(trimmed.to_string());
+    }
+    if let Some(override_url) = api_override.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(origin_prefix) = url_origin_prefix(override_url) {
+            if lower.starts_with(&origin_prefix) {
+                return Ok(trimmed.to_string());
+            }
+        }
+    }
+    Err(format!(
+        "Refusing untrusted update download URL (must start with {TRUSTED_DOWNLOAD_URL_PREFIX})."
+    ))
+}
+
+pub fn validate_download_url(raw: &str) -> Result<String, String> {
+    let api_override = std::env::var("LARCCLIPPER_UPDATE_API_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    validate_download_url_with_override(raw, api_override.as_deref())
 }
 
 pub async fn check_app_update_from_url(api_url: &str) -> Result<UpdateCheckResult, String> {
@@ -545,29 +616,23 @@ pub async fn check_app_update_async() -> Result<UpdateCheckResult, String> {
     check_app_update_from_url(&api_url).await
 }
 
-#[cfg(not(test))]
-fn emit_progress(
-    app: &AppHandle,
+fn make_progress(
     stage: &str,
     percent: u8,
     downloaded_bytes: u64,
     total_bytes: u64,
     message: impl Into<String>,
-) {
-    let _ = app.emit(
-        "app-update-progress",
-        UpdateProgressEvent {
-            stage: stage.to_string(),
-            percent,
-            downloaded_bytes,
-            total_bytes,
-            message: message.into(),
-        },
-    );
+) -> UpdateProgressEvent {
+    UpdateProgressEvent {
+        stage: stage.to_string(),
+        percent,
+        downloaded_bytes,
+        total_bytes,
+        message: message.into(),
+    }
 }
 
-#[cfg(not(test))]
-fn move_verified_to_downloads(part_path: &Path, dest_path: &Path) -> Result<(), String> {
+pub fn move_verified_to_downloads(part_path: &Path, dest_path: &Path) -> Result<(), String> {
     if let Some(parent) = dest_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed creating download folder '{}': {e}", parent.display()))?;
@@ -587,7 +652,6 @@ fn move_verified_to_downloads(part_path: &Path, dest_path: &Path) -> Result<(), 
     Ok(())
 }
 
-#[cfg(not(test))]
 async fn fetch_expected_sha256(sha_url: &str, asset_name: &str) -> Result<String, String> {
     let meta_client = reqwest::Client::builder()
         .user_agent(updater_user_agent())
@@ -613,12 +677,12 @@ async fn fetch_expected_sha256(sha_url: &str, asset_name: &str) -> Result<String
     parse_expected_sha256(&sums_text, asset_name)
 }
 
-#[cfg(not(test))]
 async fn stream_asset_to_part(
-    app: &AppHandle,
     asset_url: &str,
     asset_name: &str,
     part_path: &Path,
+    cancel_flag: &AtomicBool,
+    on_progress: &mut impl FnMut(UpdateProgressEvent),
 ) -> Result<(u64, u64), String> {
     let dl_client = reqwest::Client::builder()
         .user_agent(updater_user_agent())
@@ -636,15 +700,25 @@ async fn stream_asset_to_part(
         return Err(format!("Update download returned HTTP {}.", dl_resp.status()));
     }
 
+    if cancel_flag.load(Ordering::SeqCst) {
+        on_progress(make_progress(
+            "cancelled",
+            0,
+            0,
+            0,
+            "Update download cancelled.",
+        ));
+        return Err("Update download cancelled.".into());
+    }
+
     let total_bytes = dl_resp.content_length().unwrap_or(0);
-    emit_progress(
-        app,
+    on_progress(make_progress(
         "downloading",
         0,
         0,
         total_bytes,
         format!("Downloading {asset_name}..."),
-    );
+    ));
 
     let mut out_file = File::create(part_path)
         .map_err(|e| format!("Failed creating partial update file: {e}"))?;
@@ -653,17 +727,16 @@ async fn stream_asset_to_part(
     let mut last_percent: i16 = -1;
 
     while let Some(chunk_res) = stream.next().await {
-        if CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
+        if cancel_flag.load(Ordering::SeqCst) {
             drop(out_file);
             let _ = fs::remove_file(part_path);
-            emit_progress(
-                app,
+            on_progress(make_progress(
                 "cancelled",
                 0,
                 downloaded_bytes,
                 total_bytes,
                 "Update download cancelled.",
-            );
+            ));
             return Err("Update download cancelled.".into());
         }
 
@@ -691,14 +764,13 @@ async fn stream_asset_to_part(
         let is_complete = total_bytes > 0 && downloaded_bytes >= total_bytes;
         if last_percent < 0 || (percent as i16 - last_percent) >= 2 || is_complete {
             last_percent = percent as i16;
-            emit_progress(
-                app,
+            on_progress(make_progress(
                 "downloading",
                 percent,
                 downloaded_bytes,
                 total_bytes,
                 format!("Downloading {asset_name}..."),
-            );
+            ));
         }
     }
 
@@ -709,86 +781,105 @@ async fn stream_asset_to_part(
     }
     drop(out_file);
 
-    if CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
+    if cancel_flag.load(Ordering::SeqCst) {
         let _ = fs::remove_file(part_path);
-        emit_progress(
-            app,
+        on_progress(make_progress(
             "cancelled",
             0,
             downloaded_bytes,
             total_bytes,
             "Update download cancelled.",
-        );
+        ));
         return Err("Update download cancelled.".into());
     }
 
     let effective_total = total_bytes.max(downloaded_bytes);
     if last_percent < 100 {
-        emit_progress(
-            app,
+        on_progress(make_progress(
             "downloading",
             100,
             downloaded_bytes,
             effective_total,
             format!("Downloaded {asset_name}."),
-        );
+        ));
     }
 
     Ok((downloaded_bytes, effective_total))
 }
 
-#[cfg(not(test))]
-pub async fn download_and_apply_update_async(
-    app: AppHandle,
-    req: UpdateDownloadRequest,
+#[allow(clippy::too_many_arguments)]
+pub async fn download_and_apply_core(
+    req: &UpdateDownloadRequest,
+    updates_dir: &Path,
+    launcher_override: Option<PathBuf>,
+    fallback_download_dir: Option<PathBuf>,
+    api_override: Option<&str>,
+    in_progress_flag: &AtomicBool,
+    cancel_flag: &AtomicBool,
+    mut on_progress: impl FnMut(UpdateProgressEvent),
+    on_relaunch: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<UpdateApplyResult, String> {
-    CANCEL_DOWNLOAD.store(false, Ordering::SeqCst);
+    let mut run_guard = UpdateRunGuard::acquire(in_progress_flag)?;
 
     let asset_name = validate_safe_asset_name(&req.asset_name)?;
-    let sha_url = validate_download_url(&req.sha256_url)?;
-    let asset_url = validate_download_url(&req.asset_download_url)?;
+    let sha_url = validate_download_url_with_override(&req.sha256_url, api_override)?;
+    let asset_url = validate_download_url_with_override(&req.asset_download_url, api_override)?;
 
-    emit_progress(&app, "downloading", 0, 0, 0, "Fetching SHA-256 checksum...");
+    cancel_flag.store(false, Ordering::SeqCst);
+
+    on_progress(make_progress(
+        "downloading",
+        0,
+        0,
+        0,
+        "Fetching SHA-256 checksum...",
+    ));
 
     let expected_sha256 = match fetch_expected_sha256(&sha_url, &asset_name).await {
         Ok(sha) => sha,
         Err(err) => {
-            emit_progress(&app, "error", 0, 0, 0, &err);
+            on_progress(make_progress("error", 0, 0, 0, &err));
             return Err(err);
         }
     };
 
-    if CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
-        emit_progress(&app, "cancelled", 0, 0, 0, "Update download cancelled.");
+    if cancel_flag.load(Ordering::SeqCst) {
+        on_progress(make_progress(
+            "cancelled",
+            0,
+            0,
+            0,
+            "Update download cancelled.",
+        ));
         return Err("Update download cancelled.".into());
     }
 
-    let updates_dir = crate::config_store::app_data_dir().join("updates");
-    fs::create_dir_all(&updates_dir)
+    fs::create_dir_all(updates_dir)
         .map_err(|e| format!("Failed preparing updates folder: {e}"))?;
     let part_path = updates_dir.join(format!("{asset_name}.part"));
     let _ = fs::remove_file(&part_path);
 
     let (downloaded_bytes, effective_total) =
-        match stream_asset_to_part(&app, &asset_url, &asset_name, &part_path).await {
+        match stream_asset_to_part(&asset_url, &asset_name, &part_path, cancel_flag, &mut on_progress)
+            .await
+        {
             Ok(counts) => counts,
             Err(err) => {
                 let _ = fs::remove_file(&part_path);
-                if !CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
-                    emit_progress(&app, "error", 0, 0, 0, &err);
+                if !cancel_flag.load(Ordering::SeqCst) {
+                    on_progress(make_progress("error", 0, 0, 0, &err));
                 }
                 return Err(err);
             }
         };
 
-    emit_progress(
-        &app,
+    on_progress(make_progress(
         "verifying",
         100,
         downloaded_bytes,
         effective_total,
         "Verifying SHA-256 checksum and SFX integrity...",
-    );
+    ));
 
     let verify_path = part_path.clone();
     let expected_clone = expected_sha256.clone();
@@ -799,19 +890,24 @@ pub async fn download_and_apply_update_async(
 
     if let Err(err) = verify_res {
         let _ = fs::remove_file(&part_path);
-        emit_progress(&app, "error", 100, downloaded_bytes, effective_total, &err);
+        on_progress(make_progress(
+            "error",
+            100,
+            downloaded_bytes,
+            effective_total,
+            &err,
+        ));
         return Err(err);
     }
 
-    if let Some(launcher) = detect_writable_launcher_exe() {
-        emit_progress(
-            &app,
+    if let Some(launcher) = launcher_override {
+        on_progress(make_progress(
             "applying",
             100,
             downloaded_bytes,
             effective_total,
             "Replacing launcher executable...",
-        );
+        ));
 
         let launcher_clone = launcher.clone();
         let part_clone = part_path.clone();
@@ -823,70 +919,119 @@ pub async fn download_and_apply_update_async(
 
         if let Err(err) = replace_res {
             let _ = fs::remove_file(&part_path);
-            emit_progress(&app, "error", 100, downloaded_bytes, effective_total, &err);
+            on_progress(make_progress(
+                "error",
+                100,
+                downloaded_bytes,
+                effective_total,
+                &err,
+            ));
             return Err(err);
         }
 
-        crate::sidecar::cancel_sidecar_jobs(None);
-
-        let mut cmd = std::process::Command::new(&launcher);
-        if let Some(parent) = launcher.parent() {
-            cmd.current_dir(parent);
-        }
-        if let Err(e) = cmd.spawn() {
-            let msg = format!(
-                "Update installed, but failed relaunching '{}': {e}",
-                launcher.display()
-            );
-            emit_progress(&app, "error", 100, downloaded_bytes, effective_total, &msg);
-            return Err(msg);
+        if let Err(err) = on_relaunch(&launcher) {
+            on_progress(make_progress(
+                "error",
+                100,
+                downloaded_bytes,
+                effective_total,
+                &err,
+            ));
+            return Err(err);
         }
 
-        emit_progress(
-            &app,
+        on_progress(make_progress(
             "relaunching",
             100,
             downloaded_bytes,
             effective_total,
             "Relaunching LarcClipper Pro...",
-        );
+        ));
 
-        let app_exit = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(150));
-            app_exit.exit(0);
-        });
+        run_guard.keep_locked_until_exit();
 
         Ok(UpdateApplyResult {
             mode: "relaunching".to_string(),
             saved_path: None,
-            release_url: req.release_url,
+            release_url: req.release_url.clone(),
         })
     } else {
-        let dest_dir = dirs::download_dir().unwrap_or(updates_dir);
+        let dest_dir = fallback_download_dir.unwrap_or_else(|| updates_dir.to_path_buf());
         let dest_path = dest_dir.join(&asset_name);
         if let Err(err) = move_verified_to_downloads(&part_path, &dest_path) {
             let _ = fs::remove_file(&part_path);
-            emit_progress(&app, "error", 100, downloaded_bytes, effective_total, &err);
+            on_progress(make_progress(
+                "error",
+                100,
+                downloaded_bytes,
+                effective_total,
+                &err,
+            ));
             return Err(err);
         }
 
         let saved_str = dest_path.to_string_lossy().into_owned();
-        emit_progress(
-            &app,
+        on_progress(make_progress(
             "fallback_saved",
             100,
             downloaded_bytes,
             effective_total,
             format!("Saved verified installer to {saved_str}"),
-        );
+        ));
 
         Ok(UpdateApplyResult {
             mode: "downloaded".to_string(),
             saved_path: Some(saved_str),
-            release_url: req.release_url,
+            release_url: req.release_url.clone(),
         })
     }
+}
+
+#[cfg(not(test))]
+pub async fn download_and_apply_update_async(
+    app: AppHandle,
+    req: UpdateDownloadRequest,
+) -> Result<UpdateApplyResult, String> {
+    let updates_dir = crate::config_store::app_data_dir().join("updates");
+    let api_override = std::env::var("LARCCLIPPER_UPDATE_API_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    download_and_apply_core(
+        &req,
+        &updates_dir,
+        detect_writable_launcher_exe(),
+        dirs::download_dir(),
+        api_override.as_deref(),
+        &UPDATE_IN_PROGRESS,
+        &CANCEL_DOWNLOAD,
+        |ev| {
+            let _ = app.emit("app-update-progress", ev);
+        },
+        |launcher| {
+            crate::sidecar::cancel_sidecar_jobs(None);
+
+            let mut cmd = std::process::Command::new(launcher);
+            if let Some(parent) = launcher.parent() {
+                cmd.current_dir(parent);
+            }
+            cmd.spawn().map_err(|e| {
+                format!(
+                    "Update installed, but failed relaunching '{}': {e}",
+                    launcher.display()
+                )
+            })?;
+
+            let app_exit = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                app_exit.exit(0);
+            });
+            Ok(())
+        },
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -1120,8 +1265,10 @@ mod tests {
         assert!(validate_safe_asset_name("dir\\evil.exe").is_err());
 
         assert!(validate_download_url("https://github.com/Larcel09/larcclipper-pro/releases/download/v0.5.1/SHA256SUMS.txt").is_ok());
-        assert!(validate_download_url("http://127.0.0.1:8080/SHA256SUMS.txt").is_ok());
+        assert!(validate_download_url("http://127.0.0.1:8080/SHA256SUMS.txt").is_err());
+        assert!(validate_download_url("http://localhost:8080/SHA256SUMS.txt").is_err());
         assert!(validate_download_url("file:///C:/Windows/win.ini").is_err());
+        assert!(validate_download_url("https://evil.com/payload.exe").is_err());
         assert!(validate_download_url("http://evil.com/payload.exe").is_err());
     }
 
@@ -1189,6 +1336,452 @@ mod tests {
         let draft_res = rt.block_on(check_app_update_from_url(&draft_url)).unwrap();
         let _ = draft_handle.join().unwrap();
         assert!(!draft_res.update_available);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn validate_download_url_blocks_untrusted_https_and_loopback_without_override() {
+        assert!(validate_download_url_with_override(
+            "https://github.com/Larcel09/larcclipper-pro/releases/download/v0.5.1/LarcClipper-Pro-v0.5.1-windows-x64.exe",
+            None
+        )
+        .is_ok());
+        assert!(validate_download_url_with_override(
+            "https://github.com/Larcel09/larcclipper-pro/releases/download/v0.5.1/SHA256SUMS.txt",
+            None
+        )
+        .is_ok());
+
+        // Without override, arbitrary HTTPS, foreign GitHub repo, loopback HTTP, file://, and traversal are rejected
+        assert!(validate_download_url_with_override("https://evil.com/SHA256SUMS.txt", None).is_err());
+        assert!(validate_download_url_with_override(
+            "https://github.com/attacker/larcclipper-pro/releases/download/v0.5.1/SHA256SUMS.txt",
+            None
+        )
+        .is_err());
+        assert!(validate_download_url_with_override(
+            "https://github.com/Larcel09/larcclipper-pro/releases/download/../../attacker/repo/x.exe",
+            None
+        )
+        .is_err());
+        assert!(validate_download_url_with_override("http://127.0.0.1:8080/SHA256SUMS.txt", None).is_err());
+        assert!(validate_download_url_with_override("http://localhost:8080/SHA256SUMS.txt", None).is_err());
+        assert!(validate_download_url_with_override("file:///C:/Windows/win.ini", None).is_err());
+
+        // With explicit LARCCLIPPER_UPDATE_API_URL override, only the matching override origin (plus official repo) is allowed
+        let override_url = Some("http://127.0.0.1:9000/releases/latest");
+        assert!(validate_download_url_with_override(
+            "http://127.0.0.1:9000/SHA256SUMS.txt",
+            override_url
+        )
+        .is_ok());
+        assert!(validate_download_url_with_override(
+            "http://127.0.0.1:9001/SHA256SUMS.txt",
+            override_url
+        )
+        .is_err());
+        assert!(validate_download_url_with_override(
+            "https://evil.com/SHA256SUMS.txt",
+            override_url
+        )
+        .is_err());
+    }
+
+    fn serve_mock_routes(
+        routes: Vec<(&'static str, Vec<u8>, usize)>,
+    ) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let owned_routes: Vec<(String, Vec<u8>, usize)> = routes
+            .into_iter()
+            .map(|(p, b, chunk)| (p.to_string(), b, chunk))
+            .collect();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..owned_routes.len() {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req_line = String::new();
+                let _ = reader.read_line(&mut req_line);
+                loop {
+                    let mut line = String::new();
+                    let n = reader.read_line(&mut line).unwrap_or(0);
+                    if n == 0 || line == "\r\n" || line == "\n" {
+                        break;
+                    }
+                }
+                let path = req_line
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/")
+                    .to_string();
+                if let Some((_, body, chunk_delay_ms)) =
+                    owned_routes.iter().find(|(p, _, _)| p == &path)
+                {
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    if *chunk_delay_ms > 0 {
+                        let mid = body.len() / 2;
+                        let _ = stream.write_all(&body[..mid]);
+                        let _ = stream.flush();
+                        std::thread::sleep(Duration::from_millis(*chunk_delay_ms as u64));
+                        let _ = stream.write_all(&body[mid..]);
+                    } else {
+                        let _ = stream.write_all(body);
+                    }
+                    let _ = stream.flush();
+                } else {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = stream.flush();
+                }
+            }
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[test]
+    fn end_to_end_pipeline_cleans_part_on_failures_and_supports_self_replace_and_fallback() {
+        let tmp = make_temp_dir("larc_upd_e2e");
+        let updates_dir = tmp.join("updates");
+        let launcher_dir = tmp.join("install");
+        let downloads_dir = tmp.join("downloads");
+        fs::create_dir_all(&updates_dir).unwrap();
+        fs::create_dir_all(&launcher_dir).unwrap();
+        fs::create_dir_all(&downloads_dir).unwrap();
+
+        let launcher = launcher_dir.join("LarcClipper Pro.exe");
+        fs::write(&launcher, b"OLD_LAUNCHER_BYTES").unwrap();
+
+        let asset_name = "LarcClipper-Pro-v99.0.0-windows-x64.exe";
+        let valid_sfx = build_fake_sfx(
+            &[
+                ("larcclipper-app.exe", b"NEW_APP"),
+                ("sidecar/larcclipper-sidecar.exe", b"NEW_SIDECAR"),
+            ],
+            true,
+        );
+        let valid_sha = sha256_hex(&valid_sfx);
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+
+        // 1. Missing asset entry in SHA256SUMS.txt -> fails fast, no .part left, launcher intact
+        let (base1, h1) = serve_mock_routes(vec![(
+            "/SHA256SUMS.txt",
+            format!("{valid_sha}  Other.exe\n").into_bytes(),
+            0,
+        )]);
+        let req1 = UpdateDownloadRequest {
+            latest_version: "99.0.0".into(),
+            asset_name: asset_name.into(),
+            asset_download_url: format!("{base1}/{asset_name}"),
+            sha256_url: format!("{base1}/SHA256SUMS.txt"),
+            release_url: "https://github.com/Larcel09/larcclipper-pro/releases/tag/v99.0.0".into(),
+        };
+        let mut ev1 = Vec::new();
+        let guard1 = AtomicBool::new(false);
+        let cancel1 = AtomicBool::new(false);
+        let res1 = rt.block_on(download_and_apply_core(
+            &req1,
+            &updates_dir,
+            Some(launcher.clone()),
+            Some(downloads_dir.clone()),
+            Some(&format!("{base1}/releases/latest")),
+            &guard1,
+            &cancel1,
+            |e| ev1.push(e),
+            |_| Ok(()),
+        ));
+        let _ = h1.join();
+        assert!(res1.is_err());
+        assert!(!updates_dir.join(format!("{asset_name}.part")).exists());
+        assert_eq!(fs::read(&launcher).unwrap(), b"OLD_LAUNCHER_BYTES");
+        assert!(ev1.iter().any(|e| e.stage == "error"));
+
+        // 2. SHA-256 mismatch -> downloads .part, fails verify, deletes .part, launcher intact
+        let mut tampered_sfx = valid_sfx.clone();
+        let last = tampered_sfx.len() - 1;
+        tampered_sfx[last] ^= 0x55;
+        let (base2, h2) = serve_mock_routes(vec![
+            (
+                "/SHA256SUMS.txt",
+                format!("{valid_sha}  {asset_name}\n").into_bytes(),
+                0,
+            ),
+            ("/LarcClipper-Pro-v99.0.0-windows-x64.exe", tampered_sfx, 0),
+        ]);
+        let req2 = UpdateDownloadRequest {
+            asset_download_url: format!("{base2}/{asset_name}"),
+            sha256_url: format!("{base2}/SHA256SUMS.txt"),
+            ..req1.clone()
+        };
+        let mut ev2 = Vec::new();
+        let guard2 = AtomicBool::new(false);
+        let cancel2 = AtomicBool::new(false);
+        let res2 = rt.block_on(download_and_apply_core(
+            &req2,
+            &updates_dir,
+            Some(launcher.clone()),
+            Some(downloads_dir.clone()),
+            Some(&format!("{base2}/releases/latest")),
+            &guard2,
+            &cancel2,
+            |e| ev2.push(e),
+            |_| Ok(()),
+        ));
+        let _ = h2.join();
+        assert!(res2.is_err());
+        assert!(!updates_dir.join(format!("{asset_name}.part")).exists());
+        assert_eq!(fs::read(&launcher).unwrap(), b"OLD_LAUNCHER_BYTES");
+        assert!(ev2.iter().any(|e| e.stage == "error"));
+
+        // 3. Non-SFX payload with matching SHA-256 -> fails ZIP/SFX verify, deletes .part, launcher intact
+        let non_sfx = b"MZ_TRUNCATED_NOT_A_ZIP_SFX".to_vec();
+        let non_sfx_sha = sha256_hex(&non_sfx);
+        let (base3, h3) = serve_mock_routes(vec![
+            (
+                "/SHA256SUMS.txt",
+                format!("{non_sfx_sha}  {asset_name}\n").into_bytes(),
+                0,
+            ),
+            ("/LarcClipper-Pro-v99.0.0-windows-x64.exe", non_sfx, 0),
+        ]);
+        let req3 = UpdateDownloadRequest {
+            asset_download_url: format!("{base3}/{asset_name}"),
+            sha256_url: format!("{base3}/SHA256SUMS.txt"),
+            ..req1.clone()
+        };
+        let mut ev3 = Vec::new();
+        let guard3 = AtomicBool::new(false);
+        let cancel3 = AtomicBool::new(false);
+        let res3 = rt.block_on(download_and_apply_core(
+            &req3,
+            &updates_dir,
+            Some(launcher.clone()),
+            Some(downloads_dir.clone()),
+            Some(&format!("{base3}/releases/latest")),
+            &guard3,
+            &cancel3,
+            |e| ev3.push(e),
+            |_| Ok(()),
+        ));
+        let _ = h3.join();
+        assert!(res3.is_err());
+        assert!(!updates_dir.join(format!("{asset_name}.part")).exists());
+        assert_eq!(fs::read(&launcher).unwrap(), b"OLD_LAUNCHER_BYTES");
+        assert!(ev3.iter().any(|e| e.stage == "error"));
+
+        // 4. Valid SFX with writable launcher -> swaps exe + creates .old + deletes .part + triggers relaunch
+        let (base4, h4) = serve_mock_routes(vec![
+            (
+                "/SHA256SUMS.txt",
+                format!("{valid_sha}  {asset_name}\n").into_bytes(),
+                0,
+            ),
+            ("/LarcClipper-Pro-v99.0.0-windows-x64.exe", valid_sfx.clone(), 0),
+        ]);
+        let req4 = UpdateDownloadRequest {
+            asset_download_url: format!("{base4}/{asset_name}"),
+            sha256_url: format!("{base4}/SHA256SUMS.txt"),
+            ..req1.clone()
+        };
+        let mut ev4 = Vec::new();
+        let mut relaunched = false;
+        let guard4 = AtomicBool::new(false);
+        let cancel4 = AtomicBool::new(false);
+        let res4 = rt
+            .block_on(download_and_apply_core(
+                &req4,
+                &updates_dir,
+                Some(launcher.clone()),
+                Some(downloads_dir.clone()),
+                Some(&format!("{base4}/releases/latest")),
+                &guard4,
+                &cancel4,
+                |e| ev4.push(e),
+                |p| {
+                    assert_eq!(p, launcher.as_path());
+                    relaunched = true;
+                    Ok(())
+                },
+            ))
+            .unwrap();
+        let _ = h4.join();
+        assert_eq!(res4.mode, "relaunching");
+        assert!(res4.saved_path.is_none());
+        assert!(relaunched);
+        assert_eq!(fs::read(&launcher).unwrap(), valid_sfx);
+        assert_eq!(
+            fs::read(launcher_dir.join("LarcClipper Pro.exe.old")).unwrap(),
+            b"OLD_LAUNCHER_BYTES"
+        );
+        assert!(!updates_dir.join(format!("{asset_name}.part")).exists());
+        assert!(ev4.iter().any(|e| e.stage == "relaunching"));
+
+        // 5. Fallback mode (launcher = None) -> saves verified installer to downloads_dir
+        let (base5, h5) = serve_mock_routes(vec![
+            (
+                "/SHA256SUMS.txt",
+                format!("{valid_sha}  {asset_name}\n").into_bytes(),
+                0,
+            ),
+            ("/LarcClipper-Pro-v99.0.0-windows-x64.exe", valid_sfx.clone(), 0),
+        ]);
+        let req5 = UpdateDownloadRequest {
+            asset_download_url: format!("{base5}/{asset_name}"),
+            sha256_url: format!("{base5}/SHA256SUMS.txt"),
+            ..req1
+        };
+        let mut ev5 = Vec::new();
+        let guard5 = AtomicBool::new(false);
+        let cancel5 = AtomicBool::new(false);
+        let res5 = rt
+            .block_on(download_and_apply_core(
+                &req5,
+                &updates_dir,
+                None,
+                Some(downloads_dir.clone()),
+                Some(&format!("{base5}/releases/latest")),
+                &guard5,
+                &cancel5,
+                |e| ev5.push(e),
+                |_| panic!("relaunch should not run in fallback mode"),
+            ))
+            .unwrap();
+        let _ = h5.join();
+        assert_eq!(res5.mode, "downloaded");
+        let saved = PathBuf::from(res5.saved_path.unwrap());
+        assert_eq!(saved, downloads_dir.join(asset_name));
+        assert_eq!(fs::read(&saved).unwrap(), valid_sfx);
+        assert!(!updates_dir.join(format!("{asset_name}.part")).exists());
+        assert!(ev5.iter().any(|e| e.stage == "fallback_saved"));
+        assert!(!guard5.load(Ordering::SeqCst));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mid_stream_cancellation_and_concurrency_guard_preserve_part_and_launcher() {
+        let tmp = make_temp_dir("larc_upd_cancel_conc");
+        let updates_dir = tmp.join("updates");
+        let launcher_dir = tmp.join("install");
+        fs::create_dir_all(&updates_dir).unwrap();
+        fs::create_dir_all(&launcher_dir).unwrap();
+
+        let launcher = launcher_dir.join("LarcClipper Pro.exe");
+        fs::write(&launcher, b"EXISTING_LAUNCHER").unwrap();
+
+        let asset_name = "LarcClipper-Pro-v99.0.0-windows-x64.exe";
+        let payload = build_fake_sfx(
+            &[
+                ("larcclipper-app.exe", &vec![b'A'; 128 * 1024]),
+                ("sidecar/larcclipper-sidecar.exe", b"SIDECAR"),
+            ],
+            true,
+        );
+        let sha = sha256_hex(&payload);
+        let (base, h) = serve_mock_routes(vec![
+            (
+                "/SHA256SUMS.txt",
+                format!("{sha}  {asset_name}\n").into_bytes(),
+                0,
+            ),
+            ("/LarcClipper-Pro-v99.0.0-windows-x64.exe", payload, 200),
+        ]);
+
+        let req = UpdateDownloadRequest {
+            latest_version: "99.0.0".into(),
+            asset_name: asset_name.into(),
+            asset_download_url: format!("{base}/{asset_name}"),
+            sha256_url: format!("{base}/SHA256SUMS.txt"),
+            release_url: "https://github.com/Larcel09/larcclipper-pro/releases/tag/v99.0.0".into(),
+        };
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let guard = std::sync::Arc::new(AtomicBool::new(false));
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let saw_concurrent_rejection = std::sync::Arc::new(AtomicBool::new(false));
+
+        let part_file = updates_dir.join(format!("{asset_name}.part"));
+        let res = rt.block_on(async {
+            let (tx_active, rx_active) = tokio::sync::oneshot::channel::<()>();
+            let tx_cell = std::sync::Mutex::new(Some(tx_active));
+
+            let req_primary = req.clone();
+            let updates_primary = updates_dir.clone();
+            let launcher_primary = launcher.clone();
+            let api_override = format!("{base}/releases/latest");
+            let guard_primary = guard.clone();
+            let cancel_primary = cancel.clone();
+            let events_primary = events.clone();
+
+            let primary_fut = tokio::spawn(async move {
+                download_and_apply_core(
+                    &req_primary,
+                    &updates_primary,
+                    Some(launcher_primary),
+                    None,
+                    Some(&api_override),
+                    &guard_primary,
+                    &cancel_primary,
+                    |ev| {
+                        if ev.stage == "downloading" && ev.downloaded_bytes > 0 {
+                            if let Some(tx) = tx_cell.lock().unwrap().take() {
+                                let _ = tx.send(());
+                            }
+                        }
+                        events_primary.lock().unwrap().push(ev);
+                    },
+                    |_| Ok(()),
+                )
+                .await
+            });
+
+            // Wait until the first update is actively streaming chunks to `.part`
+            rx_active.await.unwrap();
+            assert!(part_file.is_file(), "Active update should have created .part");
+
+            // A concurrent call to `download_and_apply_core` must be rejected immediately
+            // without resetting `cancel` or deleting the active `.part`.
+            let mut duplicate_events = Vec::new();
+            let dup_res = download_and_apply_core(
+                &req,
+                &updates_dir,
+                Some(launcher.clone()),
+                None,
+                Some(&format!("{base}/releases/latest")),
+                &guard,
+                &cancel,
+                |ev| duplicate_events.push(ev),
+                |_| Ok(()),
+            )
+            .await;
+            assert!(dup_res.is_err());
+            assert!(dup_res.unwrap_err().contains("already in progress"));
+            assert!(duplicate_events.is_empty(), "Duplicate caller must not emit progress events");
+            assert!(part_file.is_file(), "Rejected duplicate call must not delete active .part");
+            saw_concurrent_rejection.store(true, Ordering::SeqCst);
+
+            // Now cancel the active first download mid-stream
+            cancel.store(true, Ordering::SeqCst);
+            primary_fut.await.unwrap()
+        });
+        let _ = h.join();
+
+        assert!(saw_concurrent_rejection.load(Ordering::SeqCst));
+        assert!(res.is_err());
+        assert!(!guard.load(Ordering::SeqCst), "Guard must reset on cancel");
+        assert!(
+            !part_file.exists(),
+            ".part file must be deleted on mid-stream cancellation"
+        );
+        assert_eq!(fs::read(&launcher).unwrap(), b"EXISTING_LAUNCHER");
+        assert!(events.lock().unwrap().iter().any(|e| e.stage == "cancelled"));
 
         let _ = fs::remove_dir_all(&tmp);
     }
