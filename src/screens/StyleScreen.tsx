@@ -377,6 +377,109 @@ export function clampHookPreviewPosition(
   };
 }
 
+export function isAudioAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
+}
+
+export interface AudioPreviewElementLike {
+  src: string;
+  volume: number;
+  currentTime: number;
+  pause: () => void;
+  play: () => Promise<void> | void;
+  removeAttribute?: (name: string) => void;
+  load?: () => void;
+}
+
+export interface AudioPreviewControllerDeps {
+  getAudio: () => AudioPreviewElementLike | null;
+  isMounted: () => boolean;
+  setMode: (mode: 'sfx' | 'tts' | null) => void;
+  setLoadingTts: (loading: boolean) => void;
+  onError: (message: string) => void;
+}
+
+export function createAudioPreviewController(deps: AudioPreviewControllerDeps) {
+  let reqId = 0;
+
+  const isCurrent = (id: number) => deps.isMounted() && id === reqId;
+
+  const stop = (clearSrc = false) => {
+    reqId += 1;
+    const audio = deps.getAudio();
+    if (audio) {
+      audio.pause();
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // ignore if audio has no loaded metadata
+      }
+      if (clearSrc) {
+        audio.removeAttribute?.('src');
+        audio.load?.();
+      }
+    }
+    if (deps.isMounted()) {
+      deps.setMode(null);
+      deps.setLoadingTts(false);
+    }
+  };
+
+  const startAudio = async (
+    myId: number,
+    mode: 'sfx' | 'tts',
+    assetUrl: string,
+    volumePct: number
+  ) => {
+    if (!isCurrent(myId)) return;
+    const audio = deps.getAudio();
+    if (!audio || !assetUrl) return;
+    audio.src = assetUrl;
+    audio.volume = Math.max(0, Math.min(1, volumePct / 100));
+    deps.setMode(mode);
+    await audio.play();
+  };
+
+  const handleError = (myId: number, err: unknown) => {
+    if (!isCurrent(myId)) return;
+    deps.setMode(null);
+    if (!isAudioAbortError(err)) {
+      deps.onError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return {
+    stop,
+    playSfx: async (srcUrl: string, volumePct: number) => {
+      if (!srcUrl || !deps.getAudio()) return;
+      stop();
+      const myId = reqId;
+      try {
+        await startAudio(myId, 'sfx', srcUrl, volumePct);
+      } catch (err) {
+        handleError(myId, err);
+      }
+    },
+    playTts: async (synthesizeAssetUrl: () => Promise<string>, volumePct: number) => {
+      stop();
+      const myId = reqId;
+      deps.setLoadingTts(true);
+      try {
+        const assetUrl = await synthesizeAssetUrl();
+        await startAudio(myId, 'tts', assetUrl, volumePct);
+      } catch (err) {
+        handleError(myId, err);
+      } finally {
+        if (isCurrent(myId)) deps.setLoadingTts(false);
+      }
+    }
+  };
+}
+
 export function StyleScreen() {
   const { t } = useTranslation();
   const highlights = useStudioStore((s) => s.highlights);
@@ -436,17 +539,30 @@ export function StyleScreen() {
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
 
+  const audioHandlersRef = useRef({
+    pushToast,
+    setMode: setPreviewAudioMode,
+    setLoadingTts: setLoadingTtsPreview
+  });
+  audioHandlersRef.current = {
+    pushToast,
+    setMode: setPreviewAudioMode,
+    setLoadingTts: setLoadingTtsPreview
+  };
+
+  const audioControllerRef = useRef<ReturnType<typeof createAudioPreviewController> | null>(null);
+  if (!audioControllerRef.current) {
+    audioControllerRef.current = createAudioPreviewController({
+      getAudio: () => audioPreviewRef.current,
+      isMounted: () => isMountedRef.current,
+      setMode: (mode) => audioHandlersRef.current.setMode(mode),
+      setLoadingTts: (loading) => audioHandlersRef.current.setLoadingTts(loading),
+      onError: (msg) => audioHandlersRef.current.pushToast(msg, 'danger')
+    });
+  }
+
   const stopAudioPreview = () => {
-    const audio = audioPreviewRef.current;
-    if (audio) {
-      audio.pause();
-      try {
-        audio.currentTime = 0;
-      } catch {
-        // ignore if audio has no loaded metadata
-      }
-    }
-    setPreviewAudioMode(null);
+    audioControllerRef.current?.stop();
   };
 
   useEffect(() => {
@@ -507,12 +623,7 @@ export function StyleScreen() {
       isMountedRef.current = false;
       videoRef.current?.pause();
       secondaryVideoRef.current?.pause();
-      const audio = audioPreviewRef.current;
-      if (audio) {
-        audio.pause();
-        audio.removeAttribute('src');
-        audio.load?.();
-      }
+      audioControllerRef.current?.stop(true);
     };
   }, []);
 
@@ -831,20 +942,7 @@ export function StyleScreen() {
           ? studioApi.toAssetUrl(st.sfxName.trim())
           : ''
         : presetEntry?.previewUrl ?? '';
-    if (!srcUrl) return;
-    const audio = audioPreviewRef.current;
-    if (!audio) return;
-    stopAudioPreview();
-    audio.src = srcUrl;
-    audio.volume = Math.max(0, Math.min(1, st.sfxVolume / 100));
-    setPreviewAudioMode('sfx');
-    try {
-      await audio.play();
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      setPreviewAudioMode(null);
-      pushToast(err instanceof Error ? err.message : String(err), 'danger');
-    }
+    await audioControllerRef.current?.playSfx(srcUrl, st.sfxVolume);
   };
 
   const handlePreviewTts = async () => {
@@ -853,29 +951,19 @@ export function StyleScreen() {
       activeClip?.hook_text?.trim() ||
       activeClip?.title?.trim() ||
       t('style.hookTtsSampleText');
-    stopAudioPreview();
-    setLoadingTtsPreview(true);
-    try {
+    const provider = st.hookTtsProvider;
+    const voice = st.hookTtsVoice;
+    const ratePct = st.hookTtsRate;
+    const volumePct = st.hookTtsVolume;
+    await audioControllerRef.current?.playTts(async () => {
       const res = await studioApi.previewHookTts({
         text: ttsText,
-        provider: st.hookTtsProvider,
-        voice: st.hookTtsVoice,
-        ratePct: st.hookTtsRate
+        provider,
+        voice,
+        ratePct
       });
-      if (!isMountedRef.current) return;
-      const audio = audioPreviewRef.current;
-      if (!audio || !res.audioPath) return;
-      audio.src = studioApi.toAssetUrl(res.audioPath);
-      audio.volume = Math.max(0, Math.min(1, st.hookTtsVolume / 100));
-      setPreviewAudioMode('tts');
-      await audio.play();
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      setPreviewAudioMode(null);
-      pushToast(err instanceof Error ? err.message : String(err), 'danger');
-    } finally {
-      if (isMountedRef.current) setLoadingTtsPreview(false);
-    }
+      return res.audioPath ? studioApi.toAssetUrl(res.audioPath) : '';
+    }, volumePct);
   };
 
   const resolvedCredit = resolveCreditPreviewText(
@@ -1144,8 +1232,12 @@ export function StyleScreen() {
         ref={audioPreviewRef}
         preload="none"
         style={{ display: 'none' }}
-        onEnded={() => setPreviewAudioMode(null)}
-        onError={() => setPreviewAudioMode(null)}
+        onEnded={() => {
+          if (isMountedRef.current) setPreviewAudioMode(null);
+        }}
+        onError={() => {
+          if (isMountedRef.current) setPreviewAudioMode(null);
+        }}
       />
       <WizardHeader
         activeStep="style"

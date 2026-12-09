@@ -13,7 +13,9 @@ import { idLocale } from '@/i18n/locales/id';
 import {
   StyleScreen,
   clampHookPreviewPosition,
-  computePreviewCaptionPx
+  computePreviewCaptionPx,
+  createAudioPreviewController,
+  isAudioAbortError
 } from '@/screens/StyleScreen';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
@@ -926,5 +928,120 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(css).toMatch(/\.preview-hook-banner\s*\{[^}]*max-width:\s*86%;/s);
     expect(css).toMatch(/\.preview-hook-banner\s*\{[^}]*pointer-events:\s*auto;/s);
     expect(css).toMatch(/\.preview-hook-banner\.is-dragging\s*\{[^}]*cursor:\s*grabbing;/s);
+  });
+
+  it('guards audio preview against stale async TTS results, clip-switch invalidation, and AbortError playback interruption', async () => {
+    expect(isAudioAbortError(new DOMException('interrupted', 'AbortError'))).toBe(true);
+    expect(isAudioAbortError(new Error('network error'))).toBe(false);
+
+    let mode: 'sfx' | 'tts' | null = null;
+    let loadingTts = false;
+    let mounted = true;
+    const errors: string[] = [];
+
+    let rejectFirstPlay: ((reason?: unknown) => void) | null = null;
+    const pauseCalls: string[] = [];
+    const playHistory: string[] = [];
+
+    const audio = {
+      src: '',
+      volume: 1,
+      currentTime: 0,
+      pause: () => {
+        pauseCalls.push(audio.src);
+        if (rejectFirstPlay) {
+          const rej = rejectFirstPlay;
+          rejectFirstPlay = null;
+          rej(new DOMException('The play() request was interrupted by a call to pause().', 'AbortError'));
+        }
+      },
+      play: () => {
+        playHistory.push(audio.src);
+        if (playHistory.length === 1) {
+          return new Promise<void>((_resolve, reject) => {
+            rejectFirstPlay = reject;
+          });
+        }
+        return Promise.resolve();
+      }
+    };
+
+    const ctrl = createAudioPreviewController({
+      getAudio: () => audio,
+      isMounted: () => mounted,
+      setMode: (next) => {
+        mode = next;
+      },
+      setLoadingTts: (next) => {
+        loadingTts = next;
+      },
+      onError: (msg) => {
+        errors.push(msg);
+      }
+    });
+
+    // 1. Start SFX #1 whose play() is still pending, then immediately start SFX #2.
+    // Pausing SFX #1 triggers AbortError; SFX #2 must keep mode='sfx' with zero error toasts.
+    const firstSfx = ctrl.playSfx('/sfx/whoosh.wav', 80);
+    const secondSfx = ctrl.playSfx('/sfx/pop.wav', 60);
+    await Promise.all([firstSfx, secondSfx]);
+    expect(mode).toBe('sfx');
+    expect(audio.src).toBe('/sfx/pop.wav');
+    expect(audio.volume).toBeCloseTo(0.6);
+    expect(errors).toEqual([]);
+
+    // 2. Start in-flight TTS, then interrupt with SFX preview before TTS resolves.
+    // Stale TTS must NOT clobber audio.src, mode='sfx', or play stale audio.
+    let resolveStaleTts!: (url: string) => void;
+    const staleTts = ctrl.playTts(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveStaleTts = resolve;
+        }),
+      120
+    );
+    expect(loadingTts).toBe(true);
+
+    await ctrl.playSfx('/sfx/ding.wav', 55);
+    expect(loadingTts).toBe(false);
+    expect(mode).toBe('sfx');
+    expect(audio.src).toBe('/sfx/ding.wav');
+
+    resolveStaleTts('asset://localhost/stale_tts.mp3');
+    await staleTts;
+    expect(mode).toBe('sfx');
+    expect(audio.src).toBe('/sfx/ding.wav');
+    expect(playHistory).not.toContain('asset://localhost/stale_tts.mp3');
+    expect(errors).toEqual([]);
+
+    // 3. In-flight TTS invalidated by stop() (clip switch) must clear loadingTts and ignore late rejection.
+    let rejectClipSwitchTts!: (err: unknown) => void;
+    const clipTts = ctrl.playTts(
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          rejectClipSwitchTts = reject;
+        }),
+      110
+    );
+    expect(loadingTts).toBe(true);
+    ctrl.stop();
+    expect(loadingTts).toBe(false);
+    expect(mode).toBeNull();
+    rejectClipSwitchTts(new Error('late timeout'));
+    await clipTts;
+    expect(errors).toEqual([]);
+
+    // 4. Real failure on a current request reports error and resets state.
+    await ctrl.playTts(async () => {
+      throw new Error('ElevenLabs unauthorized');
+    }, 100);
+    expect(loadingTts).toBe(false);
+    expect(mode).toBeNull();
+    expect(errors).toEqual(['ElevenLabs unauthorized']);
+
+    // 5. Unmount invalidation clears src safely without touching state after unmount.
+    mounted = false;
+    ctrl.stop(true);
+    expect(pauseCalls.length).toBeGreaterThan(0);
   });
 });
