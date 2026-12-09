@@ -93,7 +93,7 @@ pub fn ensure_runtime_extracted(self_exe: &Path, runtime_root: &Path) -> Result<
         sanitize_tag(rest)
     } else {
         let meta = fs::metadata(self_exe).map_err(|e| e.to_string())?;
-        format!("v0.4.1-{}", meta.len())
+        format!("v0.5.0-{}", meta.len())
     };
 
     fs::create_dir_all(runtime_root).map_err(|e| e.to_string())?;
@@ -179,7 +179,7 @@ fn sanitize_tag(raw: &str) -> String {
         })
         .collect();
     if cleaned.is_empty() {
-        "v0.4.1".to_string()
+        "v0.5.0".to_string()
     } else {
         cleaned
     }

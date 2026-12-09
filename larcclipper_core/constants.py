@@ -10,7 +10,7 @@ from typing import Dict, Tuple
 
 APP_NAME = "LarcClipperPro"
 APP_DISPLAY_NAME = "LarcClipper Pro"
-APP_VERSION = "0.4.1"
+APP_VERSION = "0.5.0"
 
 SUBPROCESS_FLAGS: int = (
     getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)

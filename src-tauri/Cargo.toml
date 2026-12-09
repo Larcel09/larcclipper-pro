@@ -1,6 +1,6 @@
 [package]
 name = "larcclipper-pro"
-version = "0.4.1"
+version = "0.5.0"
 description = "AI-powered desktop video clipper built on Tauri 2 and Python MediaPipe/OpenCV core."
 authors = ["LarcClipper Pro"]
 edition = "2021"

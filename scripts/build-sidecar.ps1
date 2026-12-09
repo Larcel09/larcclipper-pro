@@ -51,11 +51,11 @@ try {
     if ($Responses["1"].data.status -ne "ok") {
         throw "Unexpected ping output from frozen sidecar."
     }
-    if (-not $Responses["4"].data.ok -or -not $Responses["4"].data.modules.mediapipe_vision -or [int]$Responses["4"].data.bundled_fonts_count -lt 5) {
-        throw "Frozen sidecar self_check failed (mediapipe/core modules/bundled fonts): $($Responses["4"].data | ConvertTo-Json -Compress)"
+    if (-not $Responses["4"].data.ok -or -not $Responses["4"].data.modules.mediapipe_vision -or -not $Responses["4"].data.modules.edge_tts -or [int]$Responses["4"].data.bundled_fonts_count -lt 5 -or [int]$Responses["4"].data.bundled_sfx_count -lt 7) {
+        throw "Frozen sidecar self_check failed (mediapipe/edge_tts/core modules/bundled fonts/bundled sfx): $($Responses["4"].data | ConvertTo-Json -Compress)"
     }
 
-    Write-Host "==> Frozen sidecar smoke test PASSED! (v$($Responses["1"].data.version), mediapipe_vision=$($Responses["4"].data.modules.mediapipe_vision), bundled_fonts=$($Responses["4"].data.bundled_fonts_count))" -ForegroundColor Green
+    Write-Host "==> Frozen sidecar smoke test PASSED! (v$($Responses["1"].data.version), mediapipe_vision=$($Responses["4"].data.modules.mediapipe_vision), edge_tts=$($Responses["4"].data.modules.edge_tts), bundled_fonts=$($Responses["4"].data.bundled_fonts_count), bundled_sfx=$($Responses["4"].data.bundled_sfx_count))" -ForegroundColor Green
     $DirSizeMb = [Math]::Round(((Get-ChildItem -Recurse -File (Split-Path $SidecarExe) | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
     Write-Host "    Output: $SidecarExe (uncompressed dir: $DirSizeMb MB)" -ForegroundColor Gray
 } finally {
