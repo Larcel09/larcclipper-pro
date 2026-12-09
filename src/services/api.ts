@@ -10,15 +10,23 @@ import type {
   DurationPreset,
   EncoderId,
   Highlight,
+  HookSfxPresetId,
+  HookTtsProvider,
   ProjectItem,
   RenderMode,
   StyleConfig,
   SubtitleTrack,
   TimedWord,
   TranscriptLine,
-  TranscriptSource
+  TranscriptSource,
+  TtsVoiceOption
 } from '@/types/domain';
-import { CAPTION_PRESETS, normalizeCaptionPresetId, normalizeHookStyleId } from '@/lib/defaults';
+import {
+  CAPTION_PRESETS,
+  EDGE_TTS_VOICES,
+  normalizeCaptionPresetId,
+  normalizeHookStyleId
+} from '@/lib/defaults';
 import { fmtSec } from '@/lib/format';
 import { buildHighlightPrompt } from '@/lib/prompts';
 
@@ -83,6 +91,7 @@ export interface SecretStatusDto {
   has_s3_access_key: boolean;
   has_s3_secret_key: boolean;
   has_s3_credentials: boolean;
+  has_elevenlabs_api_key: boolean;
 }
 
 export interface RuntimeInfoDto {
@@ -432,7 +441,14 @@ function mapWords(rawWords: any[]): TimedWord[] {
     .filter((w) => w.word.length > 0);
 }
 
-export function mapStyleToPythonOptions(
+function clampFiniteNumber(val: unknown, fallback: number, min: number, max: number): number {
+  if (val === undefined || val === null || val === '') return fallback;
+  const num = Number(val);
+  const safe = Number.isFinite(num) ? num : fallback;
+  return Math.max(min, Math.min(max, safe));
+}
+
+export function buildRenderOptions(
   style: StyleConfig,
   opts: {
     useGpu: boolean;
@@ -481,6 +497,22 @@ export function mapStyleToPythonOptions(
     : style.watermarkPos || 'top-right';
 
   const isOriginal = style.reframeMode === 'original';
+  const rawCaptionSize = Number(style.captionSize);
+  const captionFontSize = Math.max(
+    40,
+    Math.min(
+      110,
+      Math.round(Number.isFinite(rawCaptionSize) && rawCaptionSize > 0 ? rawCaptionSize : presetObj.fontSize)
+    )
+  );
+  const hookSfxPreset: HookSfxPresetId =
+    style.hookSfxPreset || (style.sfxName.trim() ? 'custom' : 'none');
+  const hookTtsProvider: HookTtsProvider =
+    style.hookTtsProvider === 'elevenlabs' ? 'elevenlabs' : 'edge';
+  const hookTtsVoice = String(
+    style.hookTtsVoice || (hookTtsProvider === 'elevenlabs' ? '' : 'id-ID-GadisNeural')
+  ).trim();
+  const hookTtsVolumePct = clampFiniteNumber(style.hookTtsVolume, 110, 50, 150);
 
   return {
     aspect_ratio: isOriginal ? '16:9' : aspectMap[style.ratio] || '9:16',
@@ -509,7 +541,7 @@ export function mapStyleToPythonOptions(
     caption_case: style.captionCase,
     caption_position: position,
     caption_pos_y: Number(style.captionPosY),
-    caption_font_size: style.captionSize !== 64 ? style.captionSize : undefined,
+    caption_font_size: captionFontSize,
     caption_words_per_line: style.oneLineStrict
       ? Math.min(3, presetObj.wordsPerLine)
       : presetObj.wordsPerLine,
@@ -522,6 +554,15 @@ export function mapStyleToPythonOptions(
     hook_style: hookStyleId,
     hook_accent_color: style.hookAccentColor || '#FACC15',
     hook_duration: hookDuration,
+    hook_scale: clampFiniteNumber(style.hookScale, 100, 60, 150),
+    hook_pos_x: clampFiniteNumber(style.hookPosX, 50, 10, 90),
+    hook_pos_y: clampFiniteNumber(style.hookPosY, 8, 4, 85),
+    hook_sfx_preset: hookSfxPreset,
+    hook_tts_enabled: Boolean(style.hookTtsEnabled),
+    hook_tts_provider: hookTtsProvider,
+    hook_tts_voice: hookTtsVoice,
+    hook_tts_rate: Math.round(clampFiniteNumber(style.hookTtsRate, 105, 75, 135)),
+    hook_tts_volume: Math.round((hookTtsVolumePct / 100) * 1000) / 1000,
     logo_path: hasLogo ? style.watermarkLogoPath || '' : '',
     logo_position: style.watermarkPos || 'top-right',
     logo_opacity: Math.max(0.1, Math.min(1, style.watermarkOpacity / 100)),
@@ -540,6 +581,8 @@ export function mapStyleToPythonOptions(
     voice_boost: Math.max(0.1, Math.min(3.0, style.voiceBoost / 100))
   };
 }
+
+export const mapStyleToPythonOptions = buildRenderOptions;
 
 function mapDurationPresetToPython(preset: DurationPreset): string {
   if (preset === '15_45') return '15_45';
@@ -700,7 +743,8 @@ export const studioApi = {
         has_repliz_secret_key: false,
         has_s3_access_key: false,
         has_s3_secret_key: false,
-        has_s3_credentials: false
+        has_s3_credentials: false,
+        has_elevenlabs_api_key: false
       };
     }
     return invoke<SecretStatusDto>('get_secret_status');
@@ -716,12 +760,57 @@ export const studioApi = {
     if (key === 'ai_api_key') return st.has_ai_api_key;
     if (key === 'repliz_access_key') return st.has_repliz_access_key;
     if (key === 'repliz_secret_key') return st.has_repliz_secret_key;
+    if (key === 'elevenlabs_api_key') return st.has_elevenlabs_api_key;
     return false;
   },
 
   async pingSidecar(): Promise<Record<string, any> | null> {
     if (!hasTauri()) return null;
     return sidecarCall('ping');
+  },
+
+  async listTtsVoices(provider: HookTtsProvider, apiKey?: string): Promise<TtsVoiceOption[]> {
+    if (!hasTauri()) {
+      if (provider === 'edge') return [...EDGE_TTS_VOICES];
+      throw requireDesktopError();
+    }
+    const raw = await sidecarCall<{ voices?: any[] }>('tts_list_voices', {
+      provider,
+      elevenlabs_api_key: apiKey ?? ''
+    });
+    const voices = Array.isArray(raw.voices) ? raw.voices : [];
+    return voices
+      .map((v: any) => ({
+        id: String(v?.id || ''),
+        name: String(v?.name || v?.id || ''),
+        locale: String(v?.locale || ''),
+        gender: String(v?.gender || ''),
+        provider: (v?.provider === 'elevenlabs' ? 'elevenlabs' : 'edge') as HookTtsProvider
+      }))
+      .filter((v) => v.id.length > 0);
+  },
+
+  async previewHookTts(params: {
+    text: string;
+    provider: HookTtsProvider;
+    voice: string;
+    ratePct: number;
+    apiKey?: string;
+  }): Promise<{ audioPath: string; cached: boolean; provider: HookTtsProvider; voice: string }> {
+    const ratePct = Math.round(clampFiniteNumber(params.ratePct, 105, 75, 135));
+    const raw = await sidecarCall<Record<string, any>>('tts_preview', {
+      text: params.text,
+      provider: params.provider,
+      voice: params.voice,
+      rate_pct: ratePct,
+      elevenlabs_api_key: params.apiKey ?? ''
+    });
+    return {
+      audioPath: String(raw.audio_path || ''),
+      cached: Boolean(raw.cached),
+      provider: (raw.provider === 'elevenlabs' ? 'elevenlabs' : params.provider) as HookTtsProvider,
+      voice: String(raw.voice || params.voice)
+    };
   },
 
   async probeEngines(): Promise<BinaryStatusDto[]> {

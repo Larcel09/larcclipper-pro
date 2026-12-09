@@ -3,11 +3,13 @@ import type {
   CaptionPreset,
   CaptionPresetId,
   Highlight,
+  HookSfxPresetId,
   HookStyleId,
   HookStylePreset,
   StyleConfig,
   SubtitleTrack,
-  TranscriptLine
+  TranscriptLine,
+  TtsVoiceOption
 } from '@/types/domain';
 import { fmtSec } from '@/lib/format';
 
@@ -261,6 +263,63 @@ export const HOOK_ACCENT_SWATCHES = [
   '#F97316'
 ];
 
+export const HOOK_SFX_PRESETS: { id: HookSfxPresetId; label: string; previewUrl?: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'whoosh', label: 'Whoosh', previewUrl: '/sfx/whoosh.wav' },
+  { id: 'pop', label: 'Pop', previewUrl: '/sfx/pop.wav' },
+  { id: 'ding', label: 'Ding', previewUrl: '/sfx/ding.wav' },
+  { id: 'boom', label: 'Boom', previewUrl: '/sfx/boom.wav' },
+  { id: 'swoosh', label: 'Swoosh', previewUrl: '/sfx/swoosh.wav' },
+  { id: 'shutter', label: 'Shutter', previewUrl: '/sfx/shutter.wav' },
+  { id: 'sparkle', label: 'Sparkle', previewUrl: '/sfx/sparkle.wav' },
+  { id: 'custom', label: 'Custom File' }
+];
+
+export const EDGE_TTS_VOICES: TtsVoiceOption[] = [
+  {
+    id: 'id-ID-GadisNeural',
+    name: 'Gadis (Indonesian Female)',
+    locale: 'id-ID',
+    gender: 'female',
+    provider: 'edge'
+  },
+  {
+    id: 'id-ID-ArdiNeural',
+    name: 'Ardi (Indonesian Male)',
+    locale: 'id-ID',
+    gender: 'male',
+    provider: 'edge'
+  },
+  {
+    id: 'en-US-AndrewNeural',
+    name: 'Andrew (English US Male)',
+    locale: 'en-US',
+    gender: 'male',
+    provider: 'edge'
+  },
+  {
+    id: 'en-US-AriaNeural',
+    name: 'Aria (English US Female)',
+    locale: 'en-US',
+    gender: 'female',
+    provider: 'edge'
+  },
+  {
+    id: 'en-US-GuyNeural',
+    name: 'Guy (English US Male)',
+    locale: 'en-US',
+    gender: 'male',
+    provider: 'edge'
+  },
+  {
+    id: 'en-GB-SoniaNeural',
+    name: 'Sonia (English UK Female)',
+    locale: 'en-GB',
+    gender: 'female',
+    provider: 'edge'
+  }
+];
+
 const LEGACY_CAPTION_PRESET_MAP: Record<string, CaptionPresetId> = {
   hormozi: 'viral_pop',
   mrbeast: 'beast_punch',
@@ -357,7 +416,7 @@ export const DEFAULT_STYLE_GLOBAL: StyleConfig = {
   facecamCorner: 'bottom-right',
   captionPreset: 'viral_pop',
   captionFont: 'Montserrat',
-  captionSize: 64,
+  captionSize: 76,
   captionCase: 'caps',
   oneLineStrict: false,
   captionPosY: 76,
@@ -370,6 +429,15 @@ export const DEFAULT_STYLE_GLOBAL: StyleConfig = {
   hookPrefix: '',
   hookSuffix: '',
   hookDuration: '5s',
+  hookScale: 100,
+  hookPosX: 50,
+  hookPosY: 8,
+  hookSfxPreset: 'none',
+  hookTtsEnabled: false,
+  hookTtsProvider: 'edge',
+  hookTtsVoice: 'id-ID-GadisNeural',
+  hookTtsRate: 105,
+  hookTtsVolume: 110,
   watermarkType: 'text',
   watermarkText: '',
   watermarkOpacity: 85,
@@ -392,9 +460,18 @@ export const DEFAULT_BRAND_KIT: BrandKit = {
   reframeMode: 'speaker',
   captionPreset: 'viral_pop',
   font: 'Montserrat',
-  captionSize: 64,
+  captionSize: 76,
   hookStyle: 'bold_headline',
   hookAccentColor: '#FACC15',
+  hookScale: 100,
+  hookPosX: 50,
+  hookPosY: 8,
+  hookSfxPreset: 'none',
+  hookTtsEnabled: false,
+  hookTtsProvider: 'edge',
+  hookTtsVoice: 'id-ID-GadisNeural',
+  hookTtsRate: 105,
+  hookTtsVolume: 110,
   watermark: '',
   credit: '',
   bgm: '',

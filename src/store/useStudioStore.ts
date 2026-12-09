@@ -167,6 +167,7 @@ export interface StudioState {
     hasAiKey: boolean;
     hasReplizKeys: boolean;
     hasS3Credentials: boolean;
+    hasElevenLabsKey: boolean;
     s3EndpointUrl: string;
     s3Bucket: string;
     s3Region: string;
@@ -298,6 +299,12 @@ export function hasActiveRenderJobs(queue: RenderJob[]): boolean {
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v));
+}
+
+function finiteNumberOr(val: unknown, fallback: number): number {
+  if (val === undefined || val === null || val === '') return fallback;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : fallback;
 }
 
 function readUrlBootParams(): {
@@ -495,6 +502,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     hasAiKey: false,
     hasReplizKeys: false,
     hasS3Credentials: false,
+    hasElevenLabsKey: false,
     s3EndpointUrl: '',
     s3Bucket: '',
     s3Region: 'auto',
@@ -744,6 +752,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const kit = get().brandKits.find((k) => k.id === kitId);
     if (!kit) return;
     set({ activeBrandKitId: kitId });
+    const hookTtsProvider =
+      kit.hookTtsProvider === 'elevenlabs' ? 'elevenlabs' : DEFAULT_STYLE_GLOBAL.hookTtsProvider;
+    const hookTtsVoice =
+      typeof kit.hookTtsVoice === 'string' && kit.hookTtsVoice.trim().length > 0
+        ? kit.hookTtsVoice
+        : hookTtsProvider === 'elevenlabs'
+        ? ''
+        : DEFAULT_STYLE_GLOBAL.hookTtsVoice;
     get().patchActiveStyle({
       captionPreset: normalizeCaptionPresetId(kit.captionPreset),
       hookStyle: normalizeHookStyleId(kit.hookStyle),
@@ -753,7 +769,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       watermarkText: kit.watermark,
       creditText: kit.credit,
       captionFont: kit.font,
-      captionSize: kit.captionSize
+      captionSize: finiteNumberOr(kit.captionSize, DEFAULT_STYLE_GLOBAL.captionSize),
+      hookScale: finiteNumberOr(kit.hookScale, DEFAULT_STYLE_GLOBAL.hookScale),
+      hookPosX: finiteNumberOr(kit.hookPosX, DEFAULT_STYLE_GLOBAL.hookPosX),
+      hookPosY: finiteNumberOr(kit.hookPosY, DEFAULT_STYLE_GLOBAL.hookPosY),
+      hookSfxPreset: kit.hookSfxPreset ?? (kit.sfx && kit.sfx.trim() ? 'custom' : 'none'),
+      sfxName: kit.sfx ?? '',
+      bgmName: kit.bgm ?? '',
+      hookTtsEnabled:
+        typeof kit.hookTtsEnabled === 'boolean'
+          ? kit.hookTtsEnabled
+          : DEFAULT_STYLE_GLOBAL.hookTtsEnabled,
+      hookTtsProvider,
+      hookTtsVoice,
+      hookTtsRate: finiteNumberOr(kit.hookTtsRate, DEFAULT_STYLE_GLOBAL.hookTtsRate),
+      hookTtsVolume: finiteNumberOr(kit.hookTtsVolume, DEFAULT_STYLE_GLOBAL.hookTtsVolume)
     });
   },
 
@@ -939,20 +969,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   createBrandKit: () => {
     const s = get();
     const nk: BrandKit = {
+      ...clone(DEFAULT_BRAND_KIT),
       id: `bk_${Date.now()}`,
       name: `Brand Kit #${s.brandKits.length + 1}`,
-      isDefault: false,
-      ratio: '9:16',
-      reframeMode: 'speaker',
-      captionPreset: 'viral_pop',
-      font: 'Montserrat',
-      captionSize: 64,
-      hookStyle: 'bold_headline',
-      hookAccentColor: '#FACC15',
-      watermark: '',
-      credit: '',
-      bgm: '',
-      sfx: ''
+      isDefault: false
     };
     set({ brandKits: [...s.brandKits, nk], activeBrandKitId: nk.id });
     return nk;

@@ -128,7 +128,8 @@ export function App() {
                   has_repliz_secret_key: false,
                   has_s3_access_key: false,
                   has_s3_secret_key: false,
-                  has_s3_credentials: false
+                  has_s3_credentials: false,
+                  has_elevenlabs_api_key: false
                 };
           const engines = rEngines.status === 'fulfilled' ? rEngines.value : [];
           const gpuReport = rGpuReport.status === 'fulfilled' ? rGpuReport.value : null;
@@ -160,6 +161,7 @@ export function App() {
           hasS3Credentials: Boolean(
             secrets.has_s3_credentials || (secrets.has_s3_access_key && secrets.has_s3_secret_key)
           ),
+          hasElevenLabsKey: Boolean(secrets.has_elevenlabs_api_key),
           s3EndpointUrl: cfg?.s3_endpoint_url ?? '',
           s3Bucket: cfg?.s3_bucket ?? '',
           s3Region: cfg?.s3_region || 'auto',

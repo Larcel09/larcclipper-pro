@@ -61,6 +61,25 @@ export type CaptionPreviewEffect =
   | 'none';
 export type CaptionCase = 'caps' | 'title' | 'lower';
 export type HookDuration = 'entire' | '5s' | '10s';
+export type HookSfxPresetId =
+  | 'none'
+  | 'whoosh'
+  | 'pop'
+  | 'ding'
+  | 'boom'
+  | 'swoosh'
+  | 'shutter'
+  | 'sparkle'
+  | 'custom';
+export type HookTtsProvider = 'edge' | 'elevenlabs';
+
+export interface TtsVoiceOption {
+  id: string;
+  name: string;
+  locale: string;
+  gender: string;
+  provider: HookTtsProvider;
+}
 export type EncoderId = 'auto' | 'nvenc' | 'amf' | 'qsv' | 'videotoolbox' | 'cpu';
 export type RenderMode = 'separate' | 'merge';
 
@@ -155,6 +174,15 @@ export interface StyleConfig {
   hookPrefix: string;
   hookSuffix: string;
   hookDuration: HookDuration;
+  hookScale: number;
+  hookPosX: number;
+  hookPosY: number;
+  hookSfxPreset: HookSfxPresetId;
+  hookTtsEnabled: boolean;
+  hookTtsProvider: HookTtsProvider;
+  hookTtsVoice: string;
+  hookTtsRate: number;
+  hookTtsVolume: number;
   watermarkType: 'text' | 'image';
   watermarkText: string;
   watermarkLogoPath?: string;
@@ -251,6 +279,15 @@ export interface BrandKit {
   captionSize: number;
   hookStyle: HookStyleId;
   hookAccentColor?: string;
+  hookScale?: number;
+  hookPosX?: number;
+  hookPosY?: number;
+  hookSfxPreset?: HookSfxPresetId;
+  hookTtsEnabled?: boolean;
+  hookTtsProvider?: HookTtsProvider;
+  hookTtsVoice?: string;
+  hookTtsRate?: number;
+  hookTtsVolume?: number;
   watermark: string;
   credit: string;
   bgm: string;
