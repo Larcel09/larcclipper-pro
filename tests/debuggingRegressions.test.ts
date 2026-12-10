@@ -1079,4 +1079,39 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(enLocale.settings.elevenLabsRemoveBtn).toBeTruthy();
     expect(idLocale.settings.elevenLabsRemoveBtn).toBeTruthy();
   });
+
+  it('shows a loading spinner and disables AI Test Connection while testing in Onboarding and Settings', () => {
+    const onboardingSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/OnboardingScreen.tsx'),
+      'utf8'
+    );
+    const settingsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+
+    for (const [label, src, testingKey, idleKey] of [
+      ['OnboardingScreen', onboardingSrc, "t('onboarding.testingConn')", "t('onboarding.testConn')"],
+      ['SettingsScreen', settingsSrc, "t('settings.testingConnBtn')", "t('settings.testConnBtn')"]
+    ] as const) {
+      expect(src, `${label} defines testingConn state`).toContain(
+        'const [testingConn, setTestingConn] = useState(false);'
+      );
+      expect(src, `${label} resets testingConn in finally`).toContain('setTestingConn(false);');
+      expect(src, `${label} renders spinning Loader2 icon`).toContain(
+        '{testingConn ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}'
+      );
+      expect(src, `${label} updates button label while testing`).toContain(
+        `{testingConn ? ${testingKey} : ${idleKey}}`
+      );
+      expect(src, `${label} sets aria-busy while testing`).toContain(
+        'aria-busy={testingConn || undefined}'
+      );
+    }
+
+    expect(enLocale.onboarding.testingConn).toBeTruthy();
+    expect(idLocale.onboarding.testingConn).toBeTruthy();
+    expect(enLocale.settings.testingConnBtn).toBeTruthy();
+    expect(idLocale.settings.testingConnBtn).toBeTruthy();
+  });
 });

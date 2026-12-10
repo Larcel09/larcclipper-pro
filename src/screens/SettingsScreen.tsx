@@ -10,6 +10,7 @@ import {
   HardDrive,
   Info,
   KeyRound,
+  Loader2,
   Lock,
   Mic,
   Moon,
@@ -67,6 +68,7 @@ export function SettingsScreen() {
 
   const [aiKeyInput, setAiKeyInput] = useState(onboarding.apiKey);
   const [fetchingModels, setFetchingModels] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
   const [elevenKeyInput, setElevenKeyInput] = useState('');
   const [savingElevenKey, setSavingElevenKey] = useState(false);
   const [testingEleven, setTestingEleven] = useState(false);
@@ -406,7 +408,7 @@ export function SettingsScreen() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-pill"
-                    disabled={fetchingModels}
+                    disabled={fetchingModels || testingConn}
                     onClick={async () => {
                       setFetchingModels(true);
                       try {
@@ -441,8 +443,11 @@ export function SettingsScreen() {
                   <button
                     type="button"
                     className="btn btn-primary btn-pill"
-                    disabled={!onboarding.model.trim()}
+                    disabled={!onboarding.model.trim() || testingConn || fetchingModels}
+                    aria-busy={testingConn || undefined}
                     onClick={async () => {
+                      if (testingConn) return;
+                      setTestingConn(true);
                       try {
                         const explicitKey = (aiKeyInput || onboarding.apiKey).trim();
                         if (explicitKey) {
@@ -467,11 +472,13 @@ export function SettingsScreen() {
                         }
                       } catch (err) {
                         pushToast(String(err), 'danger');
+                      } finally {
+                        setTestingConn(false);
                       }
                     }}
                   >
-                    <Check size={14} />
-                    {t('settings.testConnBtn')}
+                    {testingConn ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                    {testingConn ? t('settings.testingConnBtn') : t('settings.testConnBtn')}
                   </button>
                 </div>
               </div>

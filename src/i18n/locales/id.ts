@@ -475,6 +475,7 @@ export const idLocale = {
     modelLabel: 'Model AI',
     fetchModelsBtn: 'Fetch Model',
     testConnBtn: 'Tes Koneksi',
+    testingConnBtn: 'Menguji...',
     connVerified: 'Terhubung ke {{model}} ({{ms}} ms)',
     elevenLabsTitle: 'Voiceover Hook (ElevenLabs)',
     elevenLabsDesc:
@@ -659,6 +660,7 @@ export const idLocale = {
     skipSetup: 'Lewati Setup',
     nextBtn: 'Lanjut',
     testConn: 'Tes Koneksi',
+    testingConn: 'Menguji...',
     fetchModels: 'Fetch Model',
     finishBtn: 'Mulai Buat Clip'
   },

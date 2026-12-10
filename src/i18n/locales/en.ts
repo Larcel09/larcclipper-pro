@@ -475,6 +475,7 @@ export const enLocale = {
     modelLabel: 'AI Model',
     fetchModelsBtn: 'Fetch Models',
     testConnBtn: 'Test Connection',
+    testingConnBtn: 'Testing...',
     connVerified: 'Connected to {{model}} ({{ms}} ms)',
     elevenLabsTitle: 'Hook Voiceover (ElevenLabs)',
     elevenLabsDesc:
@@ -659,6 +660,7 @@ export const enLocale = {
     skipSetup: 'Skip Setup',
     nextBtn: 'Next',
     testConn: 'Test Connection',
+    testingConn: 'Testing...',
     fetchModels: 'Fetch Models',
     finishBtn: 'Start Creating Clips'
   },

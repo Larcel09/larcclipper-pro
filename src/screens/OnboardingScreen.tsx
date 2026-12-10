@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, RefreshCw, Sparkles, Upload } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Loader2, RefreshCw, Sparkles, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BrandMark } from '@/components/brand/BrandMark';
 import { DependenciesManager } from '@/components/settings/DependenciesManager';
@@ -20,6 +20,7 @@ export function OnboardingScreen() {
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const [fetchingModels, setFetchingModels] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
 
   const providers = [
     { id: 'gemini', name: t('onboarding.providers.gemini.name'), desc: t('onboarding.providers.gemini.desc') },
@@ -187,7 +188,7 @@ export function OnboardingScreen() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-pill"
-                    disabled={fetchingModels}
+                    disabled={fetchingModels || testingConn}
                     onClick={async () => {
                       setFetchingModels(true);
                       try {
@@ -221,8 +222,11 @@ export function OnboardingScreen() {
                   <button
                     type="button"
                     className="btn btn-primary btn-pill"
-                    disabled={!ob.model.trim()}
+                    disabled={!ob.model.trim() || testingConn || fetchingModels}
+                    aria-busy={testingConn || undefined}
                     onClick={async () => {
+                      if (testingConn) return;
+                      setTestingConn(true);
                       try {
                         if (ob.apiKey.trim()) {
                           await studioApi.saveSecretKey('ai_api_key', ob.apiKey.trim());
@@ -244,11 +248,13 @@ export function OnboardingScreen() {
                         }
                       } catch (err) {
                         pushToast(String(err), 'danger');
+                      } finally {
+                        setTestingConn(false);
                       }
                     }}
                   >
-                    <Check size={14} />
-                    {t('onboarding.testConn')}
+                    {testingConn ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                    {testingConn ? t('onboarding.testingConn') : t('onboarding.testConn')}
                   </button>
                 </div>
                 {ob.connTested && ob.model && (
