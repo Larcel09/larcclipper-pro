@@ -1,10 +1,6 @@
 const SERVICE_NAME: &str = "com.larcclipper.pro";
 const ALLOWED_SECRET_KEYS: &[&str] = &[
     "ai_api_key",
-    "repliz_access_key",
-    "repliz_secret_key",
-    "s3_access_key_id",
-    "s3_secret_access_key",
     "elevenlabs_api_key",
 ];
 
@@ -49,12 +45,16 @@ mod tests {
     #[test]
     fn secret_key_allowlist_blocks_arbitrary_keys() {
         assert!(is_allowed_secret_key("ai_api_key"));
-        assert!(is_allowed_secret_key("repliz_access_key"));
-        assert!(is_allowed_secret_key("repliz_secret_key"));
-        assert!(is_allowed_secret_key("s3_access_key_id"));
-        assert!(is_allowed_secret_key("s3_secret_access_key"));
         assert!(is_allowed_secret_key("elevenlabs_api_key"));
+        assert!(!is_allowed_secret_key("repliz_access_key"));
+        assert!(!is_allowed_secret_key("repliz_secret_key"));
+        assert!(!is_allowed_secret_key("s3_access_key_id"));
+        assert!(!is_allowed_secret_key("s3_secret_access_key"));
         assert!(!is_allowed_secret_key("arbitrary_key"));
+        assert!(set_secret("repliz_access_key", "val").is_err());
+        assert!(set_secret("s3_access_key_id", "val").is_err());
+        assert!(get_secret("repliz_access_key").is_err());
+        assert!(get_secret("s3_access_key_id").is_err());
         assert!(set_secret("arbitrary_key", "val").is_err());
         assert!(get_secret("arbitrary_key").is_err());
     }

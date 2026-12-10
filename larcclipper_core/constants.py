@@ -68,8 +68,6 @@ WHISPER_CLI_NAME = "whisper-cli"
 WHISPER_MODEL_FILENAME = "ggml-base.bin"
 MIN_WHISPER_MODEL_BYTES = 50_000_000  # Official ggml-base.bin is ~148 MB
 
-DEFAULT_REPLIZ_BASE_URL = "https://api.repliz.com/public"
-
 DEFAULT_CLIP_PADDING_BEFORE = 1.5
 DEFAULT_CLIP_PADDING_AFTER = 2.5
 

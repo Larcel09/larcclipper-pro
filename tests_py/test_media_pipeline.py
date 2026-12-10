@@ -1,4 +1,4 @@
-"""Unit tests for Task 3: portrait smoothing, hooks, ASS captions, watermarks, padding, fallback & Repliz."""
+"""Unit tests for Task 3: portrait smoothing, hooks, ASS captions, watermarks, padding & fallback."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from larcclipper_core import (
     clip_processor,
     hook_generator,
     portrait,
-    repliz,
     session,
     video_processor,
     watermark,
@@ -151,9 +150,9 @@ def test_session_and_clips_persistence_round_trip(tmp_path: Path) -> None:
 
 
 def test_zero_ytclip_org_references_anywhere_in_python_core() -> None:
-    """Enforce zero ytclip.org / telemetry / billing endpoints in larcclipper_core/."""
+    """Enforce zero ytclip.org / telemetry / billing / repliz endpoints in larcclipper_core/."""
     core_dir = Path(__file__).resolve().parents[1] / "larcclipper_core"
     for py_file in core_dir.glob("*.py"):
         content = py_file.read_text(encoding="utf-8").lower()
         assert "ytclip.org" not in content, f"Forbidden ytclip.org reference found in {py_file.name}"
-    assert repliz._norm_base(None).startswith("https://api.repliz.com")
+        assert "api.repliz.com" not in content, f"Forbidden Repliz reference found in {py_file.name}"

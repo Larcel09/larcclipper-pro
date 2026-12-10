@@ -25,7 +25,20 @@ pub fn command_job_tag(command: &str) -> &'static str {
         "process_selected_highlights" => "render",
         "download_proxy" => "proxy",
         "download_dependency" => "dependency",
+        "youtube_upload_clip" | "youtube_confirm_login" => "youtube",
         _ => "general",
+    }
+}
+
+/// Map sidecar streaming event names to Tauri IPC event channels.
+pub fn map_sidecar_event_channel(event_name: &str) -> &'static str {
+    match event_name {
+        "log" => "sidecar:log",
+        "progress" => "sidecar:progress",
+        "dependency_progress" => "dependency:progress",
+        "clip_progress" => "render:progress",
+        "youtube_progress" => "youtube:progress",
+        _ => "sidecar:event",
     }
 }
 
@@ -318,7 +331,7 @@ pub fn read_lossy_lines<R: BufRead>(mut reader: R, mut on_line: impl FnMut(&str)
 }
 
 /// Execute a Python sidecar command synchronously on a blocking thread, forwarding
-/// streaming events (`log`, `progress`, `dependency_progress`, `clip_progress`) to Tauri.
+/// streaming events (`log`, `progress`, `dependency_progress`, `clip_progress`, `youtube_progress`) to Tauri.
 #[cfg(not(test))]
 pub fn call_sidecar_blocking(
     app: Option<&AppHandle>,
@@ -412,13 +425,7 @@ pub fn call_sidecar_blocking(
             }
             Some(SidecarMessage::Event { name, data }) => {
                 if let Some(handle) = app {
-                    let channel = match name.as_str() {
-                        "log" => "sidecar:log",
-                        "progress" => "sidecar:progress",
-                        "dependency_progress" => "dependency:progress",
-                        "clip_progress" => "render:progress",
-                        _ => "sidecar:event",
-                    };
+                    let channel = map_sidecar_event_channel(name.as_str());
                     let _ = handle.emit(channel, data);
                 }
             }
@@ -502,6 +509,9 @@ mod tests {
         assert_eq!(command_job_tag("analyze_video"), "analyze");
         assert_eq!(command_job_tag("process_selected_highlights"), "render");
         assert_eq!(command_job_tag("download_proxy"), "proxy");
+        assert_eq!(command_job_tag("youtube_upload_clip"), "youtube");
+        assert_eq!(command_job_tag("youtube_confirm_login"), "youtube");
+        assert_eq!(map_sidecar_event_channel("youtube_progress"), "youtube:progress");
 
         register_active_pid(90001, "render");
         register_active_pid(90002, "analyze");

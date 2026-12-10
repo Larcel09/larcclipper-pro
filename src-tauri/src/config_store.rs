@@ -204,15 +204,9 @@ pub struct AppConfig {
     pub credit_text: String,
     pub credit_position: String,
 
-    // Repliz direct endpoint (zero third-party proxy)
-    pub repliz_base_url: String,
-
-    // BYO S3 / Cloudflare R2 / Backblaze B2 / MinIO storage (secrets stored in OS Keyring)
-    pub s3_endpoint_url: String,
-    pub s3_bucket: String,
-    pub s3_region: String,
-    pub s3_public_base_url: String,
-    pub s3_key_prefix: String,
+    // YouTube Studio publishing defaults
+    pub youtube_default_publish_time: String,
+    pub youtube_default_visibility: String,
 
     // App auto-updater preferences
     pub auto_check_updates: bool,
@@ -268,13 +262,8 @@ impl Default for AppConfig {
             credit_text: String::new(),
             credit_position: "bottom-right".to_string(),
 
-            repliz_base_url: "https://api.repliz.com/public".to_string(),
-
-            s3_endpoint_url: String::new(),
-            s3_bucket: String::new(),
-            s3_region: "auto".to_string(),
-            s3_public_base_url: String::new(),
-            s3_key_prefix: "larcclipper".to_string(),
+            youtube_default_publish_time: "19:00".to_string(),
+            youtube_default_visibility: "public".to_string(),
 
             auto_check_updates: true,
             skipped_update_version: String::new(),
@@ -474,11 +463,6 @@ pub fn patch_config_value(patch: serde_json::Value) -> Result<AppConfig, String>
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecretStatus {
     pub has_ai_api_key: bool,
-    pub has_repliz_access_key: bool,
-    pub has_repliz_secret_key: bool,
-    pub has_s3_access_key: bool,
-    pub has_s3_secret_key: bool,
-    pub has_s3_credentials: bool,
     pub has_elevenlabs_api_key: bool,
 }
 
@@ -522,6 +506,46 @@ mod tests {
         let legacy: AppConfig = serde_json::from_str(r#"{"schema_version":2}"#).unwrap();
         assert!(legacy.auto_check_updates);
         assert!(legacy.skipped_update_version.is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+        std::env::remove_var("LARCCLIPPER_DATA_DIR");
+    }
+
+    #[test]
+    fn legacy_v050_config_with_repliz_and_s3_fields_deserializes_with_youtube_defaults() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let tmp = std::env::temp_dir().join(format!("larc_cfg_v050_mig_{}", uuid::Uuid::new_v4()));
+        std::env::set_var("LARCCLIPPER_DATA_DIR", &tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let legacy_json = r#"{
+            "schema_version": 2,
+            "onboarding_completed": true,
+            "repliz_base_url": "https://api.repliz.com/public",
+            "s3_endpoint_url": "https://acct.r2.cloudflarestorage.com",
+            "s3_bucket": "old-clips",
+            "s3_region": "auto",
+            "s3_public_base_url": "https://pub-old.r2.dev",
+            "s3_key_prefix": "larcclipper"
+        }"#;
+
+        let parsed: AppConfig = serde_json::from_str(legacy_json).unwrap();
+        assert!(parsed.onboarding_completed);
+        assert_eq!(parsed.youtube_default_publish_time, "19:00");
+        assert_eq!(parsed.youtube_default_visibility, "public");
+
+        // Writing legacy JSON to config.json must load cleanly without quarantining
+        fs::write(config_file_path(), legacy_json).unwrap();
+        let loaded = load_config();
+        assert!(loaded.onboarding_completed);
+        assert_eq!(loaded.youtube_default_publish_time, "19:00");
+        assert_eq!(loaded.youtube_default_visibility, "public");
+        let quarantined: Vec<_> = fs::read_dir(&tmp)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("config.corrupt-"))
+            .collect();
+        assert!(quarantined.is_empty());
 
         let _ = fs::remove_dir_all(&tmp);
         std::env::remove_var("LARCCLIPPER_DATA_DIR");

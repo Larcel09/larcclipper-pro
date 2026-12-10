@@ -502,43 +502,81 @@ def dispatch_command(
     if cmd == "clear_temp_cache":
         return session.clear_temp_cache(p.get("sessions_dir") or None)
 
-    if cmd == "repliz_list_accounts":
-        from . import repliz
+    if cmd == "youtube_probe_browser":
+        from . import youtube_profiles
 
-        return repliz.list_accounts(
-            access_key=str(p.get("access_key") or ""),
-            secret_key=str(p.get("secret_key") or ""),
-            base_url=p.get("base_url"),
+        preferred = str(p.get("preferred") or "").strip().lower() or None
+        return youtube_profiles.detect_system_browsers(preferred=preferred)
+
+    if cmd == "youtube_list_accounts":
+        from . import youtube_profiles
+
+        return {"accounts": youtube_profiles.list_accounts()}
+
+    if cmd == "youtube_begin_login":
+        from . import youtube_profiles
+
+        account_id = str(p.get("account_id") or "").strip() or None
+        browser_channel = str(p.get("browser_channel") or "").strip().lower() or None
+        return youtube_profiles.begin_native_login(
+            account_id=account_id,
+            browser_channel=browser_channel,
         )
 
-    if cmd == "s3_test_connection":
-        from . import s3_uploader
+    if cmd == "youtube_confirm_login":
+        from . import youtube_studio
 
-        return s3_uploader.test_s3_connection(
-            endpoint_url=str(p.get("endpoint_url") or ""),
-            bucket=str(p.get("bucket") or ""),
-            region=str(p.get("region") or "auto"),
-            access_key_id=str(p.get("access_key_id") or ""),
-            secret_access_key=str(p.get("secret_access_key") or ""),
-            public_base_url=str(p.get("public_base_url") or ""),
+        account_id = str(p.get("account_id") or "").strip() or None
+        browser_channel = str(p.get("browser_channel") or "").strip().lower() or None
+        return youtube_studio.confirm_youtube_channel(
+            str(p.get("profile_id") or ""),
+            account_id=account_id,
+            browser_channel=browser_channel,
+            on_log=log,
         )
 
-    if cmd == "repliz_schedule_post":
-        from . import repliz
+    if cmd == "youtube_cancel_login":
+        from . import youtube_profiles
 
-        s3_cfg = p.get("s3_config") if isinstance(p.get("s3_config"), dict) else None
-        return repliz.upload_and_schedule_post(
-            access_key=str(p.get("access_key") or ""),
-            secret_key=str(p.get("secret_key") or ""),
-            account_ids=list(p.get("account_ids") or []),
+        return youtube_profiles.cancel_native_login(str(p.get("profile_id") or ""))
+
+    if cmd == "youtube_set_default_account":
+        from . import youtube_profiles
+
+        return {
+            "accounts": youtube_profiles.set_default_account(
+                str(p.get("account_id") or "")
+            )
+        }
+
+    if cmd == "youtube_disconnect_account":
+        from . import youtube_profiles
+
+        deleted, accounts = youtube_profiles.disconnect_account(
+            str(p.get("account_id") or "")
+        )
+        return {"deleted": deleted, "accounts": accounts}
+
+    if cmd == "youtube_upload_clip":
+        from . import youtube_studio
+
+        def on_youtube_progress(payload: Dict[str, Any]) -> None:
+            if emit:
+                emit("youtube_progress", payload)
+
+        return youtube_studio.upload_clip_to_youtube(
+            account_id=str(p.get("account_id") or ""),
+            video_path=str(p.get("local_file_path") or p.get("video_path") or ""),
             title=str(p.get("title") or ""),
             description=str(p.get("description") or ""),
-            media_url=str(p.get("media_url") or ""),
-            local_file_path=str(p.get("local_file_path") or ""),
-            s3_config=s3_cfg,
+            mode=str(p.get("mode") or "now"),
+            visibility=str(p.get("visibility") or "public"),
             schedule_at=str(p.get("schedule_at") or ""),
-            base_url=p.get("base_url"),
+            clip_dir=str(p.get("clip_dir") or "").strip() or None,
+            clip_id=str(p.get("clip_id") or ""),
+            sessions_root=str(p.get("sessions_dir") or "").strip() or None,
             on_log=log,
+            on_progress=on_youtube_progress,
         )
 
     if cmd == "self_check":
@@ -552,6 +590,7 @@ def dispatch_command(
             "pil": "PIL.Image",
             "openai": "openai",
             "edge_tts": "edge_tts",
+            "playwright": "playwright.sync_api",
         }
         modules: Dict[str, bool] = {}
         errors: Dict[str, str] = {}
@@ -562,6 +601,27 @@ def dispatch_command(
             except Exception as exc:
                 modules[key] = False
                 errors[key] = f"{type(exc).__name__}: {exc}"
+
+        playwright_driver_ready = False
+        try:
+            from playwright._impl._driver import compute_driver_executable
+
+            node_path, cli_path = compute_driver_executable()
+            node_ok = Path(node_path).is_file()
+            cli_ok = Path(cli_path).is_file()
+            playwright_driver_ready = bool(node_ok and cli_ok)
+            if not playwright_driver_ready:
+                missing = []
+                if not node_ok:
+                    missing.append(f"node={node_path}")
+                if not cli_ok:
+                    missing.append(f"cli={cli_path}")
+                errors["playwright_driver"] = (
+                    f"Playwright driver executable missing ({', '.join(missing)})"
+                )
+        except Exception as exc:
+            errors["playwright_driver"] = f"{type(exc).__name__}: {exc}"
+
         bundled_fonts = fonts.list_bundled_fonts()
         bundled_fonts_count = len(bundled_fonts)
         if bundled_fonts_count < 5:
@@ -575,8 +635,14 @@ def dispatch_command(
                 f"Expected at least 7 bundled SFX WAVs, found {bundled_sfx_count}"
             )
         return {
-            "ok": all(modules.values()) and bundled_fonts_count >= 5 and bundled_sfx_count >= 7,
+            "ok": (
+                all(modules.values())
+                and playwright_driver_ready
+                and bundled_fonts_count >= 5
+                and bundled_sfx_count >= 7
+            ),
             "modules": modules,
+            "playwright_driver_ready": playwright_driver_ready,
             "bundled_fonts_count": bundled_fonts_count,
             "bundled_fonts": [f["filename"] for f in bundled_fonts],
             "bundled_sfx_count": bundled_sfx_count,

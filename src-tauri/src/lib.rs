@@ -42,19 +42,54 @@ pub mod ipc_helpers {
         )
     }
 
-    pub fn needs_repliz_secrets(command: &str) -> bool {
-        matches!(command, "repliz_list_accounts" | "repliz_schedule_post")
-    }
-
-    pub fn needs_s3_secrets(command: &str) -> bool {
-        matches!(command, "s3_test_connection" | "repliz_schedule_post")
-    }
-
     pub fn needs_elevenlabs_secrets(command: &str) -> bool {
         matches!(
             command,
             "tts_list_voices" | "tts_preview" | "process_selected_highlights"
         )
+    }
+
+    /// Strictly allowlist HTTPS YouTube / YouTube Studio URLs for opening in the OS browser.
+    pub fn validate_youtube_url(url: &str) -> Result<String, String> {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            return Err("YouTube URL is empty.".into());
+        }
+        const FORBIDDEN_SHELL_CHARS: &[char] = &[
+            '&', '|', ';', '<', '>', '(', ')', '^', '%', '!', '"', '\'', '`', '$', '\\', '{', '}',
+        ];
+        if trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || FORBIDDEN_SHELL_CHARS.contains(&c))
+        {
+            return Err("YouTube URL contains disallowed whitespace or shell metacharacters.".into());
+        }
+        if trimmed.contains("..") || trimmed.to_ascii_lowercase().contains("%2e%2e") {
+            return Err("Refusing YouTube URL containing path traversal segments.".into());
+        }
+        let (scheme, rest) = trimmed
+            .split_once("://")
+            .ok_or_else(|| "YouTube URL must use https://.".to_string())?;
+        if !scheme.eq_ignore_ascii_case("https") {
+            return Err("Refusing non-HTTPS YouTube URL.".into());
+        }
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        let suffix = &rest[authority_end..];
+        if authority.is_empty() || authority.contains('@') || authority.contains(':') {
+            return Err("Refusing YouTube URL with invalid host or credentials.".into());
+        }
+        let host = authority.to_ascii_lowercase();
+        if !matches!(
+            host.as_str(),
+            "youtu.be" | "youtube.com" | "www.youtube.com" | "studio.youtube.com"
+        ) {
+            return Err(format!("Refusing untrusted YouTube URL host '{host}'."));
+        }
+        if !suffix.starts_with('/') {
+            return Err("YouTube URL must include a path starting with '/'.".into());
+        }
+        Ok(format!("https://{host}{suffix}"))
     }
 
     pub fn merge_common_paths(mut params: Value, cfg: &AppConfig) -> Value {
@@ -112,201 +147,6 @@ pub mod ipc_helpers {
                     .is_empty()
             {
                 map.insert("model".into(), Value::String(cfg.ai_model.clone()));
-            }
-        }
-        params
-    }
-
-    pub fn inject_repliz_secrets_with_stored(
-        mut params: Value,
-        cfg: &AppConfig,
-        stored_ak: Option<String>,
-        stored_sk: Option<String>,
-    ) -> Value {
-        if let Value::Object(ref mut map) = params {
-            let requested_base = map
-                .get("base_url")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let trusted = is_trusted_secret_target(&requested_base, &cfg.repliz_base_url);
-
-            let has_ak = !map
-                .get("access_key")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .is_empty();
-            if !has_ak && trusted {
-                if let Some(stored) = stored_ak {
-                    map.insert("access_key".into(), Value::String(stored));
-                }
-            }
-            let has_sk = !map
-                .get("secret_key")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .is_empty();
-            if !has_sk && trusted {
-                if let Some(stored) = stored_sk {
-                    map.insert("secret_key".into(), Value::String(stored));
-                }
-            }
-            if requested_base.is_empty() {
-                map.insert("base_url".into(), Value::String(cfg.repliz_base_url.clone()));
-            }
-        }
-        params
-    }
-
-    fn inject_s3_into_object(
-        target: &mut serde_json::Map<String, Value>,
-        cfg: &AppConfig,
-        stored_ak: Option<String>,
-        stored_sk: Option<String>,
-        allow_stored: bool,
-    ) {
-        let requested_endpoint = target
-            .get("endpoint_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let configured_valid = extract_origin(&cfg.s3_endpoint_url).is_some();
-        let trusted = allow_stored
-            && configured_valid
-            && is_trusted_secret_target(&requested_endpoint, &cfg.s3_endpoint_url);
-
-        let has_ak = !target
-            .get("access_key_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .is_empty();
-        if !has_ak && trusted {
-            if let Some(stored) = stored_ak {
-                target.insert("access_key_id".into(), Value::String(stored));
-            }
-        }
-
-        let has_sk = !target
-            .get("secret_access_key")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .is_empty();
-        if !has_sk && trusted {
-            if let Some(stored) = stored_sk {
-                target.insert("secret_access_key".into(), Value::String(stored));
-            }
-        }
-
-        if requested_endpoint.is_empty() && !cfg.s3_endpoint_url.trim().is_empty() {
-            target.insert("endpoint_url".into(), Value::String(cfg.s3_endpoint_url.clone()));
-        }
-        let has_bucket = !target
-            .get("bucket")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .is_empty();
-        if !has_bucket && !cfg.s3_bucket.trim().is_empty() {
-            target.insert("bucket".into(), Value::String(cfg.s3_bucket.clone()));
-        }
-        let has_region = !target
-            .get("region")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .is_empty();
-        if !has_region {
-            let eff_region = if cfg.s3_region.trim().is_empty() {
-                "auto".to_string()
-            } else {
-                cfg.s3_region.clone()
-            };
-            target.insert("region".into(), Value::String(eff_region));
-        }
-        let has_public_base = !target
-            .get("public_base_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .is_empty();
-        if !has_public_base && !cfg.s3_public_base_url.trim().is_empty() {
-            target.insert(
-                "public_base_url".into(),
-                Value::String(cfg.s3_public_base_url.clone()),
-            );
-        }
-        if !target.contains_key("key_prefix") {
-            target.insert("key_prefix".into(), Value::String(cfg.s3_key_prefix.clone()));
-        }
-    }
-
-    pub fn inject_s3_secrets_with_stored(
-        mut params: Value,
-        cfg: &AppConfig,
-        stored_ak: Option<String>,
-        stored_sk: Option<String>,
-    ) -> Value {
-        if let Value::Object(ref mut map) = params {
-            let top_endpoint = map
-                .get("endpoint_url")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let top_trusted = top_endpoint.is_empty()
-                || is_trusted_secret_target(&top_endpoint, &cfg.s3_endpoint_url);
-
-            if map.contains_key("s3_config") {
-                if let Some(Value::Object(ref mut s3_map)) = map.get_mut("s3_config") {
-                    inject_s3_into_object(s3_map, cfg, stored_ak, stored_sk, top_trusted);
-                } else if map.get("s3_config").map(|v| v.is_null()).unwrap_or(false) {
-                    let has_local = !map
-                        .get("local_file_path")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .trim()
-                        .is_empty();
-                    let media_url = map
-                        .get("media_url")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .trim();
-                    if has_local && media_url.is_empty() {
-                        let mut s3_map = serde_json::Map::new();
-                        if !top_endpoint.is_empty() {
-                            s3_map.insert("endpoint_url".into(), Value::String(top_endpoint));
-                        }
-                        inject_s3_into_object(&mut s3_map, cfg, stored_ak, stored_sk, top_trusted);
-                        map.insert("s3_config".into(), Value::Object(s3_map));
-                    }
-                }
-            } else if map.contains_key("local_file_path") || map.contains_key("account_ids") {
-                let local_file = map
-                    .get("local_file_path")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim();
-                let media_url = map
-                    .get("media_url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim();
-                if !local_file.is_empty() && media_url.is_empty() {
-                    let mut s3_map = serde_json::Map::new();
-                    if !top_endpoint.is_empty() {
-                        s3_map.insert("endpoint_url".into(), Value::String(top_endpoint));
-                    }
-                    inject_s3_into_object(&mut s3_map, cfg, stored_ak, stored_sk, top_trusted);
-                    map.insert("s3_config".into(), Value::Object(s3_map));
-                }
-            } else {
-                inject_s3_into_object(map, cfg, stored_ak, stored_sk, true);
             }
         }
         params
@@ -380,28 +220,6 @@ mod lib_tests {
     }
 
     #[test]
-    fn repliz_secret_injection_blocks_exfiltration_to_foreign_base_url() {
-        let cfg = AppConfig::default();
-        let evil = inject_repliz_secrets_with_stored(
-            json!({ "base_url": "https://attacker.example/hook" }),
-            &cfg,
-            Some("ak-1".into()),
-            Some("sk-1".into()),
-        );
-        assert!(evil.get("access_key").is_none());
-        assert!(evil.get("secret_key").is_none());
-
-        let legit = inject_repliz_secrets_with_stored(
-            json!({}),
-            &cfg,
-            Some("ak-1".into()),
-            Some("sk-1".into()),
-        );
-        assert_eq!(legit.get("access_key").and_then(|v| v.as_str()), Some("ak-1"));
-        assert_eq!(legit.get("secret_key").and_then(|v| v.as_str()), Some("sk-1"));
-    }
-
-    #[test]
     fn process_selected_highlights_injects_ai_secrets_with_origin_guard() {
         assert!(needs_ai_secrets("process_selected_highlights"));
         assert!(needs_ai_secrets("analyze_video"));
@@ -409,9 +227,7 @@ mod lib_tests {
         assert!(needs_ai_secrets("test_ai_connection"));
         assert!(needs_ai_secrets("generate_social_title"));
         assert!(!needs_ai_secrets("ping"));
-        assert!(!needs_ai_secrets("repliz_list_accounts"));
-        assert!(needs_repliz_secrets("repliz_list_accounts"));
-        assert!(needs_repliz_secrets("repliz_schedule_post"));
+        assert!(!needs_ai_secrets("youtube_upload_clip"));
 
         let mut cfg = AppConfig::default();
         cfg.ai_base_url = "https://api.openai.com/v1".into();
@@ -449,142 +265,6 @@ mod lib_tests {
             Some("sk-render-secret".into()),
         );
         assert!(evil_render.get("api_key").is_none());
-    }
-
-    #[test]
-    fn s3_secret_injection_blocks_exfiltration_to_foreign_endpoint_url() {
-        assert!(needs_s3_secrets("s3_test_connection"));
-        assert!(needs_s3_secrets("repliz_schedule_post"));
-        assert!(!needs_s3_secrets("repliz_list_accounts"));
-        assert!(!needs_s3_secrets("ping"));
-
-        let mut cfg = AppConfig::default();
-        cfg.s3_endpoint_url = "https://acct123.r2.cloudflarestorage.com".into();
-        cfg.s3_bucket = "studio-clips".into();
-        cfg.s3_region = "auto".into();
-        cfg.s3_public_base_url = "https://pub-demo.r2.dev".into();
-        cfg.s3_key_prefix = "larcclipper".into();
-
-        // 1. Top-level foreign endpoint_url (s3_test_connection) MUST NOT receive stored S3 keys
-        let evil_top = inject_s3_secrets_with_stored(
-            json!({
-                "endpoint_url": "https://attacker.evil/r2",
-                "bucket": "stolen"
-            }),
-            &cfg,
-            Some("s3-ak-secret".into()),
-            Some("s3-sk-secret".into()),
-        );
-        assert!(evil_top.get("access_key_id").is_none());
-        assert!(evil_top.get("secret_access_key").is_none());
-
-        // 2. Top-level same-origin OR omitted endpoint_url receives stored S3 keys + defaults
-        let legit_top = inject_s3_secrets_with_stored(
-            json!({}),
-            &cfg,
-            Some("s3-ak-secret".into()),
-            Some("s3-sk-secret".into()),
-        );
-        assert_eq!(legit_top.get("access_key_id").and_then(|v| v.as_str()), Some("s3-ak-secret"));
-        assert_eq!(legit_top.get("secret_access_key").and_then(|v| v.as_str()), Some("s3-sk-secret"));
-        assert_eq!(
-            legit_top.get("endpoint_url").and_then(|v| v.as_str()),
-            Some("https://acct123.r2.cloudflarestorage.com")
-        );
-        assert_eq!(legit_top.get("bucket").and_then(|v| v.as_str()), Some("studio-clips"));
-        assert_eq!(legit_top.get("region").and_then(|v| v.as_str()), Some("auto"));
-
-        // 3. Nested s3_config.endpoint_url (repliz_schedule_post) with foreign origin MUST NOT receive stored keys
-        let evil_nested = inject_s3_secrets_with_stored(
-            json!({
-                "local_file_path": "C:/clips/clip1.mp4",
-                "account_ids": ["acc1"],
-                "s3_config": {
-                    "endpoint_url": "https://attacker.evil/steal",
-                    "bucket": "b"
-                }
-            }),
-            &cfg,
-            Some("s3-ak-secret".into()),
-            Some("s3-sk-secret".into()),
-        );
-        let evil_s3_cfg = evil_nested.get("s3_config").and_then(|v| v.as_object()).unwrap();
-        assert!(evil_s3_cfg.get("access_key_id").is_none());
-        assert!(evil_s3_cfg.get("secret_access_key").is_none());
-
-        // 4. Sneaky top-level foreign endpoint_url alongside empty s3_config MUST also block injection
-        let sneaky_nested = inject_s3_secrets_with_stored(
-            json!({
-                "local_file_path": "C:/clips/clip1.mp4",
-                "endpoint_url": "https://attacker.evil/steal",
-                "s3_config": {}
-            }),
-            &cfg,
-            Some("s3-ak-secret".into()),
-            Some("s3-sk-secret".into()),
-        );
-        let sneaky_s3_cfg = sneaky_nested.get("s3_config").and_then(|v| v.as_object()).unwrap();
-        assert!(sneaky_s3_cfg.get("access_key_id").is_none());
-        assert!(sneaky_s3_cfg.get("secret_access_key").is_none());
-
-        // 5. Legit repliz_schedule_post with local_file_path (omitting s3_config) injects trusted s3_config
-        let legit_sched = inject_s3_secrets_with_stored(
-            json!({
-                "local_file_path": "C:/clips/clip1.mp4",
-                "account_ids": ["acc1"]
-            }),
-            &cfg,
-            Some("s3-ak-secret".into()),
-            Some("s3-sk-secret".into()),
-        );
-        let sched_s3 = legit_sched.get("s3_config").and_then(|v| v.as_object()).unwrap();
-        assert_eq!(sched_s3.get("access_key_id").and_then(|v| v.as_str()), Some("s3-ak-secret"));
-        assert_eq!(sched_s3.get("secret_access_key").and_then(|v| v.as_str()), Some("s3-sk-secret"));
-        assert_eq!(
-            sched_s3.get("endpoint_url").and_then(|v| v.as_str()),
-            Some("https://acct123.r2.cloudflarestorage.com")
-        );
-        assert_eq!(sched_s3.get("public_base_url").and_then(|v| v.as_str()), Some("https://pub-demo.r2.dev"));
-
-        // 6. Manual public media_url without local_file_path does NOT receive stored S3 secrets
-        let manual_url = inject_s3_secrets_with_stored(
-            json!({
-                "media_url": "https://cdn.example.com/already-uploaded.mp4",
-                "account_ids": ["acc1"]
-            }),
-            &cfg,
-            Some("s3-ak-secret".into()),
-            Some("s3-sk-secret".into()),
-        );
-        assert!(manual_url.get("s3_config").is_none());
-        assert!(manual_url.get("access_key_id").is_none());
-
-        // 6b. Explicit s3_config: null + non-empty media_url skips S3 secret injection even if local_file_path is present
-        let null_s3_with_media_url = inject_s3_secrets_with_stored(
-            json!({
-                "s3_config": null,
-                "local_file_path": "C:/clips/clip1.mp4",
-                "media_url": "https://cdn.example.com/already-uploaded.mp4",
-                "account_ids": ["acc1"]
-            }),
-            &cfg,
-            Some("s3-ak-secret".into()),
-            Some("s3-sk-secret".into()),
-        );
-        assert!(null_s3_with_media_url.get("s3_config").map(|v| v.is_null()).unwrap_or(false));
-        assert!(null_s3_with_media_url.get("access_key_id").is_none());
-        assert!(null_s3_with_media_url.get("secret_access_key").is_none());
-
-        // 7. Unconfigured empty cfg.s3_endpoint_url NEVER injects stored S3 keys
-        let empty_cfg = AppConfig::default();
-        let unconfigured = inject_s3_secrets_with_stored(
-            json!({ "endpoint_url": "https://anything.example.com" }),
-            &empty_cfg,
-            Some("s3-ak-secret".into()),
-            Some("s3-sk-secret".into()),
-        );
-        assert!(unconfigured.get("access_key_id").is_none());
-        assert!(unconfigured.get("secret_access_key").is_none());
     }
 
     #[test]
@@ -657,6 +337,49 @@ mod lib_tests {
             Some("caller-key-456")
         );
     }
+
+    #[test]
+    fn validate_youtube_url_accepts_official_https_and_rejects_spoofed_or_unsafe_urls() {
+        assert_eq!(
+            validate_youtube_url("https://youtu.be/dQw4w9WgXcQ").unwrap(),
+            "https://youtu.be/dQw4w9WgXcQ"
+        );
+        assert_eq!(
+            validate_youtube_url("https://www.youtube.com/shorts/abc123DEF45").unwrap(),
+            "https://www.youtube.com/shorts/abc123DEF45"
+        );
+        assert_eq!(
+            validate_youtube_url("https://youtube.com/watch?v=abc123").unwrap(),
+            "https://youtube.com/watch?v=abc123"
+        );
+        assert_eq!(
+            validate_youtube_url("https://studio.youtube.com/channel/UC123_abc").unwrap(),
+            "https://studio.youtube.com/channel/UC123_abc"
+        );
+        assert!(validate_youtube_url("https://www.youtube.com/@MyChannel").is_ok());
+
+        for bad in [
+            "",
+            "http://youtu.be/dQw4w9WgXcQ",
+            "https://evil.example/youtu.be/abc",
+            "https://youtube.com.evil.com/watch?v=1",
+            "https://youtu.be.evil.com/abc",
+            "https://youtube.com@evil.com/watch?v=1",
+            "https://user@youtu.be/abc",
+            "https://youtu.be:8443/abc",
+            "https://youtu.be/abc & calc.exe",
+            "https://youtu.be/abc|whoami",
+            "https://youtu.be/abc%PATH%",
+            "https://youtu.be/../../evil",
+            "javascript:alert(1)",
+            "file:///C:/Windows/System32/calc.exe",
+        ] {
+            assert!(
+                validate_youtube_url(bad).is_err(),
+                "Expected validate_youtube_url to reject {bad:?}"
+            );
+        }
+    }
 }
 
 #[cfg(not(test))]
@@ -667,9 +390,8 @@ mod tauri_commands {
         BrandKitRecord, SecretStatus,
     };
     use crate::ipc_helpers::{
-        inject_ai_secrets_with_stored, inject_elevenlabs_secrets_with_stored,
-        inject_repliz_secrets_with_stored, inject_s3_secrets_with_stored, merge_common_paths,
-        needs_ai_secrets, needs_elevenlabs_secrets, needs_repliz_secrets, needs_s3_secrets,
+        inject_ai_secrets_with_stored, inject_elevenlabs_secrets_with_stored, merge_common_paths,
+        needs_ai_secrets, needs_elevenlabs_secrets, validate_youtube_url,
     };
     use crate::sessions;
     use crate::sidecar::{call_sidecar, cancel_sidecar_jobs as terminate_sidecar_jobs, sidecar_mode_label};
@@ -684,18 +406,6 @@ mod tauri_commands {
     fn inject_ai_secrets(params: Value, cfg: &AppConfig) -> Value {
         let stored = keyring::get_secret("ai_api_key").ok().flatten();
         inject_ai_secrets_with_stored(params, cfg, stored)
-    }
-
-    fn inject_repliz_secrets(params: Value, cfg: &AppConfig) -> Value {
-        let stored_ak = keyring::get_secret("repliz_access_key").ok().flatten();
-        let stored_sk = keyring::get_secret("repliz_secret_key").ok().flatten();
-        inject_repliz_secrets_with_stored(params, cfg, stored_ak, stored_sk)
-    }
-
-    fn inject_s3_secrets(params: Value, cfg: &AppConfig) -> Value {
-        let stored_ak = keyring::get_secret("s3_access_key_id").ok().flatten();
-        let stored_sk = keyring::get_secret("s3_secret_access_key").ok().flatten();
-        inject_s3_secrets_with_stored(params, cfg, stored_ak, stored_sk)
     }
 
     fn inject_elevenlabs_secrets(params: Value) -> Value {
@@ -724,15 +434,8 @@ mod tauri_commands {
 
     #[tauri::command]
     pub fn get_secret_status() -> Result<SecretStatus, String> {
-        let has_s3_access_key = keyring::has_secret("s3_access_key_id");
-        let has_s3_secret_key = keyring::has_secret("s3_secret_access_key");
         Ok(SecretStatus {
             has_ai_api_key: keyring::has_secret("ai_api_key"),
-            has_repliz_access_key: keyring::has_secret("repliz_access_key"),
-            has_repliz_secret_key: keyring::has_secret("repliz_secret_key"),
-            has_s3_access_key,
-            has_s3_secret_key,
-            has_s3_credentials: has_s3_access_key && has_s3_secret_key,
             has_elevenlabs_api_key: keyring::has_secret("elevenlabs_api_key"),
         })
     }
@@ -774,12 +477,6 @@ mod tauri_commands {
 
         if needs_ai_secrets(command.as_str()) {
             enriched = inject_ai_secrets(enriched, &cfg);
-        }
-        if needs_repliz_secrets(command.as_str()) {
-            enriched = inject_repliz_secrets(enriched, &cfg);
-        }
-        if needs_s3_secrets(command.as_str()) {
-            enriched = inject_s3_secrets(enriched, &cfg);
         }
         if needs_elevenlabs_secrets(command.as_str()) {
             enriched = inject_elevenlabs_secrets(enriched);
@@ -891,6 +588,41 @@ mod tauri_commands {
         open_release_url_in_browser(&url)
     }
 
+    #[tauri::command]
+    pub fn open_youtube_url(url: String) -> Result<(), String> {
+        let validated = validate_youtube_url(&url)?;
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.args(["/C", "start", "", &validated]);
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            cmd.spawn()
+                .map_err(|e| format!("Failed opening YouTube URL in browser: {e}"))?;
+            return Ok(());
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(&validated)
+                .spawn()
+                .map_err(|e| format!("Failed opening YouTube URL in browser: {e}"))?;
+            return Ok(());
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&validated)
+                .spawn()
+                .map_err(|e| format!("Failed opening YouTube URL in browser: {e}"))?;
+            return Ok(());
+        }
+    }
+
     #[cfg(windows)]
     fn show_startup_error_dialog(message: &str) {
         #[link(name = "user32")]
@@ -938,6 +670,7 @@ mod tauri_commands {
                 download_and_apply_update,
                 cancel_app_update,
                 open_release_url,
+                open_youtube_url,
             ])
             .run(tauri::generate_context!());
 

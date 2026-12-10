@@ -22,7 +22,6 @@ from larcclipper_core import (
     hook_generator,
     portrait,
     prompts,
-    repliz,
     session,
     sidecar,
     srt_parser,
@@ -446,7 +445,7 @@ def test_clip_padding_never_exceeds_video_duration_and_preserves_highlight_id(tm
     assert [c["highlight_id"] for c in res["rendered"]] == ["hl_1", "hl_2"]
 
 
-def test_social_title_handles_malformed_json_and_repliz_reports_per_account_results() -> None:
+def test_social_title_handles_malformed_json() -> None:
     fake_resp = mock.MagicMock()
     fake_resp.choices = [mock.MagicMock(message=mock.MagicMock(content="{not valid json at all}"))]
     fake_client = mock.MagicMock()
@@ -463,26 +462,6 @@ def test_social_title_handles_malformed_json_and_repliz_reports_per_account_resu
         )
     assert out["social_title"] == "Fallback Title"
     assert out["social_caption"] == "Fallback Hook"
-
-    # Repliz: account 1 succeeds, account 2 fails -> must return per-account status, not lose account 1
-    r_ok = mock.MagicMock(status_code=200, text='{"id":"p1"}')
-    r_ok.json.return_value = {"id": "p1"}
-    r_err = mock.MagicMock(status_code=500, text="Server error")
-
-    with mock.patch.object(repliz.requests, "post", side_effect=[r_ok, r_err]):
-        sched = repliz.schedule_post(
-            "ak",
-            "sk",
-            account_ids=["acc_1", "acc_2"],
-            title="Title",
-            description="Desc",
-            media_url="https://cdn.example.com/clip.mp4",
-            schedule_at="2026-12-06T12:00:00Z",
-        )
-    assert sched["scheduled"] == 1
-    assert sched["failed"] == 1
-    assert sched["results"][0]["account_id"] == "acc_1" and sched["results"][0]["success"] is True
-    assert sched["results"][1]["account_id"] == "acc_2" and sched["results"][1]["success"] is False
 
 
 def test_ytdlp_double_dash_and_ffprobe_zero_avg_fps_and_delete_root_guard(tmp_path: Path) -> None:
