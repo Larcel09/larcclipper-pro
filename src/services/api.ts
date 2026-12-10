@@ -19,7 +19,13 @@ import type {
   TimedWord,
   TranscriptLine,
   TranscriptSource,
-  TtsVoiceOption
+  TtsVoiceOption,
+  YouTubeAccount,
+  YouTubeBeginLoginResult,
+  YouTubeBrowserInfo,
+  YouTubeUploadProgress,
+  YouTubeUploadResult,
+  YouTubeVisibility
 } from '@/types/domain';
 import {
   CAPTION_PRESETS,
@@ -74,23 +80,14 @@ export interface AppConfigDto {
   credit_prefix: string;
   credit_text: string;
   credit_position: string;
-  repliz_base_url: string;
-  s3_endpoint_url: string;
-  s3_bucket: string;
-  s3_region: string;
-  s3_public_base_url: string;
-  s3_key_prefix: string;
+  youtube_default_publish_time?: string;
+  youtube_default_visibility?: string;
   auto_check_updates?: boolean;
   skipped_update_version?: string;
 }
 
 export interface SecretStatusDto {
   has_ai_api_key: boolean;
-  has_repliz_access_key: boolean;
-  has_repliz_secret_key: boolean;
-  has_s3_access_key: boolean;
-  has_s3_secret_key: boolean;
-  has_s3_credentials: boolean;
   has_elevenlabs_api_key: boolean;
 }
 
@@ -209,31 +206,6 @@ export interface ProxyDownloadDto {
   proxyPath: string;
   thumbs: string[];
   cached: boolean;
-}
-
-export interface ReplizAccountDto {
-  id: string;
-  name: string;
-  handle: string;
-  platform: string;
-  connected: boolean;
-}
-
-export interface ReplizScheduleResultDto {
-  accountId: string;
-  success: boolean;
-  message: string;
-  mediaUrl?: string;
-}
-
-export interface S3TestResultDto {
-  ok: boolean;
-  statusCode: number;
-  bucket: string;
-  endpointUrl: string;
-  region: string;
-  latencyMs: number;
-  message: string;
 }
 
 export interface BrandKitRecordDto {
@@ -739,11 +711,6 @@ export const studioApi = {
     if (!hasTauri()) {
       return {
         has_ai_api_key: false,
-        has_repliz_access_key: false,
-        has_repliz_secret_key: false,
-        has_s3_access_key: false,
-        has_s3_secret_key: false,
-        has_s3_credentials: false,
         has_elevenlabs_api_key: false
       };
     }
@@ -758,8 +725,6 @@ export const studioApi = {
   async hasSecretKey(key: string): Promise<boolean> {
     const st = await this.getSecretStatus();
     if (key === 'ai_api_key') return st.has_ai_api_key;
-    if (key === 'repliz_access_key') return st.has_repliz_access_key;
-    if (key === 'repliz_secret_key') return st.has_repliz_secret_key;
     if (key === 'elevenlabs_api_key') return st.has_elevenlabs_api_key;
     return false;
   },
@@ -1104,7 +1069,6 @@ export const studioApi = {
       score: Number(c.virality_score || 8),
       status: 'rendered',
       date: c.created_at ? new Date(Number(c.created_at) * 1000).toISOString().slice(0, 10) : '',
-      accounts: [],
       thumb: c.thumbnail_path ? this.toAssetUrl(String(c.thumbnail_path)) : '',
       cropPos: '50% 42%',
       sampleCap: String(c.hook_text || '').split(/\s+/).slice(0, 3).join(' '),
@@ -1277,25 +1241,37 @@ export const studioApi = {
     } catch {
       raw = await sidecarCall<{ clips?: any[] }>('list_clips');
     }
-    return (raw.clips ?? []).map((c: any) => ({
-      id: String(c.id || ''),
-      clipDir: String(c.clip_dir || ''),
-      projectId: String(c.session_id || ''),
-      project: String(c.source_title || 'Session'),
-      title: String(c.title || 'Clip'),
-      duration: fmtSec(Math.round(Number(c.duration_seconds || 0))),
-      score: Number(c.virality_score || 8),
-      status: 'rendered',
-      date: c.created_at ? new Date(Number(c.created_at) * 1000).toISOString().slice(0, 10) : '',
-      accounts: [],
-      thumb: c.thumbnail_path ? this.toAssetUrl(String(c.thumbnail_path)) : '',
-      cropPos: '50% 42%',
-      sampleCap: String(c.hook_text || '').split(/\s+/).slice(0, 3).join(' '),
-      socialDesc: String(c.description || ''),
-      outputPath: String(c.video_path || ''),
-      transcriptExcerpt: String(c.transcript_excerpt || ''),
-      reframeMode: c.reframe_mode ? String(c.reframe_mode) : undefined
-    }));
+    return (raw.clips ?? []).map((c: any) => {
+      const pubStatus = c.publish_status;
+      const status: ClipItem['status'] =
+        pubStatus === 'posted' || pubStatus === 'scheduled' ? pubStatus : 'rendered';
+      const vis = c.youtube_visibility;
+      const youtubeVisibility: YouTubeVisibility | undefined =
+        vis === 'public' || vis === 'unlisted' || vis === 'private' ? vis : undefined;
+      return {
+        id: String(c.id || ''),
+        clipDir: String(c.clip_dir || ''),
+        projectId: String(c.session_id || ''),
+        project: String(c.source_title || 'Session'),
+        title: String(c.title || 'Clip'),
+        duration: fmtSec(Math.round(Number(c.duration_seconds || 0))),
+        score: Number(c.virality_score || 8),
+        status,
+        date: c.created_at ? new Date(Number(c.created_at) * 1000).toISOString().slice(0, 10) : '',
+        thumb: c.thumbnail_path ? this.toAssetUrl(String(c.thumbnail_path)) : '',
+        cropPos: '50% 42%',
+        sampleCap: String(c.hook_text || '').split(/\s+/).slice(0, 3).join(' '),
+        socialDesc: String(c.description || ''),
+        outputPath: String(c.video_path || ''),
+        transcriptExcerpt: String(c.transcript_excerpt || ''),
+        reframeMode: c.reframe_mode ? String(c.reframe_mode) : undefined,
+        youtubeAccountId: c.youtube_account_id ? String(c.youtube_account_id) : undefined,
+        youtubeChannelId: c.youtube_channel_id ? String(c.youtube_channel_id) : undefined,
+        youtubeUrl: c.youtube_url ? String(c.youtube_url) : undefined,
+        scheduledAt: c.scheduled_at ? String(c.scheduled_at) : undefined,
+        youtubeVisibility
+      };
+    });
   },
 
   async deleteClip(clipDir: string): Promise<boolean> {
@@ -1304,87 +1280,102 @@ export const studioApi = {
     return Boolean(raw.deleted);
   },
 
-  async listReplizAccounts(opts?: { accessKey?: string; secretKey?: string }): Promise<ReplizAccountDto[]> {
+  async probeYouTubeBrowser(preferred?: string): Promise<YouTubeBrowserInfo> {
+    if (!hasTauri()) {
+      return { available: false, browserChannel: '', browserPath: '', detectedBrowsers: [] };
+    }
+    return sidecarCall<YouTubeBrowserInfo>(
+      'youtube_probe_browser',
+      preferred ? { preferred } : {}
+    );
+  },
+
+  async listYouTubeAccounts(): Promise<YouTubeAccount[]> {
     if (!hasTauri()) return [];
-    const raw = await sidecarCall<{ accounts?: any[] }>('repliz_list_accounts', {
-      access_key: opts?.accessKey ?? '',
-      secret_key: opts?.secretKey ?? ''
-    });
-    return (raw.accounts ?? []).map((a: any) => ({
-      id: String(a.id || ''),
-      name: String(a.name || ''),
-      handle: String(a.username ? `@${String(a.username).replace(/^@/, '')}` : a.name || ''),
-      platform: String(a.type || 'tiktok').toLowerCase(),
-      connected: Boolean(a.is_connected !== false)
-    }));
+    const raw = await sidecarCall<{ accounts?: YouTubeAccount[] }>('youtube_list_accounts');
+    return Array.isArray(raw.accounts) ? raw.accounts : [];
   },
 
-  async testS3Connection(args?: {
-    endpointUrl?: string;
-    bucket?: string;
-    region?: string;
-    publicBaseUrl?: string;
-    accessKeyId?: string;
-    secretAccessKey?: string;
-  }): Promise<S3TestResultDto> {
-    const raw = await sidecarCall<Record<string, any>>('s3_test_connection', {
-      endpoint_url: args?.endpointUrl ?? '',
-      bucket: args?.bucket ?? '',
-      region: args?.region ?? 'auto',
-      public_base_url: args?.publicBaseUrl ?? '',
-      access_key_id: args?.accessKeyId ?? '',
-      secret_access_key: args?.secretAccessKey ?? ''
-    });
-    return {
-      ok: Boolean(raw.ok),
-      statusCode: Number(raw.status_code ?? 200),
-      bucket: String(raw.bucket ?? args?.bucket ?? ''),
-      endpointUrl: String(raw.endpoint_url ?? args?.endpointUrl ?? ''),
-      region: String(raw.region ?? args?.region ?? 'auto'),
-      latencyMs: Number(raw.latency_ms ?? 0),
-      message: String(raw.message ?? 'Connected')
-    };
+  async beginYouTubeLogin(accountId?: string): Promise<YouTubeBeginLoginResult> {
+    const params: Record<string, unknown> = {};
+    if (accountId && accountId.trim()) params.account_id = accountId.trim();
+    return sidecarCall<YouTubeBeginLoginResult>('youtube_begin_login', params);
   },
 
-  async scheduleReplizPost(args: {
-    accessKey?: string;
-    secretKey?: string;
-    accountIds: string[];
+  async confirmYouTubeLogin(
+    profileId: string,
+    accountId?: string,
+    browserChannel?: string
+  ): Promise<{ account: YouTubeAccount; accounts: YouTubeAccount[] }> {
+    const params: Record<string, unknown> = { profile_id: profileId };
+    if (accountId && accountId.trim()) params.account_id = accountId.trim();
+    if (browserChannel && browserChannel.trim()) params.browser_channel = browserChannel.trim();
+    return sidecarCall<{ account: YouTubeAccount; accounts: YouTubeAccount[] }>(
+      'youtube_confirm_login',
+      params
+    );
+  },
+
+  async cancelYouTubeLogin(
+    profileId: string
+  ): Promise<{ cancelled: boolean; accounts?: YouTubeAccount[] }> {
+    return sidecarCall<{ cancelled: boolean; accounts?: YouTubeAccount[] }>(
+      'youtube_cancel_login',
+      { profile_id: profileId }
+    );
+  },
+
+  async setDefaultYouTubeAccount(accountId: string): Promise<YouTubeAccount[]> {
+    const raw = await sidecarCall<{ accounts?: YouTubeAccount[] }>(
+      'youtube_set_default_account',
+      { account_id: accountId }
+    );
+    return Array.isArray(raw.accounts) ? raw.accounts : [];
+  },
+
+  async disconnectYouTubeAccount(
+    accountId: string
+  ): Promise<{ deleted: boolean; accounts: YouTubeAccount[] }> {
+    return sidecarCall<{ deleted: boolean; accounts: YouTubeAccount[] }>(
+      'youtube_disconnect_account',
+      { account_id: accountId }
+    );
+  },
+
+  async uploadClipToYouTube(args: {
+    accountId: string;
+    localFilePath: string;
     title: string;
     description: string;
-    videoUrl?: string;
-    localFilePath?: string;
-    scheduleIso: string;
-  }): Promise<ReplizScheduleResultDto[]> {
-    const payload: Record<string, unknown> = {
-      access_key: args.accessKey ?? '',
-      secret_key: args.secretKey ?? '',
-      account_ids: args.accountIds,
+    mode: 'now' | 'schedule';
+    visibility?: YouTubeVisibility;
+    scheduleAt?: string;
+    clipDir?: string;
+    clipId?: string;
+  }): Promise<YouTubeUploadResult> {
+    return sidecarCall<YouTubeUploadResult>('youtube_upload_clip', {
+      account_id: args.accountId,
+      local_file_path: args.localFilePath,
       title: args.title,
       description: args.description,
-      media_url: args.videoUrl ?? '',
-      schedule_at: args.scheduleIso
-    };
-    if (args.localFilePath && args.localFilePath.trim()) {
-      payload.local_file_path = args.localFilePath.trim();
-    }
-    const raw = await sidecarCall<Record<string, any>>('repliz_schedule_post', payload);
-    const resolvedMediaUrl = typeof raw.media_url === 'string' ? raw.media_url : undefined;
-    if (Array.isArray(raw.results) && raw.results.length > 0 && typeof raw.results[0]?.account_id === 'string') {
-      return raw.results.map((r: any) => ({
-        accountId: String(r.account_id),
-        success: Boolean(r.success),
-        message: String(r.message || (r.success ? 'Scheduled' : 'Failed')),
-        mediaUrl: resolvedMediaUrl
-      }));
-    }
-    const okCount = Number(raw.scheduled || 0);
-    return args.accountIds.map((id, idx) => ({
-      accountId: id,
-      success: idx < okCount,
-      message: idx < okCount ? 'Scheduled' : 'Failed',
-      mediaUrl: resolvedMediaUrl
-    }));
+      mode: args.mode,
+      visibility: args.visibility ?? 'public',
+      schedule_at: args.scheduleAt ?? '',
+      clip_dir: args.clipDir ?? '',
+      clip_id: args.clipId ?? ''
+    });
+  },
+
+  async openYouTubeUrl(url: string): Promise<void> {
+    if (!hasTauri() || !url.trim()) return;
+    await invoke('open_youtube_url', { url });
+  },
+
+  async onYouTubeProgress(cb: (ev: YouTubeUploadProgress) => void): Promise<UnlistenFn> {
+    if (!hasTauri()) return () => {};
+    return listen<YouTubeUploadProgress>('youtube:progress', (ev) => {
+      if (ev.payload) cb(ev.payload);
+    });
   },
 
   // Persisted setting helpers mapped onto config.json + localStorage

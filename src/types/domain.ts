@@ -20,7 +20,7 @@ export type SettingsSection =
   | 'ai'
   | 'cookies'
   | 'engine'
-  | 'repliz'
+  | 'youtube'
   | 'storage'
   | 'about';
 
@@ -236,13 +236,51 @@ export interface ProjectItem {
   thumb: string;
 }
 
-export interface ReplizAccount {
+export type YouTubeVisibility = 'public' | 'unlisted' | 'private';
+
+export interface YouTubeAccount {
   id: string;
-  name: string;
+  channelId: string;
+  channelName: string;
   handle: string;
-  platform: 'tiktok' | 'instagram' | 'youtube';
-  color: string;
-  connected: boolean;
+  avatarUrl: string;
+  profileDir: string;
+  browserChannel: string;
+  isDefault: boolean;
+  connectedAt: string;
+}
+
+export interface YouTubeBrowserInfo {
+  available: boolean;
+  browserChannel: string;
+  browserPath: string;
+  detectedBrowsers: string[];
+}
+
+export interface YouTubeUploadProgress {
+  clipId: string;
+  stage: string;
+  percent: number;
+  message: string;
+}
+
+export interface YouTubeBeginLoginResult {
+  profileId: string;
+  profileDir: string;
+  browserChannel: string;
+  browserPath: string;
+  pid: number;
+  accountId?: string | null;
+}
+
+export interface YouTubeUploadResult {
+  ok: boolean;
+  status: 'posted' | 'scheduled';
+  youtubeUrl: string;
+  channelId: string;
+  accountId: string;
+  scheduledAt?: string | null;
+  visibility: string;
 }
 
 export type ClipStatus = 'rendered' | 'scheduled' | 'posted';
@@ -258,7 +296,6 @@ export interface ClipItem {
   score: number;
   status: ClipStatus;
   date: string;
-  accounts: string[];
   thumb: string;
   cropPos: string;
   sampleCap: string;
@@ -266,6 +303,11 @@ export interface ClipItem {
   outputPath?: string;
   transcriptExcerpt?: string;
   reframeMode?: string;
+  youtubeAccountId?: string;
+  youtubeChannelId?: string;
+  youtubeUrl?: string;
+  scheduledAt?: string;
+  youtubeVisibility?: YouTubeVisibility;
 }
 
 export interface BrandKit {
@@ -296,11 +338,16 @@ export interface BrandKit {
 
 export interface CalendarPost {
   id: string;
+  clipId?: string;
   day: number;
   time: string;
   title: string;
-  platform: 'tiktok' | 'instagram' | 'youtube';
+  platform: 'youtube';
   color: string;
+  channelId?: string;
+  channelName?: string;
+  youtubeUrl?: string;
+  scheduledAt?: string;
 }
 
 export interface ToastItem {

@@ -45,7 +45,7 @@ const VALID_SETTINGS: SettingsSection[] = [
   'ai',
   'cookies',
   'engine',
-  'repliz',
+  'youtube',
   'storage',
   'about'
 ];
@@ -81,6 +81,10 @@ export function App() {
   const setUpdaterState = useStudioStore((s) => s.setUpdaterState);
   const applyUpdateCheckResult = useStudioStore((s) => s.applyUpdateCheckResult);
   const applyUpdateProgressEvent = useStudioStore((s) => s.applyUpdateProgressEvent);
+  const setYouTubeAccounts = useStudioStore((s) => s.setYouTubeAccounts);
+  const setYouTubeBrowser = useStudioStore((s) => s.setYouTubeBrowser);
+  const setYouTubeUploadProgress = useStudioStore((s) => s.setYouTubeUploadProgress);
+  const setYouTubePublishDefaults = useStudioStore((s) => s.setYouTubePublishDefaults);
 
   useEffect(() => {
     if (!studioApi.isTauriRuntime()) return;
@@ -99,7 +103,9 @@ export function App() {
       studioApi.listClips(),
       studioApi.dbListBrandKits(),
       studioApi.dbGetSetting('ai_models_list'),
-      studioApi.getStorageStats()
+      studioApi.getStorageStats(),
+      studioApi.listYouTubeAccounts(),
+      studioApi.probeYouTubeBrowser()
     ])
       .then(
         ([
@@ -113,7 +119,9 @@ export function App() {
           rClips,
           rDbKits,
           rSavedModels,
-          rStorageStats
+          rStorageStats,
+          rYtAccounts,
+          rYtBrowser
         ]) => {
           if (!active) return;
 
@@ -124,11 +132,6 @@ export function App() {
               ? rSecrets.value
               : {
                   has_ai_api_key: false,
-                  has_repliz_access_key: false,
-                  has_repliz_secret_key: false,
-                  has_s3_access_key: false,
-                  has_s3_secret_key: false,
-                  has_s3_credentials: false,
                   has_elevenlabs_api_key: false
                 };
           const engines = rEngines.status === 'fulfilled' ? rEngines.value : [];
@@ -142,6 +145,8 @@ export function App() {
           const dbKits = rDbKits.status === 'fulfilled' ? rDbKits.value : [];
           const savedModelsJson = rSavedModels.status === 'fulfilled' ? rSavedModels.value : null;
           const storageStats = rStorageStats.status === 'fulfilled' ? rStorageStats.value : null;
+          const ytAccounts = rYtAccounts.status === 'fulfilled' ? rYtAccounts.value : [];
+          const ytBrowser = rYtBrowser.status === 'fulfilled' ? rYtBrowser.value : null;
 
         setRuntimeSnapshot({
           isNative: true,
@@ -157,17 +162,10 @@ export function App() {
           gpuEncoders: gpuReport?.encoders ?? [],
           cookiesMessage: cookies.message,
           hasAiKey: secrets.has_ai_api_key,
-          hasReplizKeys: Boolean(secrets.has_repliz_access_key && secrets.has_repliz_secret_key),
-          hasS3Credentials: Boolean(
-            secrets.has_s3_credentials || (secrets.has_s3_access_key && secrets.has_s3_secret_key)
-          ),
-          hasElevenLabsKey: Boolean(secrets.has_elevenlabs_api_key),
-          s3EndpointUrl: cfg?.s3_endpoint_url ?? '',
-          s3Bucket: cfg?.s3_bucket ?? '',
-          s3Region: cfg?.s3_region || 'auto',
-          s3PublicBaseUrl: cfg?.s3_public_base_url ?? '',
-          s3KeyPrefix: cfg?.s3_key_prefix ?? 'larcclipper'
+          hasElevenLabsKey: Boolean(secrets.has_elevenlabs_api_key)
         });
+        setYouTubeAccounts(ytAccounts);
+        setYouTubeBrowser(ytBrowser);
         patchCreate({ cookiesValid: cookies.valid });
         patchOnboarding({ cookiesLoaded: cookies.valid });
         setTempSizeMb(storageStats?.tempSizeMb ?? 0);
@@ -230,6 +228,13 @@ export function App() {
             autoCheckUpdates: cfg.auto_check_updates !== false,
             skippedVersion: cfg.skipped_update_version ?? ''
           });
+
+          const ytTime = cfg.youtube_default_publish_time || '19:00';
+          const ytVis =
+            cfg.youtube_default_visibility === 'unlisted' || cfg.youtube_default_visibility === 'private'
+              ? cfg.youtube_default_visibility
+              : 'public';
+          setYouTubePublishDefaults(ytTime, ytVis);
         }
 
         const shouldAutoCheck = cfg
@@ -286,7 +291,8 @@ export function App() {
       studioApi.onRenderProgress((ev) => applyRenderProgressEvent(ev)),
       studioApi.onPipelineProgress((ev) => applyPipelineProgressEvent(ev)),
       studioApi.onDependencyProgress((ev) => applyDependencyProgressEvent(ev)),
-      studioApi.onAppUpdateProgress((ev) => applyUpdateProgressEvent(ev))
+      studioApi.onAppUpdateProgress((ev) => applyUpdateProgressEvent(ev)),
+      studioApi.onYouTubeProgress((ev) => setYouTubeUploadProgress(ev))
     ];
 
     return () => {
@@ -319,7 +325,11 @@ export function App() {
     applyDependencyProgressEvent,
     setUpdaterState,
     applyUpdateCheckResult,
-    applyUpdateProgressEvent
+    applyUpdateProgressEvent,
+    setYouTubeAccounts,
+    setYouTubeBrowser,
+    setYouTubeUploadProgress,
+    setYouTubePublishDefaults
   ]);
 
   useEffect(() => {
@@ -392,7 +402,8 @@ export function App() {
       const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0];
       const parts = raw.split('/').filter(Boolean);
       const r = parts[0] as AppRoute | undefined;
-      const sub = parts[1] as SettingsSection | undefined;
+      const rawSub = parts[1];
+      const sub = (rawSub === 'repliz' ? 'youtube' : rawSub) as SettingsSection | undefined;
       if (r && VALID_ROUTES.includes(r)) {
         navigate(r, sub && VALID_SETTINGS.includes(sub) ? sub : undefined);
       }

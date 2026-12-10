@@ -19,7 +19,6 @@ import type {
   RenderConfig,
   RenderJob,
   RenderMode,
-  ReplizAccount,
   SettingsSection,
   SourceTab,
   StyleConfig,
@@ -27,7 +26,12 @@ import type {
   TimedWord,
   ToastItem,
   TranscriptLine,
-  TranscriptSource
+  TranscriptSource,
+  YouTubeAccount,
+  YouTubeBrowserInfo,
+  YouTubeUploadProgress,
+  YouTubeUploadResult,
+  YouTubeVisibility
 } from '@/types/domain';
 import {
   AI_PROVIDER_BASE_URLS,
@@ -143,7 +147,12 @@ export interface StudioState {
   clipFilter: { project: string; status: 'all' | ClipStatus; selectedIds: string[] };
   calendarView: 'month' | 'week';
   calendarPosts: CalendarPost[];
-  replizAccounts: ReplizAccount[];
+  youtubeAccounts: YouTubeAccount[];
+  youtubeBrowser: YouTubeBrowserInfo | null;
+  youtubeUploadProgress: YouTubeUploadProgress | null;
+  youtubeDefaultPublishTime: string;
+  youtubeDefaultVisibility: YouTubeVisibility;
+  calendarTargetAccountId: string;
   brandKits: BrandKit[];
   settingsPromptOverride: string;
   settingsUi: {
@@ -165,14 +174,7 @@ export interface StudioState {
     depProgress: Record<string, DependencyProgressEventDto>;
     cookiesMessage: string;
     hasAiKey: boolean;
-    hasReplizKeys: boolean;
-    hasS3Credentials: boolean;
     hasElevenLabsKey: boolean;
-    s3EndpointUrl: string;
-    s3Bucket: string;
-    s3Region: string;
-    s3PublicBaseUrl: string;
-    s3KeyPrefix: string;
   };
 
   setTheme: (theme: ThemeId) => void;
@@ -249,7 +251,6 @@ export interface StudioState {
   patchClipFilter: (patch: Partial<StudioState['clipFilter']>) => void;
   toggleClipSelected: (id: string) => void;
   updateClip: (id: string, patch: Partial<ClipItem>) => void;
-  toggleClipAccount: (clipId: string, accId: string) => void;
   setCalendarView: (view: 'month' | 'week') => void;
   scheduleClipToDay: (
     clipId: string,
@@ -258,7 +259,12 @@ export interface StudioState {
     platform?: CalendarPost['platform'],
     color?: string
   ) => void;
-  setReplizAccounts: (accounts: ReplizAccount[]) => void;
+  setYouTubeAccounts: (accounts: YouTubeAccount[]) => void;
+  setYouTubeBrowser: (info: YouTubeBrowserInfo | null) => void;
+  setYouTubeUploadProgress: (progress: YouTubeUploadProgress | null) => void;
+  setCalendarTargetAccountId: (accountId: string) => void;
+  setYouTubePublishDefaults: (time: string, visibility: YouTubeVisibility) => void;
+  recordClipYouTubePublish: (clipId: string, result: YouTubeUploadResult) => void;
   setBrandKits: (kits: BrandKit[]) => void;
   createBrandKit: () => BrandKit;
   updateBrandKit: (id: string, patch: Partial<BrandKit>) => void;
@@ -288,6 +294,47 @@ export interface StudioState {
   applyUpdateCheckResult: (info: AppUpdateInfo, opts: { manual: boolean }) => void;
   skipUpdateVersion: (version: string) => void;
   applyUpdateProgressEvent: (ev: AppUpdateProgress) => void;
+}
+
+/** Derives current-month CalendarPost entries from persisted scheduled clips. */
+export function deriveCalendarPostsFromClips(
+  clips: ClipItem[],
+  accounts: YouTubeAccount[],
+  referenceDate: Date = new Date()
+): CalendarPost[] {
+  const targetYear = referenceDate.getFullYear();
+  const targetMonth = referenceDate.getMonth();
+  const posts: CalendarPost[] = [];
+
+  for (const clip of clips) {
+    if (clip.status !== 'scheduled' || !clip.scheduledAt) continue;
+    const dt = new Date(clip.scheduledAt);
+    if (Number.isNaN(dt.getTime())) continue;
+    if (dt.getFullYear() !== targetYear || dt.getMonth() !== targetMonth) continue;
+
+    const matchedAcc = accounts.find(
+      (a) =>
+        (clip.youtubeAccountId && a.id === clip.youtubeAccountId) ||
+        (clip.youtubeChannelId && a.channelId === clip.youtubeChannelId)
+    );
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mm = String(dt.getMinutes()).padStart(2, '0');
+    posts.push({
+      id: `cp_${clip.id}`,
+      clipId: clip.id,
+      day: dt.getDate(),
+      time: `${hh}:${mm}`,
+      title: shortWords(clip.title, 18),
+      platform: 'youtube',
+      color: '#FF0033',
+      channelId: clip.youtubeChannelId || matchedAcc?.channelId,
+      channelName: matchedAcc?.channelName,
+      youtubeUrl: clip.youtubeUrl,
+      scheduledAt: clip.scheduledAt
+    });
+  }
+
+  return posts;
 }
 
 /** Returns true when any queued render job is still active or waiting. */
@@ -328,7 +375,7 @@ function readUrlBootParams(): {
     'projects', 'clips', 'calendar', 'brand', 'settings'
   ];
   const validSettings: SettingsSection[] = [
-    'general', 'ai', 'cookies', 'engine', 'repliz', 'storage', 'about'
+    'general', 'ai', 'cookies', 'engine', 'youtube', 'storage', 'about'
   ];
 
   const t = params.get('theme') as ThemeId | null;
@@ -336,7 +383,8 @@ function readUrlBootParams(): {
   const l = params.get('lang') as LangCode | null;
   const segs = (hashParts[0] || '').split('/').filter(Boolean);
   const r = (segs[0] || '') as AppRoute;
-  const sub = (segs[1] || '') as SettingsSection;
+  const rawSub = segs[1] || '';
+  const sub = (rawSub === 'repliz' ? 'youtube' : rawSub) as SettingsSection;
 
   return {
     theme: t && validThemes.includes(t) ? t : undefined,
@@ -478,7 +526,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   clipFilter: { project: 'all', status: 'all', selectedIds: [] },
   calendarView: 'month',
   calendarPosts: [],
-  replizAccounts: [],
+  youtubeAccounts: [],
+  youtubeBrowser: null,
+  youtubeUploadProgress: null,
+  youtubeDefaultPublishTime: '19:00',
+  youtubeDefaultVisibility: 'public',
+  calendarTargetAccountId: '',
   brandKits: [clone(DEFAULT_BRAND_KIT)],
   settingsPromptOverride: '',
   settingsUi: {
@@ -500,14 +553,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     depProgress: {},
     cookiesMessage: '',
     hasAiKey: false,
-    hasReplizKeys: false,
-    hasS3Credentials: false,
-    hasElevenLabsKey: false,
-    s3EndpointUrl: '',
-    s3Bucket: '',
-    s3Region: 'auto',
-    s3PublicBaseUrl: '',
-    s3KeyPrefix: 'larcclipper'
+    hasElevenLabsKey: false
   },
 
   updater: {
@@ -901,8 +947,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setProjects: (projects) => set({ projects }),
   addProject: (project) => set((s) => ({ projects: [project, ...s.projects.filter((p) => p.id !== project.id)] })),
-  setClips: (clips) => set({ clips }),
-  removeClip: (id) => set((s) => ({ clips: s.clips.filter((c) => c.id !== id) })),
+  setClips: (clips) =>
+    set((s) => ({
+      clips,
+      calendarPosts: deriveCalendarPostsFromClips(clips, s.youtubeAccounts)
+    })),
+  removeClip: (id) =>
+    set((s) => ({
+      clips: s.clips.filter((c) => c.id !== id),
+      calendarPosts: s.calendarPosts.filter((p) => p.clipId !== id && p.id !== `cp_${id}`)
+    })),
   patchProjectFilter: (patch) => set((s) => ({ projectFilter: { ...s.projectFilter, ...patch } })),
   patchClipFilter: (patch) => set((s) => ({ clipFilter: { ...s.clipFilter, ...patch } })),
   toggleClipSelected: (id) =>
@@ -921,26 +975,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   updateClip: (id, patch) =>
     set((s) => ({ clips: s.clips.map((c) => (c.id === id ? { ...c, ...patch } : c)) })),
 
-  toggleClipAccount: (clipId, accId) =>
-    set((s) => ({
-      clips: s.clips.map((c) => {
-        if (c.id !== clipId) return c;
-        const has = c.accounts.includes(accId);
-        return {
-          ...c,
-          accounts: has ? c.accounts.filter((x) => x !== accId) : [...c.accounts, accId]
-        };
-      })
-    })),
-
   setCalendarView: (view) => set({ calendarView: view }),
 
-  scheduleClipToDay: (clipId, day, time = '19:30', platform = 'tiktok', color = '#FF3B5C') =>
+  scheduleClipToDay: (clipId, day, time = '19:30', platform = 'youtube', color = '#FF0033') =>
     set((s) => {
       const clip = s.clips.find((c) => c.id === clipId);
       if (!clip) return s;
       const post: CalendarPost = {
-        id: `cp_${Date.now()}`,
+        id: `cp_${clipId}_${Date.now()}`,
+        clipId,
         day,
         time,
         title: shortWords(clip.title, 18),
@@ -953,7 +996,94 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       };
     }),
 
-  setReplizAccounts: (replizAccounts) => set({ replizAccounts }),
+  setYouTubeAccounts: (youtubeAccounts) =>
+    set((s) => {
+      const stillValid = youtubeAccounts.some((a) => a.id === s.calendarTargetAccountId);
+      const nextTarget = stillValid
+        ? s.calendarTargetAccountId
+        : youtubeAccounts.find((a) => a.isDefault)?.id ?? youtubeAccounts[0]?.id ?? '';
+      return {
+        youtubeAccounts,
+        calendarTargetAccountId: nextTarget,
+        calendarPosts: deriveCalendarPostsFromClips(s.clips, youtubeAccounts)
+      };
+    }),
+
+  setYouTubeBrowser: (youtubeBrowser) => set({ youtubeBrowser }),
+  setYouTubeUploadProgress: (youtubeUploadProgress) => set({ youtubeUploadProgress }),
+  setCalendarTargetAccountId: (calendarTargetAccountId) => set({ calendarTargetAccountId }),
+  setYouTubePublishDefaults: (time, visibility) =>
+    set({
+      youtubeDefaultPublishTime: time || '19:00',
+      youtubeDefaultVisibility: visibility || 'public'
+    }),
+
+  recordClipYouTubePublish: (clipId, result) =>
+    set((s) => {
+      const vis: YouTubeVisibility | undefined =
+        result.visibility === 'public' ||
+        result.visibility === 'unlisted' ||
+        result.visibility === 'private'
+          ? result.visibility
+          : undefined;
+      const nextClips = s.clips.map((c) => {
+        if (c.id !== clipId) return c;
+        return {
+          ...c,
+          status: result.status,
+          youtubeAccountId: result.accountId,
+          youtubeChannelId: result.channelId,
+          youtubeUrl: result.youtubeUrl || c.youtubeUrl,
+          scheduledAt:
+            result.status === 'scheduled'
+              ? result.scheduledAt ?? c.scheduledAt
+              : undefined,
+          youtubeVisibility: vis ?? c.youtubeVisibility
+        };
+      });
+
+      const targetClip = nextClips.find((c) => c.id === clipId);
+      const filteredPosts = s.calendarPosts.filter(
+        (p) => p.clipId !== clipId && p.id !== `cp_${clipId}`
+      );
+      let nextPosts = filteredPosts;
+      if (result.status === 'scheduled' && targetClip && targetClip.scheduledAt) {
+        const dt = new Date(targetClip.scheduledAt);
+        const now = new Date();
+        if (
+          !Number.isNaN(dt.getTime()) &&
+          dt.getFullYear() === now.getFullYear() &&
+          dt.getMonth() === now.getMonth()
+        ) {
+          const matchedAcc = s.youtubeAccounts.find(
+            (a) => a.id === result.accountId || a.channelId === result.channelId
+          );
+          const hh = String(dt.getHours()).padStart(2, '0');
+          const mm = String(dt.getMinutes()).padStart(2, '0');
+          nextPosts = [
+            ...filteredPosts,
+            {
+              id: `cp_${clipId}`,
+              clipId,
+              day: dt.getDate(),
+              time: `${hh}:${mm}`,
+              title: shortWords(targetClip.title, 18),
+              platform: 'youtube',
+              color: '#FF0033',
+              channelId: result.channelId || matchedAcc?.channelId,
+              channelName: matchedAcc?.channelName,
+              youtubeUrl: result.youtubeUrl || targetClip.youtubeUrl,
+              scheduledAt: targetClip.scheduledAt
+            }
+          ];
+        }
+      }
+
+      return {
+        clips: nextClips,
+        calendarPosts: nextPosts
+      };
+    }),
   setBrandKits: (brandKits) => {
     const normalized = brandKits.map((k) => ({
       ...k,
@@ -1031,7 +1161,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           score: hl?.virality_score ?? 8,
           status: 'rendered',
           date: new Date().toISOString().slice(0, 10),
-          accounts: [],
           thumb: s.create.metadata?.thumbnail ?? '',
           cropPos: '50% 42%',
           sampleCap: hl?.words.slice(0, 3).join(' ') ?? '',

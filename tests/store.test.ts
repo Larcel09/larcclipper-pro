@@ -54,7 +54,6 @@ const TEST_CLIPS: ClipItem[] = [
     score: 9,
     status: 'rendered',
     date: '',
-    accounts: [],
     thumb: '',
     cropPos: '50% 50%',
     sampleCap: '',
@@ -74,7 +73,10 @@ describe('useStudioStore — Clean Boot & Studio Workflows', () => {
     expect(s.clips).toEqual([]);
     expect(s.queue).toEqual([]);
     expect(s.calendarPosts).toEqual([]);
-    expect(s.replizAccounts).toEqual([]);
+    expect(s.youtubeAccounts).toEqual([]);
+    expect(s.youtubeDefaultPublishTime).toBe('19:00');
+    expect(s.youtubeDefaultVisibility).toBe('public');
+    expect(s.calendarTargetAccountId).toBe('');
     expect(s.create.url).toBe('');
     expect(s.create.aiModel).toBe('');
     expect(s.onboarding.apiKey).toBe('');

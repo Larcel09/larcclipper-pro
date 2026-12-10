@@ -30,3 +30,57 @@ export function sanitizeFilename(title: string, maxLen = 28): string {
   const clean = trimmed.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   return clean || 'Clip';
 }
+
+function parseTimeHHMM(timeHHMM: string): [number, number] {
+  const match = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(String(timeHHMM ?? ''));
+  if (!match) return [19, 0];
+  const hh = Math.max(0, Math.min(23, Number(match[1])));
+  const mm = Math.max(0, Math.min(59, Number(match[2])));
+  return [hh, mm];
+}
+
+export function formatLocalDateTimeInput(date: Date): string {
+  if (Number.isNaN(date.getTime())) return '';
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+}
+
+export function resolveTomorrowScheduleDate(now: Date, timeHHMM: string): Date {
+  const [hh, mm] = parseTimeHHMM(timeHHMM);
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, hh, mm, 0, 0);
+}
+
+export function resolveDayScheduleDate(now: Date, dayOfMonth: number, timeHHMM: string): Date {
+  const [hh, mm] = parseTimeHHMM(timeHHMM);
+  return new Date(now.getFullYear(), now.getMonth(), dayOfMonth, hh, mm, 0, 0);
+}
+
+export function validateYouTubePublishPreconditions(opts: {
+  hasAccounts: boolean;
+  targetAccountId: string;
+  mode: 'now' | 'schedule';
+  scheduleDate?: Date | null;
+  now?: Date;
+  hasOutputFile: boolean;
+}): { ok: true } | { ok: false; reason: 'no_account' | 'no_output_file' | 'invalid_schedule' | 'past_schedule' } {
+  if (!opts.hasAccounts || !opts.targetAccountId.trim()) {
+    return { ok: false, reason: 'no_account' };
+  }
+  if (!opts.hasOutputFile) {
+    return { ok: false, reason: 'no_output_file' };
+  }
+  if (opts.mode === 'schedule') {
+    if (!opts.scheduleDate || Number.isNaN(opts.scheduleDate.getTime())) {
+      return { ok: false, reason: 'invalid_schedule' };
+    }
+    const refNow = opts.now ?? new Date();
+    if (opts.scheduleDate.getTime() <= refNow.getTime()) {
+      return { ok: false, reason: 'past_schedule' };
+    }
+  }
+  return { ok: true };
+}

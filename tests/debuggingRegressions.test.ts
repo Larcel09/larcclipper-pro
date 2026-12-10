@@ -223,7 +223,6 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
         score: 8,
         status: 'rendered',
         date: '2026-12-05',
-        accounts: [],
         thumb: '',
         cropPos: '50% 42%',
         sampleCap: '',
@@ -240,7 +239,6 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
         score: 9,
         status: 'rendered',
         date: '2026-12-05',
-        accounts: [],
         thumb: '',
         cropPos: '50% 42%',
         sampleCap: '',
@@ -749,85 +747,36 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(idLocale.onboarding.cookiesGuide4.toLowerCase()).toContain('jangan logout');
   });
 
-  it('wires BYO S3/R2 connection testing, 1-click local MP4 Repliz upload, and reactive S3 hydration', async () => {
-    invokeMock.mockResolvedValueOnce({
-      ok: true,
-      status_code: 200,
-      bucket: 'studio-clips',
-      endpoint_url: 'https://acct.r2.cloudflarestorage.com',
-      region: 'auto',
-      latency_ms: 42,
-      message: "Connected to bucket 'studio-clips' (42 ms)"
-    });
-    const testRes = await studioApi.testS3Connection({
-      endpointUrl: 'https://acct.r2.cloudflarestorage.com',
-      bucket: 'studio-clips',
-      region: 'auto',
-      publicBaseUrl: 'https://pub-demo.r2.dev'
-    });
+  it('wires YouTube progress listener, openYouTubeUrl, and YouTube startup hydration in App.tsx', async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+    await studioApi.openYouTubeUrl('https://youtu.be/dQw4w9WgXcQ');
     expect(invokeMock).toHaveBeenCalledWith(
-      'sidecar_invoke',
-      expect.objectContaining({
-        command: 's3_test_connection',
-        params: expect.objectContaining({
-          endpoint_url: 'https://acct.r2.cloudflarestorage.com',
-          bucket: 'studio-clips',
-          region: 'auto',
-          public_base_url: 'https://pub-demo.r2.dev'
-        })
-      }),
+      'open_youtube_url',
+      { url: 'https://youtu.be/dQw4w9WgXcQ' },
       undefined
     );
-    expect(testRes.ok).toBe(true);
-    expect(testRes.latencyMs).toBe(42);
 
-    invokeMock.mockResolvedValueOnce({
-      scheduled: 1,
-      failed: 0,
-      media_url: 'https://pub-demo.r2.dev/larcclipper/20261208/clip.mp4',
-      results: [{ account_id: 'acc_1', success: true, message: 'Scheduled' }]
+    useStudioStore.getState().setYouTubeUploadProgress({
+      clipId: 'c1',
+      stage: 'waiting_user_action',
+      percent: 72,
+      message: 'Complete Monetization / Ad Suitability in YouTube Studio'
     });
-    const schedRes = await studioApi.scheduleReplizPost({
-      accountIds: ['acc_1'],
-      title: 'Clip 1',
-      description: 'Desc #shorts',
-      localFilePath: 'C:/sessions/s1/clips/clip_1/master.mp4',
-      scheduleIso: '2026-12-09T12:00:00.000Z'
+    expect(useStudioStore.getState().youtubeUploadProgress).toEqual({
+      clipId: 'c1',
+      stage: 'waiting_user_action',
+      percent: 72,
+      message: 'Complete Monetization / Ad Suitability in YouTube Studio'
     });
-    expect(invokeMock.mock.calls[1][1]).toEqual(
-      expect.objectContaining({
-        command: 'repliz_schedule_post',
-        params: expect.objectContaining({
-          account_ids: ['acc_1'],
-          local_file_path: 'C:/sessions/s1/clips/clip_1/master.mp4',
-          media_url: ''
-        })
-      })
-    );
-    expect(schedRes[0].success).toBe(true);
-    expect(schedRes[0].mediaUrl).toBe('https://pub-demo.r2.dev/larcclipper/20261208/clip.mp4');
 
     const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
-    const settingsSrc = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/screens/SettingsScreen.tsx'),
-      'utf8'
-    );
-    const clipsSrc = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/screens/ClipsScreen.tsx'),
-      'utf8'
-    );
-    const calSrc = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/screens/CalendarScreen.tsx'),
-      'utf8'
-    );
-    expect(appSrc).toContain('hasS3Credentials');
-    expect(appSrc).toContain('s3EndpointUrl');
-    expect(settingsSrc).toContain("saveSecretKey('s3_access_key_id'");
-    expect(settingsSrc).toContain("saveSecretKey('s3_secret_access_key'");
-    expect(settingsSrc).toContain('testS3Connection');
-    expect(clipsSrc).toContain('localFilePath');
-    expect(calSrc).toContain('scheduleReplizPost');
-    expect(calSrc).toContain('localFilePath');
+    expect(appSrc).toContain('listYouTubeAccounts');
+    expect(appSrc).toContain('probeYouTubeBrowser');
+    expect(appSrc).toContain('onYouTubeProgress');
+    expect(appSrc).toContain('youtube_default_publish_time');
+    expect(appSrc).toContain('youtube_default_visibility');
+    expect(appSrc).not.toContain('hasS3Credentials');
+    expect(appSrc).not.toContain('s3EndpointUrl');
   });
 
   it('forwards numClips=0 for Auto clip count and keeps GpuAccelerationCard clean and minimal', () => {
