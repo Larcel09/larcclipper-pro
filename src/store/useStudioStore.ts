@@ -540,7 +540,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   runtime: {
     isNative: false,
-    version: '0.5.0',
+    version: '0.5.5',
     exeDir: '',
     appDataDir: '',
     sessionsDir: '',

@@ -150,7 +150,7 @@ export function App() {
 
         setRuntimeSnapshot({
           isNative: true,
-          version: runtimeInfo?.version ?? '0.5.0',
+          version: runtimeInfo?.version ?? '0.5.5',
           exeDir: runtimeInfo?.exe_dir ?? '',
           appDataDir: runtimeInfo?.app_data_dir ?? '',
           sessionsDir: runtimeInfo?.sessions_dir ?? '',

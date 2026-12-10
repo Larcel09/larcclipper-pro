@@ -1145,7 +1145,7 @@ export function SettingsScreen() {
                   <div className="flex flex-col gap-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h2 className="h2 m-0">LarcClipper Pro</h2>
-                      <span className="badge badge-accent mono">v{runtime.version || '0.5.0'}</span>
+                      <span className="badge badge-accent mono">v{runtime.version || '0.5.5'}</span>
                     </div>
                     <div className="muted" style={{ fontSize: 13 }}>
                       {t('settings.aboutTagline')}
@@ -1167,7 +1167,7 @@ export function SettingsScreen() {
                 >
                   <div className="flex items-center justify-between gap-4 py-2.5">
                     <span className="muted">{t('settings.about.versionLabel')}</span>
-                    <span className="mono font-medium">v{runtime.version || '0.5.0'}</span>
+                    <span className="mono font-medium">v{runtime.version || '0.5.5'}</span>
                   </div>
                   <div
                     className="flex items-center justify-between gap-4 py-2.5"
@@ -1205,7 +1205,7 @@ export function SettingsScreen() {
                       className="btn btn-secondary btn-sm btn-pill"
                       onClick={async () => {
                         const diag = [
-                          `LarcClipper Pro v${runtime.version || '0.5.0'}`,
+                          `LarcClipper Pro v${runtime.version || '0.5.5'}`,
                           `Runtime: ${runtime.sidecarMode || (runtime.isNative ? 'Tauri Desktop' : 'Web Preview')}`,
                           `Encoder: ${runtime.gpuReport?.recommendedCodec || 'Not detected'} (${runtime.gpuReport?.primaryGpu?.name || 'CPU'})`,
                           `Bin Dir: ${runtime.binariesDir || 'N/A'}`,

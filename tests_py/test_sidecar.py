@@ -46,7 +46,7 @@ def test_sidecar_subprocess_ping_probe_and_error(tmp_path: Path) -> None:
     responses = {item["id"]: item for item in lines if item.get("type") == "response"}
 
     assert responses["1"]["ok"] is True
-    assert responses["1"]["data"]["version"] == "0.5.0"
+    assert responses["1"]["data"]["version"] == "0.5.5"
     assert responses["1"]["data"]["status"] == "ok"
 
     assert responses["2"]["ok"] is True

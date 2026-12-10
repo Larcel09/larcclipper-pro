@@ -24,7 +24,8 @@ hiddenimports = [
     "larcclipper_core.tts_generator",
     "larcclipper_core.watermark",
     "larcclipper_core.session",
-    "larcclipper_core.repliz",
+    "larcclipper_core.youtube_profiles",
+    "larcclipper_core.youtube_studio",
     "mediapipe",
     "mediapipe.tasks",
     "mediapipe.tasks.python",
@@ -39,9 +40,13 @@ hiddenimports = [
     "edge_tts",
     "requests",
     "certifi",
+    "playwright",
+    "playwright.sync_api",
+    "greenlet",
+    "pyee",
 ]
 
-for pkg in ("cv2", "certifi"):
+for pkg in ("cv2", "certifi", "greenlet", "pyee"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -49,6 +54,24 @@ for pkg in ("cv2", "certifi"):
 
 datas += collect_data_files("openai")
 datas += collect_data_files("edge_tts")
+datas += collect_data_files("playwright")
+
+import playwright as _playwright_pkg
+
+_playwright_driver_dir = Path(_playwright_pkg.__file__).resolve().parent / "driver"
+if _playwright_driver_dir.is_dir():
+    _has_pw_node = any(
+        dst.replace("\\", "/").rstrip("/") == "playwright/driver"
+        and Path(src).name.lower() in ("node.exe", "node")
+        for src, dst in datas
+    )
+    _has_pw_cli = any(
+        dst.replace("\\", "/").rstrip("/") == "playwright/driver/package"
+        and Path(src).name == "cli.js"
+        for src, dst in datas
+    )
+    if not (_has_pw_node and _has_pw_cli):
+        datas.append((str(_playwright_driver_dir), "playwright/driver"))
 _bundled_fonts_dir = ROOT / "assets" / "fonts"
 if _bundled_fonts_dir.is_dir():
     datas.append((str(_bundled_fonts_dir), "assets/fonts"))
@@ -62,6 +85,7 @@ hiddenimports += collect_submodules("httpcore")
 hiddenimports += collect_submodules("pydantic")
 hiddenimports += collect_submodules("edge_tts")
 hiddenimports += collect_submodules("aiohttp")
+hiddenimports += collect_submodules("playwright")
 
 excludes = [
     "tkinter",

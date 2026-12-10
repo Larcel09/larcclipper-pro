@@ -6,5 +6,6 @@ Pillow>=10.0.0
 mediapipe>=0.10.0
 requests>=2.31.0
 edge-tts>=7.0.0
+playwright>=1.50.0
 pyinstaller>=6.0.0
 pytest>=8.0.0

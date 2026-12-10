@@ -3,7 +3,7 @@
   <h1>LarcClipper Pro</h1>
   <p><strong>AI-Powered Desktop Video Clipper for Vertical Shorts</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-v0.5.0-6246EA?style=flat-square" alt="Version v0.5.0" />
+    <img src="https://img.shields.io/badge/version-v0.5.5-6246EA?style=flat-square" alt="Version v0.5.5" />
     <img src="https://img.shields.io/badge/platform-Windows%20Single%20EXE-F97316?style=flat-square" alt="Windows Single EXE" />
     <img src="https://img.shields.io/badge/core-Python%20MediaPipe%20%2B%20OpenCV-10B981?style=flat-square" alt="Python MediaPipe + OpenCV Core" />
     <img src="https://img.shields.io/badge/AI-Bring%20Your%20Own%20Key-38BDF8?style=flat-square" alt="Bring Your Own AI Key" />
@@ -15,7 +15,15 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 
 ---
 
-## What's New in v0.5.0
+## What's New in v0.5.5
+
+- **Free YouTube Studio Browser Automation (Replaces Repliz & BYO S3/R2)** — Publish and schedule Shorts directly through YouTube Studio using **Playwright** driving your system-installed **Microsoft Edge** or **Google Chrome** — zero paid Repliz subscriptions, zero S3/R2 cloud buckets, and zero bundled 200 MB Chromium binary.
+- **Isolated Multi-Channel Profiles & Two-Step Login** — Connect multiple YouTube channels (including Brand Accounts) from **Settings → YouTube** in dedicated `%LOCALAPPDATA%\LarcClipperPro\youtube_profiles\` profiles, with one-click **Set Default** / **Disconnect** and native sign-in without automation flags.
+- **Direct Upload Now & Scheduled Calendar Publishing** — Publish or schedule clips from **Clips** or the **Calendar** to a selected target channel with live step-by-step upload progress, Shorts-friendly defaults (`Not made for kids`), persisted YouTube URL badges, and customizable default schedule time/visibility.
+- **Safe Interactive 2FA & YPP Ad Suitability Pauses** — Automatically pauses for creator input when Google requests sign-in/2FA verification (`waiting_user_auth`) or when YPP Monetization / Ad Suitability self-certification blocks Next (`waiting_user_action`), resuming seamlessly once advanced.
+- **Clean Config Migration** — Existing `v0.4.x` and `v0.5.0` `config.json` files with legacy Repliz or S3 fields load cleanly without error, while all Repliz/S3 keyring secrets and API endpoints are completely removed.
+
+### Highlights from v0.5.0
 
 - **In-App Single-EXE Auto-Updater** — Checks GitHub Releases automatically on startup (or manually from **Settings → About**), verifies SHA-256 checksums and SFX payload integrity fail-closed, and atomically self-replaces the standalone `.exe` in place (with automatic `.old` cleanup on next launch and safe Downloads fallback when running from read-only folders).
 - **Caption Resize (`40–110 px`)** — Full continuous font-size control in Style Studio with proportional live preview matching rendered ASS output.
@@ -42,12 +50,12 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 
 ## Quick Start (Single-File Windows Release)
 
-1. Download **`LarcClipper-Pro-v0.5.0-windows-x64.exe`** from [Releases](../../releases).
+1. Download **`LarcClipper-Pro-v0.5.5-windows-x64.exe`** from [Releases](../../releases).
 2. Double-click the `.exe` directly (Windows 10/11 with WebView2 Runtime — no installer or Python required).
 3. Follow the automatic **Setup Wizard** (or open **Settings**):
    - **AI Providers**: Enter your API key (Gemini, OpenAI, OpenRouter, Groq, Ollama, or custom OpenAI-compatible URL), click **Fetch Models**, and choose a model.
    - **Dependencies**: Click **Download / Update All** to install `yt-dlp`, `ffmpeg + ffprobe`, `deno`, and `MediaPipe Face Landmarker` into the `bin` folder beside the `.exe`.
-   - **YouTube & Cookies** *(optional)*: Upload Netscape `cookies.txt` to unlock 1080p YouTube streams.
+   - **YouTube Studio & Cookies** *(optional)*: Connect your YouTube channel in **Settings → YouTube** using system Edge/Chrome for direct free publishing, or upload Netscape `cookies.txt` to unlock 1080p YouTube downloads.
 
 ---
 
@@ -73,18 +81,18 @@ npm run tauri:dev
 npm run build:single-exe
 ```
 
-The standalone release executable and checksums are generated at `release/LarcClipper-Pro-v0.5.0-windows-x64.exe` and `release/SHA256SUMS.txt`.
+The standalone release executable and checksums are generated at `release/LarcClipper-Pro-v0.5.5-windows-x64.exe` and `release/SHA256SUMS.txt`.
 
 ---
 
 ## Repository Layout
 
 ```text
-larcclipper_core/  Python core engine (MediaPipe active-speaker, OpenCV, FFmpeg, ASS captions, PIL hooks, SFX, Edge/ElevenLabs TTS, OpenAI AI, JSON-Lines sidecar)
+larcclipper_core/  Python core engine (MediaPipe active-speaker, OpenCV, FFmpeg, ASS captions, PIL hooks, SFX, Edge/ElevenLabs TTS, OpenAI AI, Playwright YouTube Studio automation, JSON-Lines sidecar)
 src-tauri/         Thin Tauri 2 Rust shell (windowing, dialogs, config.json, OS Keyring, native GitHub Releases updater, streaming sidecar bridge, ZIP export)
 launcher/          Zero-DLL self-extracting SFX Rust launcher for single-file Windows .exe delivery & atomic self-update cleanup
 src/               React 19 + TypeScript + Tailwind v4 + Radix UI + Zustand studio frontend (EN default + ID)
-packaging/         PyInstaller spec & MediaPipe hook for frozen sidecar builds
+packaging/         PyInstaller spec (bundling Playwright driver & MediaPipe hook) for frozen sidecar builds
 scripts/           Automated PowerShell build scripts (build-sidecar.ps1, build-single-exe.ps1)
 tests_py/          Pytest suite for larcclipper_core
 tests/             Vitest suite for frontend store, i18n, prompts, captions & exporters
