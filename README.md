@@ -3,7 +3,7 @@
   <h1>LarcClipper Pro</h1>
   <p><strong>AI-Powered Desktop Video Clipper for Vertical Shorts</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-v0.4.1-6246EA?style=flat-square" alt="Version v0.4.1" />
+    <img src="https://img.shields.io/badge/version-v0.5.0-6246EA?style=flat-square" alt="Version v0.5.0" />
     <img src="https://img.shields.io/badge/platform-Windows%20Single%20EXE-F97316?style=flat-square" alt="Windows Single EXE" />
     <img src="https://img.shields.io/badge/core-Python%20MediaPipe%20%2B%20OpenCV-10B981?style=flat-square" alt="Python MediaPipe + OpenCV Core" />
     <img src="https://img.shields.io/badge/AI-Bring%20Your%20Own%20Key-38BDF8?style=flat-square" alt="Bring Your Own AI Key" />
@@ -15,7 +15,16 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 
 ---
 
-## What's New in v0.4.1
+## What's New in v0.5.0
+
+- **In-App Single-EXE Auto-Updater** — Checks GitHub Releases automatically on startup (or manually from **Settings → About**), verifies SHA-256 checksums and SFX payload integrity fail-closed, and atomically self-replaces the standalone `.exe` in place (with automatic `.old` cleanup on next launch and safe Downloads fallback when running from read-only folders).
+- **Caption Resize (`40–110 px`)** — Full continuous font-size control in Style Studio with proportional live preview matching rendered ASS output.
+- **Hook Resize (`60–150%`) & Drag Reposition** — Resize and reposition the hook banner anywhere on the frame (`X: 10–90%`, `Y: 4–85%`) via sliders or direct drag in the live preview, backed by tight-cropped hook overlays and frame-clamped FFmpeg compositing.
+- **Bundled Hook Intro SFX** — 7 royalty-free synthesized stereo 48 kHz WAV effects (`whoosh`, `pop`, `ding`, `boom`, `swoosh`, `shutter`, `sparkle`) plus custom audio file support and instant in-studio preview.
+- **Hook Text-to-Speech (TTS) with Freeze-Frame Sync** — Generate hook voiceovers with free **Microsoft Edge Neural TTS** (`edge-tts`) or optional **ElevenLabs** (API key stored securely in OS Keyring with strict origin guard); automatically freezes the opening video frame while delaying main audio, captions, and timed hook duration so narration never collides with clip speech.
+- **AI Provider UI Polish** — Added loading spinner feedback and double-submit protection on **Test Connection** in both the Setup Wizard and Settings.
+
+### Highlights from v0.4.1
 
 - **Multi-Scale Streamer Facecam Detection & Centered Framing** — Upgraded `detect_streamer_facecam` with 8 overlapping `32% × 44%` perimeter tiles + temporal stability clustering so compact corner/side webcams are reliably detected even over 3D game characters, paired with symmetric edge-aware top-panel framing and dead-centered bottom gameplay (`0px` horizontal bias).
 - **True `Auto (AI)` Clip Count** — Fixed `Clip Count: Auto (AI)` so it instructs the AI to automatically choose the optimal number of strong clips (`1–20`) without weak filler instead of hardcoding `5`.
@@ -33,7 +42,7 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 
 ## Quick Start (Single-File Windows Release)
 
-1. Download **`LarcClipper-Pro-v0.4.1-windows-x64.exe`** from [Releases](../../releases).
+1. Download **`LarcClipper-Pro-v0.5.0-windows-x64.exe`** from [Releases](../../releases).
 2. Double-click the `.exe` directly (Windows 10/11 with WebView2 Runtime — no installer or Python required).
 3. Follow the automatic **Setup Wizard** (or open **Settings**):
    - **AI Providers**: Enter your API key (Gemini, OpenAI, OpenRouter, Groq, Ollama, or custom OpenAI-compatible URL), click **Fetch Models**, and choose a model.
@@ -64,16 +73,16 @@ npm run tauri:dev
 npm run build:single-exe
 ```
 
-The standalone release executable and checksums are generated at `release/LarcClipper-Pro-v0.4.1-windows-x64.exe` and `release/SHA256SUMS.txt`.
+The standalone release executable and checksums are generated at `release/LarcClipper-Pro-v0.5.0-windows-x64.exe` and `release/SHA256SUMS.txt`.
 
 ---
 
 ## Repository Layout
 
 ```text
-larcclipper_core/  Python core engine (MediaPipe active-speaker, OpenCV, FFmpeg, ASS captions, PIL hooks, OpenAI AI, Repliz, JSON-Lines sidecar)
-src-tauri/         Thin Tauri 2 Rust shell (windowing, dialogs, config.json, OS Keyring, streaming sidecar bridge, ZIP export)
-launcher/          Zero-DLL self-extracting SFX Rust launcher for single-file Windows .exe delivery
+larcclipper_core/  Python core engine (MediaPipe active-speaker, OpenCV, FFmpeg, ASS captions, PIL hooks, SFX, Edge/ElevenLabs TTS, OpenAI AI, JSON-Lines sidecar)
+src-tauri/         Thin Tauri 2 Rust shell (windowing, dialogs, config.json, OS Keyring, native GitHub Releases updater, streaming sidecar bridge, ZIP export)
+launcher/          Zero-DLL self-extracting SFX Rust launcher for single-file Windows .exe delivery & atomic self-update cleanup
 src/               React 19 + TypeScript + Tailwind v4 + Radix UI + Zustand studio frontend (EN default + ID)
 packaging/         PyInstaller spec & MediaPipe hook for frozen sidecar builds
 scripts/           Automated PowerShell build scripts (build-sidecar.ps1, build-single-exe.ps1)
