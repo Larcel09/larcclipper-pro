@@ -17,9 +17,12 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
+  canStartYouTubeUpload,
+  deriveYouTubeUploadUiState,
   formatLocalDateTimeInput,
   resolveTomorrowScheduleDate,
   shortWords,
+  shouldClearYouTubeUploadProgress,
   validateYouTubePublishPreconditions
 } from '@/lib/format';
 import { studioApi } from '@/services/api';
@@ -132,14 +135,23 @@ export function ClipsScreen() {
   ];
 
   const activeVideoUrl = activeClip?.outputPath ? studioApi.toAssetUrl(activeClip.outputPath) : '';
-  const isPublishingActive = Boolean(activeClip && publishingClipId === activeClip.id);
-  const clipProgress =
-    activeClip && youtubeUploadProgress?.clipId === activeClip.id ? youtubeUploadProgress : null;
+  const {
+    activeUploadClipId,
+    isAnyUploadRunning,
+    isTargetClipUploading: isPublishingActive,
+    bannerProgress: clipProgress
+  } = deriveYouTubeUploadUiState(publishingClipId, youtubeUploadProgress, activeClip?.id);
   const isAuthPause = clipProgress?.stage === 'waiting_user_auth';
   const isActionPause = clipProgress?.stage === 'waiting_user_action';
+  const uploadingClip = activeUploadClipId
+    ? clips.find((c) => c.id === activeUploadClipId) ?? null
+    : null;
 
   async function handlePublishClip(mode: 'now' | 'schedule') {
-    if (!activeClip || publishingClipId !== null) return;
+    if (!activeClip) return;
+    if (!canStartYouTubeUpload(publishingClipId, useStudioStore.getState().youtubeUploadProgress)) {
+      return;
+    }
     const targetClipId = activeClip.id;
     const parsedSchedule = mode === 'schedule' && scheduleDt ? new Date(scheduleDt) : null;
 
@@ -200,8 +212,15 @@ export function ClipsScreen() {
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), 'danger');
     } finally {
-      setPublishingClipId(null);
-      setYouTubeUploadProgress(null);
+      setPublishingClipId((prev) => (prev === targetClipId ? null : prev));
+      if (
+        shouldClearYouTubeUploadProgress(
+          useStudioStore.getState().youtubeUploadProgress,
+          targetClipId
+        )
+      ) {
+        setYouTubeUploadProgress(null);
+      }
     }
   }
 
@@ -609,7 +628,7 @@ export function ClipsScreen() {
                           id="cd-yt-channel"
                           className="select"
                           value={selectedAccountId}
-                          disabled={publishingClipId !== null}
+                          disabled={isAnyUploadRunning}
                           onChange={(e) => setSelectedAccountId(e.target.value)}
                         >
                           {youtubeAccounts.map((acc) => (
@@ -631,7 +650,7 @@ export function ClipsScreen() {
                             id="cd-yt-vis"
                             className="select"
                             value={visibility}
-                            disabled={publishingClipId !== null}
+                            disabled={isAnyUploadRunning}
                             onChange={(e) => setVisibility(e.target.value as YouTubeVisibility)}
                           >
                             <option value="public">{t('clips.youtubeVisibilityPublic')}</option>
@@ -649,7 +668,7 @@ export function ClipsScreen() {
                             type="datetime-local"
                             className="input mono"
                             value={scheduleDt}
-                            disabled={publishingClipId !== null}
+                            disabled={isAnyUploadRunning}
                             onChange={(e) => setScheduleDt(e.target.value)}
                           />
                         </div>
@@ -657,22 +676,26 @@ export function ClipsScreen() {
                     </>
                   )}
 
-                  {isPublishingActive && (
+                  {isAnyUploadRunning && (
                     <div
                       className={`youtube-progress-banner${
                         isAuthPause || isActionPause ? ' is-attention' : ''
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 font-semibold" style={{ fontSize: 12.5 }}>
+                        <div className="flex items-center gap-2 font-semibold min-w-0" style={{ fontSize: 12.5 }}>
                           {isAuthPause || isActionPause ? (
-                            <AlertTriangle size={15} />
+                            <AlertTriangle size={15} className="shrink-0" />
                           ) : (
-                            <Loader2 size={15} className="animate-spin" />
+                            <Loader2 size={15} className="animate-spin shrink-0" />
                           )}
-                          <span>{t('clips.youtubeProgressTitle')}</span>
+                          <span className="truncate">
+                            {isPublishingActive || !uploadingClip
+                              ? t('clips.youtubeProgressTitle')
+                              : `${t('clips.youtubeProgressTitle')} · ${uploadingClip.title}`}
+                          </span>
                         </div>
-                        <span className="mono" style={{ fontSize: 11.5 }}>
+                        <span className="mono shrink-0" style={{ fontSize: 11.5 }}>
                           {Math.round(clipProgress?.percent ?? 5)}%
                         </span>
                       </div>
@@ -705,30 +728,30 @@ export function ClipsScreen() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-pill"
-                  disabled={publishingClipId !== null}
+                  disabled={isAnyUploadRunning}
                   onClick={() => void handlePublishClip('now')}
                 >
-                  {publishingClipId !== null ? (
+                  {isAnyUploadRunning ? (
                     <Loader2 size={14} className="animate-spin" />
                   ) : (
                     <Send size={14} />
                   )}
-                  {publishingClipId !== null
+                  {isAnyUploadRunning
                     ? t('clips.youtubePublishingBtn')
                     : t('clips.postNow')}
                 </button>
                 <button
                   type="button"
                   className="btn btn-primary btn-pill"
-                  disabled={publishingClipId !== null}
+                  disabled={isAnyUploadRunning}
                   onClick={() => void handlePublishClip('schedule')}
                 >
-                  {publishingClipId !== null ? (
+                  {isAnyUploadRunning ? (
                     <Loader2 size={14} className="animate-spin" />
                   ) : (
                     <Calendar size={14} />
                   )}
-                  {publishingClipId !== null
+                  {isAnyUploadRunning
                     ? t('clips.youtubePublishingBtn')
                     : t('clips.scheduleBtn')}
                 </button>

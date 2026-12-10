@@ -9,9 +9,12 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
+  canStartYouTubeUpload,
+  deriveYouTubeUploadUiState,
   formatLocalDateTimeInput,
   resolveDayScheduleDate,
   resolveTomorrowScheduleDate,
+  shouldClearYouTubeUploadProgress,
   validateYouTubePublishPreconditions
 } from '@/lib/format';
 import { studioApi } from '@/services/api';
@@ -67,15 +70,21 @@ export function CalendarScreen() {
   const visibleCells = view === 'week' ? cells.slice(weekStart, weekStart + 7) : cells;
   const leadingBlanks = view === 'month' ? firstDayOffset : 0;
 
-  const activeProgress =
-    schedulingClipId && youtubeUploadProgress?.clipId === schedulingClipId
-      ? youtubeUploadProgress
-      : null;
+  const {
+    activeUploadClipId,
+    isAnyUploadRunning,
+    bannerProgress: activeProgress
+  } = deriveYouTubeUploadUiState(schedulingClipId, youtubeUploadProgress);
   const isAuthPause = activeProgress?.stage === 'waiting_user_auth';
   const isActionPause = activeProgress?.stage === 'waiting_user_action';
+  const uploadingClip = activeUploadClipId
+    ? clips.find((c) => c.id === activeUploadClipId) ?? null
+    : null;
 
   async function scheduleClipForDate(clipId: string, targetDate: Date) {
-    if (schedulingClipId !== null) return;
+    if (!canStartYouTubeUpload(schedulingClipId, useStudioStore.getState().youtubeUploadProgress)) {
+      return;
+    }
     const clip = clips.find((c) => c.id === clipId);
     if (!clip) return;
 
@@ -162,8 +171,10 @@ export function CalendarScreen() {
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), 'danger');
     } finally {
-      setSchedulingClipId(null);
-      setYouTubeUploadProgress(null);
+      setSchedulingClipId((prev) => (prev === clipId ? null : prev));
+      if (shouldClearYouTubeUploadProgress(useStudioStore.getState().youtubeUploadProgress, clipId)) {
+        setYouTubeUploadProgress(null);
+      }
     }
   }
 
@@ -190,7 +201,7 @@ export function CalendarScreen() {
               <div
                 key={c.id}
                 className="card-sub flex flex-col gap-2 cursor-grab"
-                draggable
+                draggable={!isAnyUploadRunning}
                 onDragStart={() => setDraggedId(c.id)}
                 onDragEnd={() => {
                   setDraggedId(null);
@@ -210,7 +221,7 @@ export function CalendarScreen() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm btn-pill"
-                  disabled={schedulingClipId !== null}
+                  disabled={isAnyUploadRunning}
                   onClick={() =>
                     void scheduleClipForDate(
                       c.id,
@@ -218,12 +229,12 @@ export function CalendarScreen() {
                     )
                   }
                 >
-                  {schedulingClipId === c.id ? (
+                  {activeUploadClipId === c.id ? (
                     <Loader2 size={13} className="animate-spin" />
                   ) : (
                     <CalendarIcon size={13} />
                   )}
-                  {schedulingClipId === c.id ? t('calendar.schedulingBtn') : t('calendar.scheduleTomorrow')}
+                  {activeUploadClipId === c.id ? t('calendar.schedulingBtn') : t('calendar.scheduleTomorrow')}
                 </button>
               </div>
             ))
@@ -252,7 +263,7 @@ export function CalendarScreen() {
                     className="select select-sm"
                     style={{ width: 'auto', minWidth: 165, maxWidth: 230, borderRadius: 999 }}
                     value={effectiveAccountId}
-                    disabled={schedulingClipId !== null}
+                    disabled={isAnyUploadRunning}
                     onChange={(e) => setCalendarTargetAccountId(e.target.value)}
                   >
                     {youtubeAccounts.map((acc) => (
@@ -272,7 +283,7 @@ export function CalendarScreen() {
                     className="input input-sm mono"
                     style={{ width: 106, borderRadius: 999 }}
                     value={youtubeDefaultPublishTime}
-                    disabled={schedulingClipId !== null}
+                    disabled={isAnyUploadRunning}
                     onChange={(e) => {
                       const nextTime = e.target.value;
                       if (!/^\d{2}:\d{2}$/.test(nextTime)) return;
@@ -331,20 +342,20 @@ export function CalendarScreen() {
           </div>
         )}
 
-        {schedulingClipId !== null && (
+        {isAnyUploadRunning && (
           <div
             className={`youtube-progress-banner${
               isAuthPause || isActionPause ? ' is-attention' : ''
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-semibold" style={{ fontSize: 12.5 }}>
+              <div className="flex items-center gap-2 font-semibold min-w-0" style={{ fontSize: 12.5 }}>
                 {isAuthPause || isActionPause ? (
-                  <AlertTriangle size={15} />
+                  <AlertTriangle size={15} className="shrink-0" />
                 ) : (
-                  <Loader2 size={15} className="animate-spin" />
+                  <Loader2 size={15} className="animate-spin shrink-0" />
                 )}
-                <span>
+                <span className="truncate">
                   {isAuthPause
                     ? t('calendar.waitingUserAuth')
                     : isActionPause
@@ -352,10 +363,15 @@ export function CalendarScreen() {
                     : activeProgress?.message || t('calendar.schedulingBtn')}
                 </span>
               </div>
-              <span className="mono" style={{ fontSize: 11.5 }}>
+              <span className="mono shrink-0" style={{ fontSize: 11.5 }}>
                 {Math.round(activeProgress?.percent ?? 5)}%
               </span>
             </div>
+            {uploadingClip && (
+              <div style={{ fontSize: 11.5, opacity: 0.9 }}>
+                {uploadingClip.title}
+              </div>
+            )}
             {(isAuthPause || isActionPause) && activeProgress?.message && (
               <div style={{ fontSize: 11.5, opacity: 0.9 }}>
                 {activeProgress.message}

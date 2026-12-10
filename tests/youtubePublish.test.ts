@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  canStartYouTubeUpload,
+  deriveYouTubeUploadUiState,
   formatLocalDateTimeInput,
   resolveDayScheduleDate,
   resolveTomorrowScheduleDate,
+  shouldClearYouTubeUploadProgress,
   validateYouTubePublishPreconditions
 } from '@/lib/format';
 import { studioApi } from '@/services/api';
@@ -641,5 +644,105 @@ describe('Task 5 UI Screens — YouTube Studio Settings, Clips Drawer & Calendar
     expect(css).toContain('.youtube-channel-list');
     expect(css).toContain('.youtube-channel-card');
     expect(css).toContain('.youtube-progress-banner');
+  });
+
+  it('persists upload lock, cross-screen guard, ownership-checked cleanup, and pause banner across unmount/remount via global youtubeUploadProgress', () => {
+    // 1. Fresh idle state allows starting
+    expect(canStartYouTubeUpload(null, useStudioStore.getState().youtubeUploadProgress)).toBe(true);
+    expect(deriveYouTubeUploadUiState(null, null, 'clip_a')).toEqual({
+      activeUploadClipId: null,
+      isAnyUploadRunning: false,
+      isTargetClipUploading: false,
+      bannerProgress: null
+    });
+
+    // 2. Active global progress (e.g. ClipsScreen started clip_a, then user navigated away & returned so local state is null)
+    useStudioStore.getState().setYouTubeUploadProgress({
+      clipId: 'clip_a',
+      stage: 'waiting_user_auth',
+      percent: 10,
+      message: 'Complete Google sign-in in opened Edge window'
+    });
+    const globalAuth = useStudioStore.getState().youtubeUploadProgress;
+
+    // ClipsScreen drawer reopened for clip_a -> lock & auth pause banner are preserved!
+    expect(deriveYouTubeUploadUiState(null, globalAuth, 'clip_a')).toEqual({
+      activeUploadClipId: 'clip_a',
+      isAnyUploadRunning: true,
+      isTargetClipUploading: true,
+      bannerProgress: globalAuth
+    });
+
+    // ClipsScreen drawer opened for a different clip_b -> still locked and exposes active upload pause!
+    expect(deriveYouTubeUploadUiState(null, globalAuth, 'clip_b')).toEqual({
+      activeUploadClipId: 'clip_a',
+      isAnyUploadRunning: true,
+      isTargetClipUploading: false,
+      bannerProgress: globalAuth
+    });
+
+    // CalendarScreen mounted while ClipsScreen upload is paused on YPP action -> locked & banner visible!
+    useStudioStore.getState().setYouTubeUploadProgress({
+      clipId: 'clip_a',
+      stage: 'waiting_user_action',
+      percent: 65,
+      message: 'Complete Monetization / Ad Suitability'
+    });
+    const globalAction = useStudioStore.getState().youtubeUploadProgress;
+    expect(deriveYouTubeUploadUiState(null, globalAction)).toEqual({
+      activeUploadClipId: 'clip_a',
+      isAnyUploadRunning: true,
+      isTargetClipUploading: false,
+      bannerProgress: globalAction
+    });
+
+    // Cross-screen concurrent upload start is blocked even when local state is null
+    expect(canStartYouTubeUpload(null, globalAction)).toBe(false);
+    expect(canStartYouTubeUpload('clip_a', null)).toBe(false);
+
+    // 3. finally cleanup only clears youtubeUploadProgress if clipId still matches ownClipId
+    expect(shouldClearYouTubeUploadProgress(globalAction, 'clip_b')).toBe(false);
+    expect(shouldClearYouTubeUploadProgress(globalAction, 'clip_a')).toBe(true);
+    if (shouldClearYouTubeUploadProgress(useStudioStore.getState().youtubeUploadProgress, 'clip_a')) {
+      useStudioStore.getState().setYouTubeUploadProgress(null);
+    }
+    expect(useStudioStore.getState().youtubeUploadProgress).toBeNull();
+    expect(canStartYouTubeUpload(null, useStudioStore.getState().youtubeUploadProgress)).toBe(true);
+
+    // 4. Both screens wire global deriveYouTubeUploadUiState, canStartYouTubeUpload & ownership-checked cleanup
+    const clipsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/ClipsScreen.tsx'),
+      'utf8'
+    );
+    const calSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/CalendarScreen.tsx'),
+      'utf8'
+    );
+    for (const [name, src] of [
+      ['ClipsScreen.tsx', clipsSrc],
+      ['CalendarScreen.tsx', calSrc]
+    ] as const) {
+      expect(src, `${name} must use deriveYouTubeUploadUiState`).toContain(
+        'deriveYouTubeUploadUiState'
+      );
+      expect(src, `${name} must guard starts with canStartYouTubeUpload`).toContain(
+        'canStartYouTubeUpload'
+      );
+      expect(src, `${name} must guard finally cleanup with shouldClearYouTubeUploadProgress`).toContain(
+        'shouldClearYouTubeUploadProgress'
+      );
+      expect(src, `${name} must read store youtubeUploadProgress before starting`).toContain(
+        'useStudioStore.getState().youtubeUploadProgress'
+      );
+      expect(src, `${name} must disable controls via isAnyUploadRunning`).toContain(
+        'disabled={isAnyUploadRunning}'
+      );
+      expect(src, `${name} must not lock exclusively on local useState`).not.toContain(
+        'disabled={publishingClipId !== null}'
+      );
+      expect(src, `${name} must not lock exclusively on local useState`).not.toContain(
+        'disabled={schedulingClipId !== null}'
+      );
+    }
   });
 });

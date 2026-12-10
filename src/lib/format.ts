@@ -84,3 +84,49 @@ export function validateYouTubePublishPreconditions(opts: {
   }
   return { ok: true };
 }
+
+export interface YouTubeProgressLike {
+  clipId: string;
+  stage: string;
+  percent: number;
+  message: string;
+}
+
+export interface YouTubeUploadUiState {
+  activeUploadClipId: string | null;
+  isAnyUploadRunning: boolean;
+  isTargetClipUploading: boolean;
+  bannerProgress: YouTubeProgressLike | null;
+}
+
+export function canStartYouTubeUpload(
+  localClipId: string | null,
+  globalProgress: YouTubeProgressLike | null | undefined
+): boolean {
+  return localClipId === null && !globalProgress;
+}
+
+export function shouldClearYouTubeUploadProgress(
+  globalProgress: YouTubeProgressLike | null | undefined,
+  ownClipId: string
+): boolean {
+  return Boolean(globalProgress && globalProgress.clipId === ownClipId);
+}
+
+export function deriveYouTubeUploadUiState(
+  localClipId: string | null,
+  globalProgress: YouTubeProgressLike | null | undefined,
+  targetClipId?: string | null
+): YouTubeUploadUiState {
+  const activeUploadClipId = localClipId ?? globalProgress?.clipId ?? null;
+  const isAnyUploadRunning = Boolean(localClipId || globalProgress);
+  const isTargetClipUploading = Boolean(
+    targetClipId && activeUploadClipId && activeUploadClipId === targetClipId
+  );
+  return {
+    activeUploadClipId,
+    isAnyUploadRunning,
+    isTargetClipUploading,
+    bannerProgress: globalProgress ?? null
+  };
+}
