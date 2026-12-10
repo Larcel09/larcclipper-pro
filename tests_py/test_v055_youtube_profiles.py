@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -115,6 +116,22 @@ def test_accounts_crud_default_promotion_and_path_traversal_guard(
     assert len(all_relogin) == 2
     assert acc1_relogin["isDefault"] is True
     assert acc1_relogin["channelName"] == "Channel One Renamed"
+
+    # Re-upsert with empty id reuses matched[0]["id"] instead of generating a random id
+    acc1_empty_id, all_empty_id = youtube_profiles.upsert_account(
+        {
+            "id": "",
+            "channelId": "UC111",
+            "channelName": "Channel One Reused ID",
+            "handle": "@one_new",
+            "avatarUrl": "https://yt3.ggpht.com/b",
+            "profileDir": str(p1),
+            "browserChannel": "msedge",
+        }
+    )
+    assert len(all_empty_id) == 2
+    assert acc1_empty_id["id"] == acc1_relogin["id"]
+    assert acc1_empty_id["channelName"] == "Channel One Reused ID"
 
     # Explicit set_default_account switches default cleanly
     switched = youtube_profiles.set_default_account("yt_chan02")
@@ -335,3 +352,231 @@ def test_update_clip_publish_metadata_persists_and_blocks_outside_root(tmp_path:
         session.update_clip_publish_metadata(
             outside, status="posted", sessions_root=sessions_root
         )
+
+
+def test_cross_process_pending_login_persistence_and_graceful_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "win32")
+    youtube_profiles._PENDING_LOGINS.clear()
+
+    fake_edge = tmp_path / "msedge.exe"
+    fake_edge.write_bytes(b"MZ")
+    spawned_pids = [55101, 55102, 55103, 55104]
+
+    class FakeProc:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+            self._alive = True
+
+        def poll(self) -> int | None:
+            return None if self._alive else 0
+
+        def terminate(self) -> None:
+            self._alive = False
+
+        def wait(self, timeout: float = 0) -> int:
+            return 0
+
+    def fake_popen(_cmd: list[str], **_kwargs: object) -> FakeProc:
+        return FakeProc(pid=spawned_pids.pop(0))
+
+    browser_stub = {
+        "available": True,
+        "browserChannel": "msedge",
+        "browserPath": str(fake_edge),
+        "detectedBrowsers": ["msedge"],
+    }
+
+    # 1. Process #1 starts native login -> persisted atomically to youtube_pending_logins.json
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=browser_stub
+    ), mock.patch.object(youtube_profiles.subprocess, "Popen", side_effect=fake_popen):
+        started = youtube_profiles.begin_native_login()
+
+    pending_file = youtube_profiles.get_youtube_pending_logins_path()
+    assert pending_file.is_file()
+    persisted = json.loads(pending_file.read_text(encoding="utf-8"))
+    rec = persisted["pending"][started["profileId"]]
+    assert rec["profileId"] == started["profileId"]
+    assert rec["profileDir"] == started["profileDir"]
+    assert rec["pid"] == 55101
+    assert rec["browserChannel"] == "msedge"
+    assert rec["browserPath"] == str(fake_edge)
+    assert rec["accountId"] is None
+    assert rec["createdAt"]
+    assert "proc" not in rec
+
+    # Simulate Process #2: wipe in-memory _PENDING_LOGINS
+    youtube_profiles._PENDING_LOGINS.clear()
+
+    taskkill_calls: list[list[str]] = []
+    alive_state = {"alive": True}
+
+    def fake_is_alive(pid: int) -> bool:
+        return pid == 55101 and alive_state["alive"]
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> mock.Mock:
+        taskkill_calls.append(list(cmd))
+        if cmd == ["taskkill", "/PID", "55101"]:
+            alive_state["alive"] = False
+        return mock.Mock(returncode=0, stdout="", stderr="")
+
+    with mock.patch.object(
+        youtube_profiles, "_is_pid_alive", side_effect=fake_is_alive
+    ), mock.patch.object(
+        youtube_profiles, "_pid_matches_browser", return_value=True
+    ) as m_match, mock.patch.object(
+        youtube_profiles.subprocess, "run", side_effect=fake_run
+    ):
+        closed = youtube_profiles.close_pending_login(started["profileId"], wait_sec=1.0)
+
+    assert closed is True
+    m_match.assert_called_once_with(55101, "msedge")
+    # Graceful taskkill WITHOUT /F must be sent first, and /F must NOT run when process exits cleanly
+    assert taskkill_calls == [["taskkill", "/PID", "55101"]]
+    persisted_after = json.loads(pending_file.read_text(encoding="utf-8"))
+    assert started["profileId"] not in persisted_after["pending"]
+
+    # 2. Cross-process cancel_native_login recovers persisted record, closes browser gracefully, deletes dir
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=browser_stub
+    ), mock.patch.object(youtube_profiles.subprocess, "Popen", side_effect=fake_popen):
+        started2 = youtube_profiles.begin_native_login()
+    assert Path(started2["profileDir"]).is_dir()
+    youtube_profiles._PENDING_LOGINS.clear()
+
+    cancel_calls: list[list[str]] = []
+    cancel_alive = {"alive": True}
+
+    def fake_run_cancel(cmd: list[str], **_kwargs: object) -> mock.Mock:
+        cancel_calls.append(list(cmd))
+        if cmd == ["taskkill", "/PID", "55102"]:
+            cancel_alive["alive"] = False
+        return mock.Mock(returncode=0, stdout="", stderr="")
+
+    with mock.patch.object(
+        youtube_profiles,
+        "_is_pid_alive",
+        side_effect=lambda pid: pid == 55102 and cancel_alive["alive"],
+    ), mock.patch.object(
+        youtube_profiles, "_pid_matches_browser", return_value=True
+    ), mock.patch.object(
+        youtube_profiles.subprocess, "run", side_effect=fake_run_cancel
+    ):
+        cancelled = youtube_profiles.cancel_native_login(started2["profileId"])
+
+    assert cancelled["cancelled"] is True
+    assert cancel_calls == [["taskkill", "/PID", "55102"]]
+    assert not Path(started2["profileDir"]).exists()
+
+    # 3. Cross-process fallback to /F /T when browser ignores WM_CLOSE, plus PID-reuse guard
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=browser_stub
+    ), mock.patch.object(youtube_profiles.subprocess, "Popen", side_effect=fake_popen):
+        started3 = youtube_profiles.begin_native_login()
+    youtube_profiles._PENDING_LOGINS.clear()
+
+    force_calls: list[list[str]] = []
+
+    def fake_run_stuck(cmd: list[str], **_kwargs: object) -> mock.Mock:
+        force_calls.append(list(cmd))
+        return mock.Mock(returncode=0, stdout="", stderr="")
+
+    with mock.patch.object(
+        youtube_profiles, "_is_pid_alive", return_value=True
+    ), mock.patch.object(
+        youtube_profiles, "_pid_matches_browser", return_value=True
+    ), mock.patch.object(
+        youtube_profiles.subprocess, "run", side_effect=fake_run_stuck
+    ):
+        assert youtube_profiles.close_pending_login(started3["profileId"], wait_sec=0.05) is True
+
+    assert force_calls == [
+        ["taskkill", "/PID", "55103"],
+        ["taskkill", "/F", "/T", "/PID", "55103"],
+    ]
+
+    # 4. Cross-process disconnect_account closes pending login from disk before removing profile dir
+    acc_dir = youtube_profiles.get_youtube_profiles_dir() / "yt_crossdisc"
+    acc_dir.mkdir(parents=True)
+    youtube_profiles.upsert_account(
+        {
+            "id": "yt_crossdisc",
+            "channelId": "UCCROSS",
+            "channelName": "Cross Disc",
+            "handle": "@cross",
+            "avatarUrl": "",
+            "profileDir": str(acc_dir),
+            "browserChannel": "msedge",
+        }
+    )
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=browser_stub
+    ), mock.patch.object(youtube_profiles.subprocess, "Popen", side_effect=fake_popen):
+        youtube_profiles.begin_native_login(account_id="yt_crossdisc")
+    youtube_profiles._PENDING_LOGINS.clear()
+
+    disc_calls: list[list[str]] = []
+    disc_alive = {"alive": True}
+
+    def fake_run_disc(cmd: list[str], **_kwargs: object) -> mock.Mock:
+        disc_calls.append(list(cmd))
+        if cmd == ["taskkill", "/PID", "55104"]:
+            disc_alive["alive"] = False
+        return mock.Mock(returncode=0, stdout="", stderr="")
+
+    with mock.patch.object(
+        youtube_profiles,
+        "_is_pid_alive",
+        side_effect=lambda pid: pid == 55104 and disc_alive["alive"],
+    ), mock.patch.object(
+        youtube_profiles, "_pid_matches_browser", return_value=True
+    ), mock.patch.object(
+        youtube_profiles.subprocess, "run", side_effect=fake_run_disc
+    ):
+        deleted, remaining = youtube_profiles.disconnect_account("yt_crossdisc")
+
+    assert deleted is True
+    assert remaining == []
+    assert disc_calls == [["taskkill", "/PID", "55104"]]
+    assert not acc_dir.exists()
+
+
+def test_is_pid_alive_win64_and_empty_profile_dir_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    assert youtube_profiles._is_pid_alive(os.getpid()) is True
+    assert youtube_profiles._is_pid_alive(99999999) is False
+    assert youtube_profiles._is_pid_alive(0) is False
+
+    if sys.platform == "win32":
+        # Current test process is python.exe, so browser PID-reuse guard must return False
+        assert youtube_profiles._pid_matches_browser(os.getpid(), "msedge") is False
+        assert youtube_profiles._pid_matches_browser(os.getpid(), "chrome") is False
+
+    # Empty profileDir in persisted pending login must not call _wait_for_chromium_lock_release(Path("."))
+    youtube_profiles._PENDING_LOGINS.clear()
+    youtube_profiles.get_youtube_pending_logins_path().write_text(
+        json.dumps(
+            {
+                "pending": {
+                    "yt_emptydir": {
+                        "profileId": "yt_emptydir",
+                        "profileDir": "",
+                        "pid": 0,
+                        "browserChannel": "msedge",
+                        "browserPath": "",
+                        "accountId": None,
+                        "createdAt": "2026-12-11T00:00:00Z",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    with mock.patch.object(youtube_profiles, "_wait_for_chromium_lock_release") as m_wait_lock:
+        assert youtube_profiles.close_pending_login("yt_emptydir") is True
+        m_wait_lock.assert_not_called()

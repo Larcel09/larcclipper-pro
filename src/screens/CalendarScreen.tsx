@@ -281,7 +281,7 @@ export function CalendarScreen() {
                   <input
                     type="time"
                     className="input input-sm mono"
-                    style={{ width: 106, borderRadius: 999 }}
+                    style={{ width: 'auto', minWidth: 128, borderRadius: 999 }}
                     value={youtubeDefaultPublishTime}
                     disabled={isAnyUploadRunning}
                     onChange={(e) => {
@@ -443,7 +443,11 @@ export function CalendarScreen() {
                         setClipDrawerId(p.clipId);
                         navigate('clips');
                       } else if (p.youtubeUrl) {
-                        void studioApi.openYouTubeUrl(p.youtubeUrl);
+                        void studioApi
+                          .openYouTubeUrl(p.youtubeUrl)
+                          .catch((err) =>
+                            pushToast(err instanceof Error ? err.message : String(err), 'danger')
+                          );
                       }
                     }}
                   >
@@ -461,7 +465,11 @@ export function CalendarScreen() {
                         aria-label={t('clips.youtubeOpenUrlBtn')}
                         onClick={(e) => {
                           e.stopPropagation();
-                          void studioApi.openYouTubeUrl(p.youtubeUrl!);
+                          void studioApi
+                            .openYouTubeUrl(p.youtubeUrl!)
+                            .catch((err) =>
+                              pushToast(err instanceof Error ? err.message : String(err), 'danger')
+                            );
                         }}
                       >
                         <ExternalLink size={10} />

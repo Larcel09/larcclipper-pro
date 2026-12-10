@@ -23,6 +23,9 @@ class _FakeLocator:
     def first(self) -> "_FakeLocator":
         return self
 
+    def nth(self, index: int) -> "_FakeLocator":
+        return _FakeLocator(self._page, f"{self._selector}>>nth={index}")
+
     def count(self) -> int:
         return self._page._count(self._selector)
 
@@ -87,6 +90,12 @@ class _FakeStudioPage:
         presave_sidepanel_url: str = "",
         has_bare_close_button: bool = False,
         listbox_only_time_picker: bool = False,
+        time_options: Optional[List[str]] = None,
+        channel_meta_polls: Optional[List[Dict[str, Any]]] = None,
+        close_after_auth_polls: int = 0,
+        close_after_ypp_polls: int = 0,
+        close_after_transfer_polls: int = 0,
+        transfer_progress_text: str = "Uploading 45%",
         published_url: str = "",
         studio_target_url: str = "https://studio.youtube.com/channel/UClive01",
     ) -> None:
@@ -94,12 +103,18 @@ class _FakeStudioPage:
         self._url = initial_url
         self._studio_target_url = studio_target_url
         self._channel_meta = dict(channel_meta or {})
+        self._channel_meta_polls = [dict(m) for m in channel_meta_polls] if channel_meta_polls else None
         self._auth_polls_left = int(simulate_auth_polls)
         self._auth_stays_blocked = bool(auth_stays_blocked)
+        self._close_after_auth_polls = int(close_after_auth_polls)
         self._ypp_polls_left = int(simulate_ypp_pause_polls)
         self._ypp_stays_blocked = bool(ypp_stays_blocked)
+        self._close_after_ypp_polls = int(close_after_ypp_polls)
         self._ypp_wait_entered = False
         self._transfer_polls_left = int(simulate_transfer_polls)
+        self._close_after_transfer_polls = int(close_after_transfer_polls)
+        self._transfer_progress_text = str(transfer_progress_text)
+        self._closed = False
         self._delay_create_polls = int(delay_create_polls)
         self._delay_title_polls = int(delay_title_polls)
         self._delay_fallback_file_polls = int(delay_fallback_file_polls)
@@ -113,6 +128,7 @@ class _FakeStudioPage:
         self._presave_sidepanel_url = presave_sidepanel_url
         self._has_bare_close_button = bool(has_bare_close_button)
         self._listbox_only_time_picker = bool(listbox_only_time_picker)
+        self._time_options = list(time_options) if time_options is not None else None
         self._published_url = published_url
 
         self.step = "dashboard"
@@ -130,9 +146,17 @@ class _FakeStudioPage:
         self.time_value = ""
         self.published = False
 
+    def is_closed(self) -> bool:
+        return self._closed
+
     @property
     def url(self) -> str:
         if "accounts.google.com" in self._url:
+            if self._close_after_auth_polls > 0:
+                self._close_after_auth_polls -= 1
+                if self._close_after_auth_polls == 0:
+                    self._closed = True
+                return self._url
             if self._auth_stays_blocked:
                 return self._url
             if self._auth_polls_left > 0:
@@ -156,6 +180,10 @@ class _FakeStudioPage:
 
     def evaluate(self, script: str) -> Any:
         if "channelName" in script or "ytcfg" in script or "entity-name" in script:
+            if self._channel_meta_polls is not None:
+                if len(self._channel_meta_polls) > 1:
+                    return self._channel_meta_polls.pop(0)
+                return dict(self._channel_meta_polls[0])
             return dict(self._channel_meta)
         return None
 
@@ -174,6 +202,11 @@ class _FakeStudioPage:
     def _is_ypp_blocked(self, *, consume: bool = False) -> bool:
         if self.step != "ypp_ad_suitability":
             return False
+        if self._close_after_ypp_polls > 0 and consume and self._ypp_wait_entered:
+            self._close_after_ypp_polls -= 1
+            if self._close_after_ypp_polls == 0:
+                self._closed = True
+            return True
         if self._ypp_stays_blocked:
             return True
         if self._ypp_polls_left > 0:
@@ -181,6 +214,25 @@ class _FakeStudioPage:
                 self._ypp_polls_left -= 1
             return True
         return False
+
+    def _match_time_option(self, selector: str) -> Optional[str]:
+        if selector.startswith('tp-yt-paper-item:text-is("'):
+            target = selector.split('tp-yt-paper-item:text-is("', 1)[1].rstrip('")')
+            if self._time_options is None:
+                return target
+            for opt in self._time_options:
+                if opt.strip() == target:
+                    return opt
+            return None
+        if selector.startswith('tp-yt-paper-item:has-text("'):
+            target = selector.split('tp-yt-paper-item:has-text("', 1)[1].rstrip('")')
+            if self._time_options is None:
+                return target
+            for opt in self._time_options:
+                if target in opt:
+                    return opt
+            return None
+        return None
 
     def _count(self, selector: str) -> int:
         return 1 if self._is_visible(selector) else 0
@@ -253,12 +305,14 @@ class _FakeStudioPage:
             return self.step == "visibility" and (self.schedule_expanded or self.schedule_selected)
         if s == "#time-of-day-trigger":
             return self.step == "visibility" and (self.schedule_expanded or self.schedule_selected)
-        if s.startswith("tp-yt-paper-item:has-text("):
-            return (
+        if s.startswith("tp-yt-paper-item:text-is(") or s.startswith("tp-yt-paper-item:has-text("):
+            if not (
                 self.step == "visibility"
                 and (self.schedule_expanded or self.schedule_selected)
-                and self.time_picker_open
-            )
+                and (self.time_picker_open or not self._listbox_only_time_picker)
+            ):
+                return False
+            return self._match_time_option(s) is not None
         if any(tok in s for tok in ("time-of-day", "ytcp-time-of-day", "Time")):
             if self._listbox_only_time_picker:
                 return False
@@ -379,9 +433,11 @@ class _FakeStudioPage:
         if selector == "#time-of-day-trigger":
             self.time_picker_open = True
             return
-        if selector.startswith("tp-yt-paper-item:has-text("):
-            val = selector.split('tp-yt-paper-item:has-text("', 1)[1].rstrip('")')
-            self.time_value = val
+        if selector.startswith("tp-yt-paper-item:text-is(") or selector.startswith("tp-yt-paper-item:has-text("):
+            matched = self._match_time_option(selector)
+            if matched is None:
+                raise AssertionError(f"Time option selector did not match any listbox option: {selector}")
+            self.time_value = matched
             self.time_picker_open = False
             return
         if selector == "#done-button":
@@ -425,8 +481,13 @@ class _FakeStudioPage:
                 return "Visibility"
             return self.step.title()
         if "progress-label" in selector or "ytcp-video-upload-progress" in selector:
+            if self._close_after_transfer_polls > 0:
+                self._close_after_transfer_polls -= 1
+                if self._close_after_transfer_polls == 0:
+                    self._closed = True
+                return self._transfer_progress_text
             if self._transfer_polls_left > 0:
-                return "Uploading 45%"
+                return self._transfer_progress_text
             return "Checks complete. No issues found."
         if "#share-url" in selector and self.published:
             return self._published_url
@@ -459,6 +520,10 @@ class _FakeChromium:
 
     def launch_persistent_context(self, **kwargs: Any) -> _FakeContext:
         self._factory.launch_calls.append(kwargs)
+        if self._factory.launch_errors:
+            err = self._factory.launch_errors.pop(0)
+            if err is not None:
+                raise err
         ctx = _FakeContext(self._factory.page, self._factory)
         self._factory.contexts.append(ctx)
         return ctx
@@ -473,6 +538,7 @@ class _FakePlaywrightFactory:
     def __init__(self, page: _FakeStudioPage) -> None:
         self.page = page
         self.launch_calls: List[Dict[str, Any]] = []
+        self.launch_errors: List[Optional[Exception]] = []
         self.visited_urls: List[str] = []
         self.contexts: List[_FakeContext] = []
         self.contexts_closed = 0
@@ -523,12 +589,18 @@ def _make_fake_upload_playwright_factory(
     presave_sidepanel_url: str = "",
     has_bare_close_button: bool = False,
     listbox_only_time_picker: bool = False,
+    time_options: Optional[List[str]] = None,
+    channel_meta_polls: Optional[List[Dict[str, Any]]] = None,
+    close_after_auth_polls: int = 0,
+    close_after_ypp_polls: int = 0,
+    close_after_transfer_polls: int = 0,
+    transfer_progress_text: str = "Uploading 45%",
     published_url: str = "https://youtu.be/ytVid987654",
 ) -> _FakePlaywrightFactory:
     factory = _FakePlaywrightFactory.__new__(_FakePlaywrightFactory)
     initial_url = (
         "https://accounts.google.com/v3/signin/identifier"
-        if (simulate_auth_polls > 0 or auth_stays_blocked)
+        if (simulate_auth_polls > 0 or auth_stays_blocked or close_after_auth_polls > 0)
         else "https://studio.youtube.com/channel/UClive01"
     )
     page = _FakeStudioPage(
@@ -548,6 +620,12 @@ def _make_fake_upload_playwright_factory(
         presave_sidepanel_url=presave_sidepanel_url,
         has_bare_close_button=has_bare_close_button,
         listbox_only_time_picker=listbox_only_time_picker,
+        time_options=time_options,
+        channel_meta_polls=channel_meta_polls,
+        close_after_auth_polls=close_after_auth_polls,
+        close_after_ypp_polls=close_after_ypp_polls,
+        close_after_transfer_polls=close_after_transfer_polls,
+        transfer_progress_text=transfer_progress_text,
         published_url=published_url,
         studio_target_url="https://studio.youtube.com/channel/UClive01",
     )
@@ -1303,3 +1381,266 @@ def test_lazy_playwright_import_and_no_antibot_flags() -> None:
     assert "AutomationControlled" not in source
     assert "disable-blink-features" not in source
     assert "None of the above" not in source
+
+
+def test_schedule_exact_time_picker_avoids_1215_prefix_collision_and_supports_indonesian_dot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    prof = youtube_profiles.get_youtube_profiles_dir() / "yt_timeexact01"
+    prof.mkdir(parents=True)
+    youtube_profiles.upsert_account(
+        {
+            "id": "yt_timeexact01",
+            "channelId": "UCexact01",
+            "channelName": "Exact Time Creator",
+            "handle": "@exacttime",
+            "avatarUrl": "",
+            "profileDir": str(prof),
+            "browserChannel": "msedge",
+        }
+    )
+
+    mp4 = tmp_path / "exact_time.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    # 1. Explicit English month abbreviation + 24h dot format in parse_and_validate_schedule
+    tz = timezone(timedelta(hours=7))
+    dec_now = datetime(2026, 12, 10, 10, 0, tzinfo=tz)
+    dec_parsed = youtube_studio.parse_and_validate_schedule("2026-12-12T14:15", now=dec_now)
+    assert dec_parsed["date_us"] == "Dec 12, 2026"
+    assert dec_parsed["time_12h"] == "2:15 PM"
+    assert dec_parsed["time_24h"] == "14:15"
+    assert dec_parsed["time_24h_dot"] == "14.15"
+
+    future_215pm = (datetime.now().astimezone() + timedelta(days=2)).replace(
+        hour=14, minute=15, second=0, microsecond=0
+    )
+
+    # 2. Listbox with "12:15 PM" preceding "2:15 PM" MUST select "2:15 PM" (never "12:15 PM")
+    for listbox_only in (True, False):
+        factory = _make_fake_upload_playwright_factory(
+            listbox_only_time_picker=listbox_only,
+            time_options=["12:00 PM", "12:15 PM", "2:00 PM", "2:15 PM"],
+            published_url="https://youtu.be/exact215pm",
+        )
+        with mock.patch.object(
+            youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+        ):
+            res = youtube_studio.upload_clip_to_youtube(
+                account_id="yt_timeexact01",
+                video_path=mp4,
+                title="Exact 2:15 PM Clip",
+                mode="schedule",
+                schedule_at=future_215pm.strftime("%Y-%m-%dT%H:%M"),
+                poll_interval_sec=0.01,
+                _playwright_factory=factory,
+            )
+        assert res["ok"] is True
+        assert factory.page.time_value == "2:15 PM"
+
+    # 3. Indonesian 24h dot format listbox ("14.15" and "02.15")
+    factory_id = _make_fake_upload_playwright_factory(
+        listbox_only_time_picker=True,
+        time_options=["02.15", "12.15", "14.00", "14.15"],
+        published_url="https://youtu.be/exact1415id",
+    )
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        res_id = youtube_studio.upload_clip_to_youtube(
+            account_id="yt_timeexact01",
+            video_path=mp4,
+            title="Exact 14.15 ID Clip",
+            mode="schedule",
+            schedule_at=future_215pm.strftime("%Y-%m-%dT%H:%M"),
+            poll_interval_sec=0.01,
+            _playwright_factory=factory_id,
+        )
+    assert res_id["ok"] is True
+    assert factory_id.page.time_value == "14.15"
+
+
+def test_confirm_youtube_channel_waits_for_delayed_polymer_metadata_hydration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    prof = youtube_profiles.get_youtube_profiles_dir() / "yt_metahydrate01"
+    prof.mkdir(parents=True)
+
+    factory = _FakePlaywrightFactory.__new__(_FakePlaywrightFactory)
+    page = _FakeStudioPage(
+        factory,
+        initial_url="https://studio.youtube.com/channel/UCHydrBrand/videos",
+        studio_target_url="https://studio.youtube.com/channel/UCHydrBrand/videos",
+        channel_meta_polls=[
+            {},  # Poll 1: DOM not hydrated yet -> fallback "YouTube Channel (UCHydrBrand)"
+            {"channelName": "Larc Hydrated"},  # Poll 2: name hydrated, waiting briefly for handle/avatar
+            {
+                "channelName": "Larc Hydrated",
+                "handle": "@larchydrated",
+                "avatarUrl": "https://yt3.ggpht.com/hydrated",
+            },
+        ],
+    )
+    _FakePlaywrightFactory.__init__(factory, page)
+
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        res = youtube_studio.confirm_youtube_channel(
+            "yt_metahydrate01",
+            browser_channel="msedge",
+            meta_timeout_sec=2.0,
+            poll_interval_sec=0.01,
+            _playwright_factory=factory,
+        )
+
+    assert res["account"]["channelId"] == "UCHydrBrand"
+    assert res["account"]["channelName"] == "Larc Hydrated"
+    assert res["account"]["handle"] == "@larchydrated"
+    assert res["account"]["avatarUrl"] == "https://yt3.ggpht.com/hydrated"
+    assert factory.contexts_closed == 1
+
+
+def test_upload_aborts_immediately_when_browser_page_closed_mid_auth_ypp_or_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    prof = youtube_profiles.get_youtube_profiles_dir() / "yt_closed01"
+    prof.mkdir(parents=True)
+    youtube_profiles.upsert_account(
+        {
+            "id": "yt_closed01",
+            "channelId": "UCclosed01",
+            "channelName": "Closed Guard",
+            "handle": "@closed",
+            "avatarUrl": "",
+            "profileDir": str(prof),
+            "browserChannel": "msedge",
+        }
+    )
+
+    mp4 = tmp_path / "closed.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    # 1. Closed mid-auth with long 300s timeout aborts immediately
+    auth_factory = _make_fake_upload_playwright_factory(close_after_auth_polls=2)
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        with pytest.raises(RuntimeError, match="closed"):
+            youtube_studio.upload_clip_to_youtube(
+                account_id="yt_closed01",
+                video_path=mp4,
+                title="Closed Mid Auth",
+                auth_timeout_sec=300.0,
+                poll_interval_sec=0.01,
+                _playwright_factory=auth_factory,
+            )
+    assert auth_factory.contexts_closed == 1
+
+    # 2. Closed mid-YPP user action with long 300s timeout aborts immediately
+    ypp_factory = _make_fake_upload_playwright_factory(
+        simulate_ypp_pause_polls=5,
+        close_after_ypp_polls=2,
+    )
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        with pytest.raises(RuntimeError, match="closed"):
+            youtube_studio.upload_clip_to_youtube(
+                account_id="yt_closed01",
+                video_path=mp4,
+                title="Closed Mid YPP",
+                user_action_timeout_sec=300.0,
+                poll_interval_sec=0.01,
+                _playwright_factory=ypp_factory,
+            )
+    assert ypp_factory.contexts_closed == 1
+
+    # 3. Closed mid-transfer with long 1800s timeout aborts immediately
+    xfer_factory = _make_fake_upload_playwright_factory(
+        simulate_transfer_polls=10,
+        close_after_transfer_polls=2,
+    )
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        with pytest.raises(RuntimeError, match="closed"):
+            youtube_studio.upload_clip_to_youtube(
+                account_id="yt_closed01",
+                video_path=mp4,
+                title="Closed Mid Transfer",
+                upload_timeout_sec=1800.0,
+                poll_interval_sec=0.01,
+                _playwright_factory=xfer_factory,
+            )
+    assert xfer_factory.contexts_closed == 1
+
+
+def test_launch_existing_browser_lock_executable_fallback_and_indonesian_mengunggah(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    prof = youtube_profiles.get_youtube_profiles_dir() / "yt_id01"
+    prof.mkdir(parents=True)
+    youtube_profiles.upsert_account(
+        {
+            "id": "yt_id01",
+            "channelId": "UCid01",
+            "channelName": "Indonesian Creator",
+            "handle": "@idcreator",
+            "avatarUrl": "",
+            "profileDir": str(prof),
+            "browserChannel": "msedge",
+        }
+    )
+
+    mp4 = tmp_path / "id_clip.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    # 1. "Opening in existing browser session" triggers user-friendly lock RuntimeError
+    lock_factory = _make_fake_upload_playwright_factory()
+    lock_factory.launch_errors.append(RuntimeError("Opening in existing browser session."))
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        with pytest.raises(RuntimeError, match="another Edge/Chrome window"):
+            youtube_studio.upload_clip_to_youtube(
+                account_id="yt_id01",
+                video_path=mp4,
+                title="Lock Error",
+                _playwright_factory=lock_factory,
+            )
+
+    # 2. channel= executable-not-found falls back to executable_path=browserPath AND waits on "Mengunggah 45%"
+    fb_factory = _make_fake_upload_playwright_factory(
+        simulate_transfer_polls=1,
+        transfer_progress_text="Mengunggah 45%",
+        published_url="https://youtu.be/idUpload99",
+    )
+    fb_factory.launch_errors.append(
+        RuntimeError("Chromium distribution 'msedge' is not found at default location")
+    )
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        res = youtube_studio.upload_clip_to_youtube(
+            account_id="yt_id01",
+            video_path=mp4,
+            title="Fallback Executable & Mengunggah",
+            poll_interval_sec=0.01,
+            _playwright_factory=fb_factory,
+        )
+
+    assert res["ok"] is True
+    assert res["youtubeUrl"] == "https://youtu.be/idUpload99"
+    assert len(fb_factory.launch_calls) == 2
+    assert fb_factory.launch_calls[0]["channel"] == "msedge"
+    assert (
+        fb_factory.launch_calls[1]["executable_path"]
+        == "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+    )
+    assert "channel" not in fb_factory.launch_calls[1]
+    assert fb_factory.launch_calls[1]["headless"] is False

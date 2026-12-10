@@ -577,7 +577,13 @@ export function ClipsScreen() {
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm btn-pill"
-                          onClick={() => void studioApi.openYouTubeUrl(activeClip.youtubeUrl!)}
+                          onClick={() =>
+                            void studioApi
+                              .openYouTubeUrl(activeClip.youtubeUrl!)
+                              .catch((err) =>
+                                pushToast(err instanceof Error ? err.message : String(err), 'danger')
+                              )
+                          }
                         >
                           <ExternalLink size={12} />
                           {t('clips.youtubeOpenUrlBtn')}

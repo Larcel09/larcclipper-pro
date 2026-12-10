@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import ctypes
+import csv
+import io
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -55,6 +58,11 @@ def get_youtube_profiles_dir() -> Path:
 def get_youtube_accounts_path() -> Path:
     """Return the persisted ``youtube_accounts.json`` index file path."""
     return get_app_data_dir() / "youtube_accounts.json"
+
+
+def get_youtube_pending_logins_path() -> Path:
+    """Return the persisted ``youtube_pending_logins.json`` state file path."""
+    return get_app_data_dir() / "youtube_pending_logins.json"
 
 
 def _dedupe_paths(items: List[Optional[str | Path]]) -> List[Path]:
@@ -203,6 +211,56 @@ def _save_accounts_locked(accounts: List[Dict[str, Any]]) -> None:
     _atomic_write_json(get_youtube_accounts_path(), {"accounts": accounts})
 
 
+def _normalize_pending_login(profile_id: str, record: Dict[str, Any]) -> Dict[str, Any]:
+    raw_pid = record.get("pid", 0)
+    try:
+        pid_val = int(raw_pid or 0)
+    except (TypeError, ValueError):
+        pid_val = 0
+    raw_account = record.get("accountId")
+    account_id = str(raw_account).strip() or None if raw_account is not None else None
+    return {
+        "profileId": str(record.get("profileId") or profile_id).strip() or profile_id,
+        "profileDir": str(record.get("profileDir") or "").strip(),
+        "pid": pid_val,
+        "browserChannel": str(record.get("browserChannel") or "").strip().lower(),
+        "browserPath": str(record.get("browserPath") or "").strip(),
+        "accountId": account_id,
+        "createdAt": str(record.get("createdAt") or "").strip(),
+    }
+
+
+def _load_pending_logins_locked() -> Dict[str, Dict[str, Any]]:
+    path = get_youtube_pending_logins_path()
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    raw_pending = payload.get("pending")
+    if not isinstance(raw_pending, dict):
+        return {}
+    result: Dict[str, Dict[str, Any]] = {}
+    for key, val in raw_pending.items():
+        pid_key = str(key or "").strip()
+        if not _PROFILE_ID_RE.fullmatch(pid_key) or not isinstance(val, dict):
+            continue
+        result[pid_key] = _normalize_pending_login(pid_key, val)
+    return result
+
+
+def _save_pending_logins_locked(pending: Dict[str, Dict[str, Any]]) -> None:
+    serialized = {
+        k: _normalize_pending_login(k, v)
+        for k, v in pending.items()
+        if _PROFILE_ID_RE.fullmatch(str(k or "").strip()) and isinstance(v, dict)
+    }
+    _atomic_write_json(get_youtube_pending_logins_path(), {"pending": serialized})
+
+
 def list_accounts() -> List[Dict[str, Any]]:
     """Return all connected YouTube accounts from ``youtube_accounts.json``."""
     with _ACCOUNTS_LOCK:
@@ -226,15 +284,22 @@ def upsert_account(record: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[st
     with _ACCOUNTS_LOCK:
         accounts = _load_accounts_locked()
         raw_id = str(record.get("id") or "").strip()
-        acc_id = _validate_profile_id(raw_id) if raw_id else f"yt_{uuid.uuid4().hex[:10]}"
+        validated_raw_id = _validate_profile_id(raw_id) if raw_id else ""
         channel_id = str(record.get("channelId") or "").strip()
 
         matched_indices = [
             idx
             for idx, item in enumerate(accounts)
-            if (channel_id and item.get("channelId") == channel_id) or item.get("id") == acc_id
+            if (channel_id and item.get("channelId") == channel_id)
+            or (validated_raw_id and item.get("id") == validated_raw_id)
         ]
         matched = [accounts[idx] for idx in matched_indices]
+        if validated_raw_id:
+            acc_id = validated_raw_id
+        elif matched and str(matched[0].get("id") or "").strip():
+            acc_id = str(matched[0]["id"]).strip()
+        else:
+            acc_id = f"yt_{uuid.uuid4().hex[:10]}"
         insert_at = matched_indices[0] if matched_indices else len(accounts)
 
         preserved_default = any(bool(item.get("isDefault")) for item in matched)
@@ -305,14 +370,20 @@ def disconnect_account(account_id: str) -> Tuple[bool, List[Dict[str, Any]]]:
         pending_ids: List[str] = []
         target_pdir_resolved = _safe_resolve(target.get("profileDir", ""))
         with _PENDING_LOCK:
-            for pid, entry in _PENDING_LOGINS.items():
+            disk_pending = _load_pending_logins_locked()
+            combined_pending: Dict[str, Dict[str, Any]] = {**disk_pending, **_PENDING_LOGINS}
+            for pid, entry in combined_pending.items():
                 entry_pdir = _safe_resolve(entry.get("profileDir", ""))
-                if entry.get("accountId") == target_id or (
-                    target_pdir_resolved is not None and entry_pdir == target_pdir_resolved
+                if (
+                    pid == target_id
+                    or entry.get("accountId") == target_id
+                    or (target_pdir_resolved is not None and entry_pdir == target_pdir_resolved)
                 ):
                     pending_ids.append(pid)
         for pid in pending_ids:
             close_pending_login(pid)
+        if _PROFILE_ID_RE.fullmatch(target_id) and target_id not in pending_ids:
+            close_pending_login(target_id)
 
         remaining = [item for item in accounts if item.get("id") != target_id]
         if target.get("isDefault") and remaining and not any(a.get("isDefault") for a in remaining):
@@ -389,16 +460,25 @@ def begin_native_login(
     )
     pid = int(getattr(proc, "pid", 0) or 0)
 
-    with _PENDING_LOCK:
-        _PENDING_LOGINS[profile_id] = {
-            "profileId": profile_id,
-            "profileDir": str(profile_dir),
-            "browserChannel": browser_info["browserChannel"],
-            "browserPath": browser_info["browserPath"],
-            "pid": pid,
-            "accountId": account_id,
-            "proc": proc,
-        }
+    created_at = _utc_now_iso()
+    disk_record: Dict[str, Any] = {
+        "profileId": profile_id,
+        "profileDir": str(profile_dir),
+        "pid": pid,
+        "browserChannel": browser_info["browserChannel"],
+        "browserPath": browser_info["browserPath"],
+        "accountId": account_id,
+        "createdAt": created_at,
+    }
+    with _ACCOUNTS_LOCK:
+        with _PENDING_LOCK:
+            _PENDING_LOGINS[profile_id] = {
+                **disk_record,
+                "proc": proc,
+            }
+            pending_map = _load_pending_logins_locked()
+            pending_map[profile_id] = disk_record
+            _save_pending_logins_locked(pending_map)
 
     return {
         "profileId": profile_id,
@@ -408,6 +488,113 @@ def begin_native_login(
         "pid": pid,
         "accountId": account_id,
     }
+
+
+def _run_taskkill(args: List[str]) -> bool:
+    try:
+        res = subprocess.run(
+            ["taskkill", *args],
+            capture_output=True,
+            text=True,
+            creationflags=SUBPROCESS_FLAGS,
+            timeout=5,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _wait_for_pid_exit(pid: int, deadline: float, proc: Any = None) -> bool:
+    while True:
+        if proc is not None and proc.poll() is not None:
+            return True
+        if not _is_pid_alive(pid):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.05, max(0.01, remaining)))
+
+
+def _get_process_image_name_win32(pid: int) -> str:
+    from ctypes import wintypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    k32 = _get_win32_kernel32()
+    ctypes.set_last_error(0)
+    handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if handle:
+        try:
+            buf_len = wintypes.DWORD(1024)
+            buf = ctypes.create_unicode_buffer(buf_len.value)
+            if k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(buf_len)):
+                name = Path(buf.value).name.strip().lower()
+                if name:
+                    return name
+        finally:
+            k32.CloseHandle(handle)
+
+    try:
+        res = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            creationflags=SUBPROCESS_FLAGS,
+            timeout=5,
+        )
+        if res.returncode == 0 and res.stdout:
+            for row in csv.reader(io.StringIO(res.stdout)):
+                if len(row) >= 2 and row[1].strip() == str(int(pid)):
+                    return row[0].strip().lower()
+    except Exception:
+        pass
+    return ""
+
+
+def _pid_matches_browser(pid: int, browser_channel: Optional[str] = None) -> bool:
+    """Verify ``pid`` still belongs to Edge/Chrome to guard against Windows PID reuse."""
+    if pid <= 0:
+        return False
+    channel = str(browser_channel or "").strip().lower()
+    if sys.platform == "win32":
+        if channel == "msedge":
+            expected = {"msedge.exe"}
+        elif channel == "chrome":
+            expected = {"chrome.exe"}
+        elif not channel:
+            expected = {"msedge.exe", "chrome.exe"}
+        else:
+            return False
+        return _get_process_image_name_win32(pid) in expected
+
+    comm = ""
+    proc_comm = Path(f"/proc/{int(pid)}/comm")
+    if proc_comm.is_file():
+        try:
+            comm = proc_comm.read_text(encoding="utf-8", errors="ignore").strip().lower()
+        except OSError:
+            comm = ""
+    if not comm:
+        try:
+            res = subprocess.run(
+                ["ps", "-p", str(int(pid)), "-o", "comm="],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if res.returncode == 0:
+                comm = res.stdout.strip().lower()
+        except Exception:
+            comm = ""
+    if not comm:
+        return False
+    if channel == "msedge":
+        return "edge" in comm or "msedge" in comm
+    if channel == "chrome":
+        return "chrome" in comm or "chromium" in comm
+    if not channel:
+        return any(tok in comm for tok in ("edge", "msedge", "chrome", "chromium"))
+    return False
 
 
 def _wait_for_chromium_lock_release(profile_dir: Path, deadline: float) -> None:
@@ -423,54 +610,94 @@ def _wait_for_chromium_lock_release(profile_dir: Path, deadline: float) -> None:
 def close_pending_login(profile_id: str, wait_sec: float = 3.0) -> bool:
     """Gracefully terminate only the tracked login browser PID for ``profile_id``."""
     pid_str = _validate_profile_id(profile_id)
-    with _PENDING_LOCK:
-        entry = _PENDING_LOGINS.pop(pid_str, None)
+    with _ACCOUNTS_LOCK:
+        with _PENDING_LOCK:
+            mem_entry = _PENDING_LOGINS.pop(pid_str, None)
+            pending_map = _load_pending_logins_locked()
+            disk_entry = pending_map.pop(pid_str, None)
+            if disk_entry is not None:
+                _save_pending_logins_locked(pending_map)
 
+    entry = mem_entry or disk_entry
     if entry is None:
         return False
 
     proc = entry.get("proc")
     pid = int(entry.get("pid") or 0)
-    profile_dir = Path(entry.get("profileDir") or "")
+    browser_channel = str(entry.get("browserChannel") or "").strip().lower()
+    raw_profile_dir = str(entry.get("profileDir") or "").strip()
+    profile_dir = Path(raw_profile_dir) if raw_profile_dir else None
     deadline = time.monotonic() + max(0.0, wait_sec)
 
     if proc is not None and proc.poll() is None:
-        try:
-            proc.terminate()
-            proc.wait(timeout=min(1.0, max(0.1, wait_sec)))
-        except Exception:
-            pass
+        if (
+            sys.platform == "win32"
+            and pid > 0
+            and _is_pid_alive(pid)
+            and _pid_matches_browser(pid, browser_channel)
+        ):
+            _run_taskkill(["/PID", str(pid)])
+            graceful_deadline = min(deadline, time.monotonic() + min(2.0, max(0.05, wait_sec)))
+            _wait_for_pid_exit(pid, graceful_deadline, proc=proc)
+
+        if proc.poll() is None and (pid <= 0 or _is_pid_alive(pid) or not isinstance(proc, subprocess.Popen)):
+            try:
+                proc.terminate()
+                proc.wait(timeout=min(1.0, max(0.1, deadline - time.monotonic())))
+            except Exception:
+                pass
 
         if proc.poll() is None:
-            if sys.platform == "win32" and pid > 0:
-                try:
-                    subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(pid)],
-                        capture_output=True,
-                        text=True,
-                        creationflags=SUBPROCESS_FLAGS,
-                        timeout=5,
-                    )
-                except Exception:
-                    pass
+            if (
+                sys.platform == "win32"
+                and pid > 0
+                and _is_pid_alive(pid)
+                and _pid_matches_browser(pid, browser_channel)
+            ):
+                _run_taskkill(["/F", "/T", "/PID", str(pid)])
+                _wait_for_pid_exit(pid, deadline, proc=proc)
             else:
                 try:
                     proc.kill()
                     proc.wait(timeout=1.0)
                 except Exception:
                     pass
+    elif proc is None and pid > 0 and _is_pid_alive(pid):
+        if sys.platform == "win32":
+            if _pid_matches_browser(pid, browser_channel):
+                _run_taskkill(["/PID", str(pid)])
+                graceful_deadline = min(deadline, time.monotonic() + min(2.0, max(0.05, wait_sec)))
+                if not _wait_for_pid_exit(pid, graceful_deadline):
+                    _run_taskkill(["/F", "/T", "/PID", str(pid)])
+                    _wait_for_pid_exit(pid, deadline)
+        elif _pid_matches_browser(pid, browser_channel):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            graceful_deadline = min(deadline, time.monotonic() + min(2.0, max(0.05, wait_sec)))
+            if not _wait_for_pid_exit(pid, graceful_deadline):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                _wait_for_pid_exit(pid, deadline)
 
-    _wait_for_chromium_lock_release(profile_dir, deadline)
+    if profile_dir is not None:
+        _wait_for_chromium_lock_release(profile_dir, deadline)
     return True
 
 
 def cancel_native_login(profile_id: str) -> Dict[str, Any]:
     """Close tracked login browser and delete uncommitted profile directory if unreferenced."""
     pid_str = _validate_profile_id(profile_id)
-    with _PENDING_LOCK:
-        entry = _PENDING_LOGINS.get(pid_str)
-        entry_profile_dir = str(entry.get("profileDir") or "") if entry else ""
-        entry_account_id = entry.get("accountId") if entry else None
+    with _ACCOUNTS_LOCK:
+        with _PENDING_LOCK:
+            entry = _PENDING_LOGINS.get(pid_str)
+            if entry is None:
+                entry = _load_pending_logins_locked().get(pid_str)
+            entry_profile_dir = str(entry.get("profileDir") or "").strip() if entry else ""
+            entry_account_id = entry.get("accountId") if entry else None
 
     was_pending = close_pending_login(pid_str)
     profiles_root = get_youtube_profiles_dir()
@@ -504,24 +731,58 @@ def _get_profile_thread_lock(resolved_path: Path) -> threading.Lock:
         return lock
 
 
+_WIN32_K32: Optional[Any] = None
+
+
+def _get_win32_kernel32() -> Any:
+    global _WIN32_K32
+    if _WIN32_K32 is not None:
+        return _WIN32_K32
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+
+    k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k32.GetExitCodeProcess.restype = wintypes.BOOL
+
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+
+    k32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+
+    _WIN32_K32 = k32
+    return k32
+
+
 def _is_pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
     if sys.platform == "win32":
+        from ctypes import wintypes
+
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         STILL_ACTIVE = 259
         ERROR_ACCESS_DENIED = 5
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        k32 = _get_win32_kernel32()
+        ctypes.set_last_error(0)
+        handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
         if not handle:
-            return kernel32.GetLastError() == ERROR_ACCESS_DENIED
+            return ctypes.get_last_error() == ERROR_ACCESS_DENIED
         try:
-            exit_code = ctypes.c_uint32()
-            if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            exit_code = wintypes.DWORD()
+            if k32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
                 return exit_code.value == STILL_ACTIVE
             return True
         finally:
-            kernel32.CloseHandle(handle)
+            k32.CloseHandle(handle)
 
     try:
         os.kill(pid, 0)

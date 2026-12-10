@@ -27,6 +27,20 @@ _GOOGLE_AUTH_HOSTS = frozenset(
 _CHANNEL_ID_STRICT_RE = re.compile(r"/channel/(UC[a-zA-Z0-9_-]+)")
 _CHANNEL_ID_FALLBACK_RE = re.compile(r"/channel/([^/?#]+)")
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
+_EN_MONTH_ABBR = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
 
 _YPP_KEYWORDS = (
     "monetization",
@@ -222,8 +236,9 @@ def parse_and_validate_schedule(
         "dt": snapped,
         "iso": snapped.isoformat(timespec="seconds"),
         "date_iso": snapped.strftime("%Y-%m-%d"),
-        "date_us": f"{snapped.strftime('%b')} {snapped.day}, {snapped.year}",
+        "date_us": f"{_EN_MONTH_ABBR[snapped.month - 1]} {snapped.day}, {snapped.year}",
         "time_24h": snapped.strftime("%H:%M"),
+        "time_24h_dot": f"{snapped.hour:02d}.{snapped.minute:02d}",
         "time_12h": f"{hour_12}:{snapped.minute:02d} {ampm}",
     }
 
@@ -244,37 +259,95 @@ def _is_google_auth_url(url: str) -> bool:
     return False
 
 
-def _launch_persistent_browser(pw: Any, profile_dir: Path, browser_channel: str) -> Any:
+def _is_profile_lock_error(exc: Exception) -> bool:
+    lower = str(exc).lower()
+    return any(
+        tok in lower
+        for tok in (
+            "in use",
+            "lock",
+            "processsingleton",
+            "singletonlock",
+            "already running",
+            "user data directory",
+            "existing browser",
+        )
+    )
+
+
+def _is_executable_not_found_error(exc: Exception) -> bool:
+    lower = str(exc).lower()
+    return any(
+        tok in lower
+        for tok in (
+            "is not found",
+            "doesn't exist",
+            "does not exist",
+            "not installed",
+            "cannot find",
+            "no such file",
+            "executable doesn't exist",
+            "chromium distribution",
+        )
+    )
+
+
+def _launch_persistent_browser(
+    pw: Any,
+    profile_dir: Path,
+    browser_channel: str,
+    browser_path: str = "",
+) -> Any:
     """Launch visible persistent Edge/Chrome context without anti-bot evasion flags."""
+    common_kwargs: Dict[str, Any] = {
+        "user_data_dir": str(profile_dir),
+        "headless": False,
+        "viewport": {"width": 1280, "height": 860},
+    }
     try:
         return pw.chromium.launch_persistent_context(
-            user_data_dir=str(profile_dir),
             channel=browser_channel,
-            headless=False,
-            viewport={"width": 1280, "height": 860},
+            **common_kwargs,
         )
     except Exception as exc:
-        msg = str(exc)
-        lower = msg.lower()
-        if any(
-            tok in lower
-            for tok in (
-                "in use",
-                "lock",
-                "processsingleton",
-                "singletonlock",
-                "already running",
-                "user data directory",
-            )
-        ):
+        if _is_profile_lock_error(exc):
             raise RuntimeError(
                 "Could not open the YouTube browser profile because another Edge/Chrome window is still using it. "
                 "Please close the YouTube login browser window and try again."
             ) from exc
+
+        clean_path = str(browser_path or "").strip()
+        if clean_path and _is_executable_not_found_error(exc):
+            try:
+                return pw.chromium.launch_persistent_context(
+                    executable_path=clean_path,
+                    **common_kwargs,
+                )
+            except Exception as fallback_exc:
+                if _is_profile_lock_error(fallback_exc):
+                    raise RuntimeError(
+                        "Could not open the YouTube browser profile because another Edge/Chrome window is still using it. "
+                        "Please close the YouTube login browser window and try again."
+                    ) from fallback_exc
+                raise
         raise
 
 
+def _ensure_page_open(page: Any) -> None:
+    is_closed_fn = getattr(page, "is_closed", None)
+    if callable(is_closed_fn):
+        try:
+            closed = bool(is_closed_fn())
+        except Exception:
+            closed = True
+        if closed:
+            raise RuntimeError(
+                "YouTube Studio browser window was closed before upload completed."
+            )
+
+
 def _first_visible(page: Any, selectors: Sequence[str]) -> Optional[Any]:
+    _ensure_page_open(page)
     for selector in selectors:
         try:
             loc = page.locator(selector).first
@@ -343,7 +416,6 @@ def _read_step_context_text(page: Any) -> str:
         "#step-title",
         ".step-badge",
         "ytcp-uploads-dialog #dialog-title",
-        "ytcp-uploads-dialog",
     ):
         try:
             loc = page.locator(selector).first
@@ -461,11 +533,18 @@ def _resolve_profile_dir_for_confirm(
     return pid, pdir, preferred
 
 
+def _is_channel_name_hydrated(meta: Dict[str, str]) -> bool:
+    name = str(meta.get("channelName") or "").strip()
+    return bool(name) and name != "YouTube Channel" and not name.startswith("YouTube Channel (")
+
+
 def confirm_youtube_channel(
     profile_id: str,
     *,
     account_id: Optional[str] = None,
     browser_channel: Optional[str] = None,
+    meta_timeout_sec: float = 7.0,
+    poll_interval_sec: float = 0.25,
     on_log: Optional[LogCallback] = None,
     _playwright_factory: Optional[Any] = None,
 ) -> Dict[str, Any]:
@@ -481,26 +560,32 @@ def confirm_youtube_channel(
             "Install Microsoft Edge or Google Chrome to connect a YouTube channel."
         )
     resolved_channel = str(browser_info["browserChannel"])
+    resolved_path = str(browser_info.get("browserPath") or "")
 
     youtube_profiles.close_pending_login(pid, wait_sec=3.0)
     if on_log:
         on_log(f"Verifying YouTube Studio channel session in {resolved_channel}...")
 
+    poll_step = max(0.01, float(poll_interval_sec))
     with youtube_profiles.profile_upload_lock(profile_dir, timeout_sec=30.0):
         with _open_playwright(_playwright_factory) as pw:
-            context = _launch_persistent_browser(pw, profile_dir, resolved_channel)
+            context = _launch_persistent_browser(
+                pw, profile_dir, resolved_channel, browser_path=resolved_path
+            )
             try:
                 page = context.pages[0] if getattr(context, "pages", None) else context.new_page()
                 page.goto(YOUTUBE_STUDIO_URL, wait_until="domcontentloaded", timeout=30_000)
 
                 settle_deadline = time.monotonic() + 15.0
+                _ensure_page_open(page)
                 current_url = str(getattr(page, "url", "") or "")
                 channel_id = extract_channel_id_from_url(current_url)
 
                 while not channel_id and not _is_google_auth_url(current_url):
                     if time.monotonic() >= settle_deadline:
                         break
-                    time.sleep(0.25)
+                    time.sleep(min(0.25, poll_step) if poll_step < 0.25 else 0.25)
+                    _ensure_page_open(page)
                     current_url = str(getattr(page, "url", "") or "")
                     channel_id = extract_channel_id_from_url(current_url)
 
@@ -510,7 +595,43 @@ def confirm_youtube_channel(
                         "YouTube channel before confirming."
                     )
 
-                meta = _extract_channel_metadata(page, channel_id)
+                meta_deadline = time.monotonic() + max(0.0, float(meta_timeout_sec))
+                best_meta = {
+                    "channelId": channel_id,
+                    "channelName": f"YouTube Channel ({channel_id})" if channel_id else "YouTube Channel",
+                    "handle": "",
+                    "avatarUrl": "",
+                }
+                while True:
+                    _ensure_page_open(page)
+                    current_url = str(getattr(page, "url", "") or "")
+                    if _is_google_auth_url(current_url):
+                        raise RuntimeError(
+                            "Sign in to your Google account in the opened browser window and switch to your "
+                            "YouTube channel before confirming."
+                        )
+                    channel_id = extract_channel_id_from_url(current_url) or channel_id
+                    candidate = _extract_channel_metadata(page, channel_id)
+                    if candidate["channelId"]:
+                        best_meta["channelId"] = candidate["channelId"]
+                    if _is_channel_name_hydrated(candidate):
+                        best_meta["channelName"] = candidate["channelName"]
+                    elif not _is_channel_name_hydrated(best_meta):
+                        best_meta["channelName"] = candidate["channelName"]
+                    if candidate["handle"]:
+                        best_meta["handle"] = candidate["handle"]
+                    if candidate["avatarUrl"]:
+                        best_meta["avatarUrl"] = candidate["avatarUrl"]
+
+                    if _is_channel_name_hydrated(best_meta) and (
+                        best_meta["handle"] or best_meta["avatarUrl"]
+                    ):
+                        break
+                    if time.monotonic() >= meta_deadline:
+                        break
+                    time.sleep(poll_step)
+
+                meta = best_meta
                 final_channel_id = channel_id or meta["channelId"]
                 if not final_channel_id:
                     raise RuntimeError(
@@ -548,6 +669,7 @@ def _wait_for_studio_after_auth(
     emitted_auth = False
 
     while True:
+        _ensure_page_open(page)
         current_url = str(getattr(page, "url", "") or "")
         if _is_google_auth_url(current_url):
             if not emitted_auth:
@@ -580,6 +702,7 @@ def _wait_for_upload_trigger_ready(page: Any, poll_interval: float) -> Optional[
     deadline = time.monotonic() + 15.0
     wait_step = min(0.25, poll_interval)
     while True:
+        _ensure_page_open(page)
         if _first_visible(page, ('input[type="file"]',)) is not None:
             return None
         create_btn = _first_visible(page, _CREATE_BUTTON_SELECTORS)
@@ -594,6 +717,7 @@ def _wait_for_file_input(page: Any, *, timeout_sec: float, poll_interval: float)
     deadline = time.monotonic() + timeout_sec
     wait_step = min(0.25, poll_interval)
     while True:
+        _ensure_page_open(page)
         loc = page.locator('input[type="file"]').first
         if loc.count() > 0:
             return loc
@@ -616,6 +740,7 @@ def _open_upload_and_attach(
         create_btn.click()
         menu_deadline = time.monotonic() + 5.0
         while time.monotonic() < menu_deadline:
+            _ensure_page_open(page)
             if _click_first_visible(page, _UPLOAD_MENU_SELECTORS):
                 break
             time.sleep(min(0.1, poll_interval))
@@ -634,6 +759,7 @@ def _open_upload_and_attach(
     details_deadline = time.monotonic() + 15.0
     wait_step = min(0.25, poll_interval)
     while True:
+        _ensure_page_open(page)
         if _first_visible(page, _TITLE_TEXTBOX_SELECTORS) is not None:
             return
         if time.monotonic() >= details_deadline:
@@ -684,6 +810,7 @@ def _advance_to_visibility(
     log: Callable[[str], None],
 ) -> None:
     for step_idx in range(12):
+        _ensure_page_open(page)
         if _is_visibility_step_visible(page):
             return
 
@@ -713,6 +840,7 @@ def _advance_to_visibility(
 
             action_deadline = time.monotonic() + max(0.0, float(user_action_timeout_sec))
             while True:
+                _ensure_page_open(page)
                 if _is_visibility_step_visible(page):
                     return
                 next_btn = _first_visible(page, ("#next-button", "ytcp-button#next-button"))
@@ -731,6 +859,7 @@ def _advance_to_visibility(
 
         transition_deadline = time.monotonic() + min(1.0, max(0.05, poll_interval))
         while time.monotonic() < transition_deadline:
+            _ensure_page_open(page)
             if _is_visibility_step_visible(page):
                 return
             cur_btn = _first_visible(page, ("#next-button", "ytcp-button#next-button"))
@@ -743,6 +872,41 @@ def _advance_to_visibility(
 
     if not _is_visibility_step_visible(page):
         raise RuntimeError("Could not reach the YouTube Studio Visibility step.")
+
+
+def _normalize_time_text(value: str) -> str:
+    cleaned = str(value or "").replace("\xa0", " ").replace("\u202f", " ")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _select_exact_time_option(page: Any, candidates: Sequence[str]) -> bool:
+    unique_candidates = [c for c in dict.fromkeys(_normalize_time_text(x) for x in candidates) if c]
+    if not unique_candidates:
+        return False
+
+    exact_selectors = tuple(f'tp-yt-paper-item:text-is("{val}")' for val in unique_candidates)
+    if _click_first_visible(page, exact_selectors):
+        return True
+
+    target_set = set(unique_candidates)
+    try:
+        items = page.locator("tp-yt-paper-item")
+        count = int(items.count()) if hasattr(items, "count") else 0
+        if count > 0 and hasattr(items, "nth"):
+            for idx in range(min(count, 200)):
+                item = items.nth(idx)
+                try:
+                    if not item.is_visible():
+                        continue
+                    txt = _normalize_time_text(item.text_content() or "")
+                    if txt in target_set:
+                        item.click()
+                        return True
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return False
 
 
 def _apply_visibility_or_schedule(
@@ -823,9 +987,10 @@ def _apply_visibility_or_schedule(
     date_input.fill(schedule_info["date_us"])
     date_input.press("Enter")
 
-    time_option_selectors = (
-        f'tp-yt-paper-item:has-text("{schedule_info["time_12h"]}")',
-        f'tp-yt-paper-item:has-text("{schedule_info["time_24h"]}")',
+    time_candidates = (
+        schedule_info["time_12h"],
+        schedule_info["time_24h"],
+        schedule_info.get("time_24h_dot") or schedule_info["time_24h"].replace(":", "."),
     )
     time_input = _first_visible(page, _TIME_INPUT_SELECTORS)
     if time_input is None:
@@ -833,17 +998,17 @@ def _apply_visibility_or_schedule(
         time_input = _first_visible(page, _TIME_INPUT_SELECTORS)
 
     if time_input is None:
-        if not _click_first_visible(page, time_option_selectors):
+        if not _select_exact_time_option(page, time_candidates):
             raise RuntimeError("Could not locate YouTube Studio schedule time input.")
         return
 
     time_input.click()
     try:
         time_input.fill(schedule_info["time_12h"])
-        if not _click_first_visible(page, time_option_selectors):
+        if not _select_exact_time_option(page, time_candidates):
             time_input.press("Enter")
     except Exception:
-        if not _click_first_visible(page, time_option_selectors):
+        if not _select_exact_time_option(page, time_candidates):
             raise
 
 
@@ -855,6 +1020,7 @@ def _wait_for_upload_transfer(
 ) -> None:
     deadline = time.monotonic() + max(1.0, float(upload_timeout_sec))
     while True:
+        _ensure_page_open(page)
         progress_text = ""
         prog_loc = _first_visible(
             page,
@@ -871,7 +1037,9 @@ def _wait_for_upload_transfer(
                 progress_text = ""
 
         lower_prog = progress_text.lower()
-        still_uploading = any(tok in lower_prog for tok in ("uploading", "mengupload"))
+        still_uploading = any(
+            tok in lower_prog for tok in ("uploading", "mengupload", "mengunggah")
+        )
         done_btn = _first_visible(page, ("#done-button", "ytcp-button#done-button"))
         done_ready = done_btn is not None and not _is_locator_disabled(done_btn)
 
@@ -922,6 +1090,7 @@ def _publish_and_capture_url(page: Any, *, poll_interval: float) -> str:
     deadline = time.monotonic() + 15.0
     wait_step = min(0.25, poll_interval)
     while True:
+        _ensure_page_open(page)
         share_dialog_open = _first_visible(page, _SHARE_DIALOG_READY_SELECTORS) is not None
         done_still_visible = _first_visible(page, ("#done-button", "ytcp-button#done-button")) is not None
 
@@ -1014,6 +1183,7 @@ def upload_clip_to_youtube(
             "Install Microsoft Edge or Google Chrome to upload to YouTube."
         )
     resolved_channel = str(browser_info["browserChannel"])
+    resolved_path = str(browser_info.get("browserPath") or "")
 
     clamped_title, clamped_desc = clamp_youtube_metadata(title, description)
     if not clamped_title:
@@ -1042,7 +1212,9 @@ def upload_clip_to_youtube(
 
     with youtube_profiles.profile_upload_lock(profile_dir, timeout_sec=600.0):
         with _open_playwright(_playwright_factory) as pw:
-            context = _launch_persistent_browser(pw, profile_dir, resolved_channel)
+            context = _launch_persistent_browser(
+                pw, profile_dir, resolved_channel, browser_path=resolved_path
+            )
             try:
                 page = context.pages[0] if getattr(context, "pages", None) else context.new_page()
                 studio_url = f"{YOUTUBE_STUDIO_URL}/channel/{channel_id}"

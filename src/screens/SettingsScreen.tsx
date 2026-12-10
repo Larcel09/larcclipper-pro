@@ -64,6 +64,7 @@ export function SettingsScreen() {
   const cookiesValid = useStudioStore((s) => s.create.cookiesValid);
   const youtubeAccounts = useStudioStore((s) => s.youtubeAccounts);
   const youtubeBrowser = useStudioStore((s) => s.youtubeBrowser);
+  const youtubeUploadProgress = useStudioStore((s) => s.youtubeUploadProgress);
   const youtubeDefaultPublishTime = useStudioStore((s) => s.youtubeDefaultPublishTime);
   const youtubeDefaultVisibility = useStudioStore((s) => s.youtubeDefaultVisibility);
   const runtime = useStudioStore((s) => s.runtime);
@@ -980,7 +981,13 @@ export function SettingsScreen() {
                             <button
                               type="button"
                               className="btn btn-danger btn-sm btn-pill"
-                              disabled={isBusy || startingLogin || confirmingLogin}
+                              disabled={
+                                isBusy ||
+                                startingLogin ||
+                                confirmingLogin ||
+                                Boolean(pendingLogin) ||
+                                Boolean(youtubeUploadProgress)
+                              }
                               onClick={() =>
                                 openModal({
                                   title: t('settings.youtubeDisconnectTitle'),
@@ -994,6 +1001,15 @@ export function SettingsScreen() {
                                     try {
                                       const res = await studioApi.disconnectYouTubeAccount(acc.id);
                                       setYouTubeAccounts(res.accounts);
+                                      setPendingLogin((prev) =>
+                                        prev &&
+                                        (prev.accountId === acc.id ||
+                                          prev.profileId === acc.id ||
+                                          (Boolean(acc.profileDir) &&
+                                            prev.profileDir === acc.profileDir))
+                                          ? null
+                                          : prev
+                                      );
                                       pushToast(
                                         t('settings.youtubeDisconnectedToast', {
                                           name: acc.channelName

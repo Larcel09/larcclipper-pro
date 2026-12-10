@@ -745,4 +745,34 @@ describe('Task 5 UI Screens — YouTube Studio Settings, Clips Drawer & Calendar
       );
     }
   });
+
+  it('hardens Calendar time width, Settings Disconnect pending/upload guards, and openYouTubeUrl error toasts', () => {
+    const settingsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+    const clipsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/ClipsScreen.tsx'),
+      'utf8'
+    );
+    const calSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/CalendarScreen.tsx'),
+      'utf8'
+    );
+
+    // Important 6: Calendar <input type="time"> must not clip 12h time + icon at 106px
+    expect(calSrc).not.toContain('width: 106');
+    expect(calSrc).toContain('minWidth: 128');
+
+    // Important 7: SettingsScreen Disconnect must guard against pendingLogin & active uploads, and clear matching pendingLogin
+    expect(settingsSrc).toContain('youtubeUploadProgress');
+    expect(settingsSrc).toContain('Boolean(pendingLogin) ||');
+    expect(settingsSrc).toContain('Boolean(youtubeUploadProgress)');
+    expect(settingsSrc).toContain('setPendingLogin(');
+
+    // Co-located polish: openYouTubeUrl failures surface via pushToast(..., 'danger')
+    expect(clipsSrc).toMatch(/openYouTubeUrl\([^)]+\)[\s\S]*?\.catch\(/);
+    expect(calSrc).toMatch(/openYouTubeUrl\(p\.youtubeUrl\)[\s\S]*?\.catch\(/);
+    expect(calSrc).toMatch(/openYouTubeUrl\(p\.youtubeUrl!\)[\s\S]*?\.catch\(/);
+  });
 });
