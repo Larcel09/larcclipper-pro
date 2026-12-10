@@ -455,3 +455,191 @@ describe('YouTube Studio Bridge, Store & Schedule Helpers', () => {
     }
   });
 });
+
+describe('Task 5 UI Screens — YouTube Studio Settings, Clips Drawer & Calendar', () => {
+  it('handles edge cases for local schedule helpers, precondition guards, and posted state cleanup', () => {
+    // Non-leap Feb 28 -> Mar 1 rollover
+    const mar1 = resolveTomorrowScheduleDate(new Date(2026, 1, 28, 22, 15), '08:45');
+    expect(mar1.getFullYear()).toBe(2026);
+    expect(mar1.getMonth()).toBe(2);
+    expect(mar1.getDate()).toBe(1);
+    expect(mar1.getHours()).toBe(8);
+    expect(mar1.getMinutes()).toBe(45);
+    expect(formatLocalDateTimeInput(mar1)).toBe('2026-03-01T08:45');
+
+    // Malformed time falls back to 19:00
+    const fallbackDay = resolveDayScheduleDate(new Date(2026, 5, 10, 9, 0), 15, 'invalid');
+    expect(fallbackDay.getHours()).toBe(19);
+    expect(fallbackDay.getMinutes()).toBe(0);
+
+    // Preconditions: whitespace-only targetAccountId rejected; now mode passes without scheduleDate
+    expect(
+      validateYouTubePublishPreconditions({
+        hasAccounts: true,
+        targetAccountId: '   ',
+        mode: 'now',
+        hasOutputFile: true
+      })
+    ).toEqual({ ok: false, reason: 'no_account' });
+
+    expect(
+      validateYouTubePublishPreconditions({
+        hasAccounts: true,
+        targetAccountId: 'yt_acc2',
+        mode: 'now',
+        scheduleDate: null,
+        hasOutputFile: true
+      })
+    ).toEqual({ ok: true });
+
+    // Transitioning a scheduled clip to posted removes CalendarPost and clears scheduledAt
+    const now = new Date();
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const schedIso = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-20T19:00`;
+    useStudioStore.setState({
+      youtubeAccounts: [ACC_DEFAULT],
+      clips: [
+        {
+          id: 'clip_t5',
+          projectId: 'p1',
+          project: 'Proj',
+          title: 'Clip T5',
+          duration: '0:30',
+          score: 8,
+          status: 'scheduled',
+          date: '2026-12-10',
+          thumb: '',
+          cropPos: '50% 50%',
+          sampleCap: '',
+          socialDesc: '',
+          outputPath: 'C:/out/t5.mp4',
+          scheduledAt: schedIso,
+          youtubeAccountId: 'yt_acc2',
+          youtubeChannelId: 'UC222'
+        }
+      ],
+      calendarPosts: [
+        {
+          id: 'cp_clip_t5',
+          clipId: 'clip_t5',
+          day: 20,
+          time: '19:00',
+          title: 'Clip T5',
+          platform: 'youtube',
+          color: '#FF0033',
+          scheduledAt: schedIso
+        }
+      ]
+    });
+
+    useStudioStore.getState().recordClipYouTubePublish('clip_t5', {
+      ok: true,
+      status: 'posted',
+      youtubeUrl: 'https://youtu.be/liveNow',
+      channelId: 'UC222',
+      accountId: 'yt_acc2',
+      visibility: 'public'
+    });
+    const updated = useStudioStore.getState().clips.find((c) => c.id === 'clip_t5');
+    expect(updated?.status).toBe('posted');
+    expect(updated?.scheduledAt).toBeUndefined();
+    expect(updated?.youtubeUrl).toBe('https://youtu.be/liveNow');
+    expect(useStudioStore.getState().calendarPosts).toHaveLength(0);
+  });
+
+  it('removes all Repliz and BYO S3/R2 leftovers from SettingsScreen, ClipsScreen, CalendarScreen, and studio.css', () => {
+    const uiFiles = [
+      'src/screens/SettingsScreen.tsx',
+      'src/screens/ClipsScreen.tsx',
+      'src/screens/CalendarScreen.tsx',
+      'src/styles/studio.css'
+    ];
+    for (const rel of uiFiles) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+      expect(src.toLowerCase(), `${rel} still contains repliz`).not.toContain('repliz');
+      expect(src, `${rel} still contains s3Endpoint`).not.toContain('s3Endpoint');
+      expect(src, `${rel} still contains s3Bucket`).not.toContain('s3Bucket');
+      expect(src, `${rel} still contains s3Region`).not.toContain('s3Region');
+      expect(src, `${rel} still contains s3PublicBase`).not.toContain('s3PublicBase');
+      expect(src, `${rel} still contains s3KeyPrefix`).not.toContain('s3KeyPrefix');
+      expect(src, `${rel} still contains hasS3Credentials`).not.toContain('hasS3Credentials');
+      expect(src, `${rel} still contains s3Ready`).not.toContain('s3Ready');
+      expect(src, `${rel} still contains mediaUrlInput`).not.toContain('mediaUrlInput');
+      expect(src, `${rel} still contains markedPosted`).not.toContain('markedPosted');
+      expect(src, `${rel} still contains markedScheduled`).not.toContain('markedScheduled');
+      expect(src, `${rel} still contains toggleClipAccount`).not.toContain('toggleClipAccount');
+    }
+  });
+
+  it('implements Settings -> YouTube two-step login, channel management, and upload defaults', () => {
+    const src = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/SettingsScreen.tsx'),
+      'utf8'
+    );
+    expect(src).toContain("id: 'youtube'");
+    expect(src).toContain("sec === 'youtube'");
+    expect(src).toContain('probeYouTubeBrowser');
+    expect(src).toContain('beginYouTubeLogin');
+    expect(src).toContain('confirmYouTubeLogin');
+    expect(src).toContain('cancelYouTubeLogin');
+    expect(src).toContain('setDefaultYouTubeAccount');
+    expect(src).toContain('disconnectYouTubeAccount');
+    expect(src).toContain('openModal');
+    expect(src).toContain('youtube_default_publish_time');
+    expect(src).toContain('youtube_default_visibility');
+  });
+
+  it('implements single-channel YouTube upload drawer, local-time formatting, and auth/YPP pause banners in ClipsScreen', () => {
+    const src = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/ClipsScreen.tsx'),
+      'utf8'
+    );
+    expect(src).toContain('formatLocalDateTimeInput');
+    expect(src).toContain('resolveTomorrowScheduleDate');
+    expect(src).toContain('validateYouTubePublishPreconditions');
+    expect(src).not.toContain('.toISOString().slice(0, 16)');
+    expect(src).toContain('uploadClipToYouTube');
+    expect(src).toContain('recordClipYouTubePublish');
+    expect(src).toContain('openYouTubeUrl');
+    expect(src).toContain("navigate('settings', 'youtube')");
+    expect(src).toContain('waiting_user_auth');
+    expect(src).toContain('waiting_user_action');
+    expect(src).toContain('Loader2');
+    expect(src).toContain('animate-spin');
+    expect(src).toContain('youtube-progress-banner');
+    // Must use a single target channel <select>, never multi-account checkboxes
+    expect(src).toContain('<select');
+    expect(src).toContain('youtubeVisibilityPublic');
+    expect(src).not.toContain('acc.id)');
+  });
+
+  it('implements Calendar target channel selector, default time picker, disconnected guard, and pause banner in CalendarScreen', () => {
+    const src = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/CalendarScreen.tsx'),
+      'utf8'
+    );
+    expect(src).toContain('formatLocalDateTimeInput');
+    expect(src).toContain('resolveDayScheduleDate');
+    expect(src).toContain('resolveTomorrowScheduleDate');
+    expect(src).toContain('validateYouTubePublishPreconditions');
+    expect(src).toContain('calendarTargetAccountId');
+    expect(src).toContain('setCalendarTargetAccountId');
+    expect(src).toContain('youtubeDefaultPublishTime');
+    expect(src).toContain('youtube_default_publish_time');
+    expect(src).toContain('type="time"');
+    expect(src).toContain('uploadClipToYouTube');
+    expect(src).toContain('recordClipYouTubePublish');
+    expect(src).toContain("navigate('settings', 'youtube')");
+    expect(src).toContain('waiting_user_auth');
+    expect(src).toContain('waiting_user_action');
+    expect(src).toContain('youtube-progress-banner');
+    expect(src).not.toContain('scheduleClipToDay');
+  });
+
+  it('defines YouTube channel and progress banner styles in studio.css without Repliz rules', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/studio.css'), 'utf8');
+    expect(css).toContain('.youtube-channel-list');
+    expect(css).toContain('.youtube-channel-card');
+    expect(css).toContain('.youtube-progress-banner');
+  });
+});

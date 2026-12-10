@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpCircle,
   Check,
-  Cloud,
   Copy,
   Cpu,
   Folder,
@@ -16,11 +16,12 @@ import {
   Moon,
   Palette,
   RefreshCw,
-  Send,
   Sparkles,
+  Star,
   Sun,
   Trash2,
-  Upload
+  Upload,
+  Youtube
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BrandMark } from '@/components/brand/BrandMark';
@@ -30,7 +31,25 @@ import { AI_PROVIDER_BASE_URLS } from '@/lib/defaults';
 import { DEFAULT_HIGHLIGHT_PROMPT } from '@/lib/prompts';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
-import type { ReplizAccount, SettingsSection, ThemeId } from '@/types/domain';
+import type { SettingsSection, ThemeId, YouTubeBeginLoginResult, YouTubeVisibility } from '@/types/domain';
+
+function YouTubeChannelAvatar({ avatarUrl, channelName }: { avatarUrl: string; channelName: string }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const initial = (channelName.trim().charAt(0) || 'Y').toUpperCase();
+
+  if (!avatarUrl || imgFailed) {
+    return <span className="youtube-channel-avatar">{initial}</span>;
+  }
+
+  return (
+    <img
+      src={avatarUrl}
+      alt={channelName}
+      className="youtube-channel-avatar"
+      onError={() => setImgFailed(true)}
+    />
+  );
+}
 
 export function SettingsScreen() {
   const { t } = useTranslation();
@@ -43,7 +62,10 @@ export function SettingsScreen() {
   const padBefore = useStudioStore((s) => s.clipPaddingBefore);
   const padAfter = useStudioStore((s) => s.clipPaddingAfter);
   const cookiesValid = useStudioStore((s) => s.create.cookiesValid);
-  const replizAccounts = useStudioStore((s) => s.replizAccounts);
+  const youtubeAccounts = useStudioStore((s) => s.youtubeAccounts);
+  const youtubeBrowser = useStudioStore((s) => s.youtubeBrowser);
+  const youtubeDefaultPublishTime = useStudioStore((s) => s.youtubeDefaultPublishTime);
+  const youtubeDefaultVisibility = useStudioStore((s) => s.youtubeDefaultVisibility);
   const runtime = useStudioStore((s) => s.runtime);
   const settingsUi = useStudioStore((s) => s.settingsUi);
   const promptOverride = useStudioStore((s) => s.settingsPromptOverride);
@@ -57,7 +79,9 @@ export function SettingsScreen() {
   const patchOnboarding = useStudioStore((s) => s.patchOnboarding);
   const patchCreate = useStudioStore((s) => s.patchCreate);
   const patchRenderConfig = useStudioStore((s) => s.patchRenderConfig);
-  const setReplizAccounts = useStudioStore((s) => s.setReplizAccounts);
+  const setYouTubeAccounts = useStudioStore((s) => s.setYouTubeAccounts);
+  const setYouTubeBrowser = useStudioStore((s) => s.setYouTubeBrowser);
+  const setYouTubePublishDefaults = useStudioStore((s) => s.setYouTubePublishDefaults);
   const setRuntimeSnapshot = useStudioStore((s) => s.setRuntimeSnapshot);
   const setPromptOverride = useStudioStore((s) => s.setSettingsPromptOverride);
   const openModal = useStudioStore((s) => s.openModal);
@@ -81,41 +105,110 @@ export function SettingsScreen() {
     });
     setElevenKeyInput('');
   };
-  const [replizAk, setReplizAk] = useState('');
-  const [replizSk, setReplizSk] = useState('');
-  const [s3Endpoint, setS3Endpoint] = useState(runtime.s3EndpointUrl);
-  const [s3Bucket, setS3Bucket] = useState(runtime.s3Bucket);
-  const [s3Region, setS3Region] = useState(runtime.s3Region || 'auto');
-  const [s3PublicBase, setS3PublicBase] = useState(runtime.s3PublicBaseUrl);
-  const [s3KeyPrefix, setS3KeyPrefix] = useState(runtime.s3KeyPrefix);
-  const [s3Ak, setS3Ak] = useState('');
-  const [s3Sk, setS3Sk] = useState('');
-  const [testingS3, setTestingS3] = useState(false);
+  const [probingBrowser, setProbingBrowser] = useState(false);
+  const [startingLogin, setStartingLogin] = useState(false);
+  const [confirmingLogin, setConfirmingLogin] = useState(false);
+  const [pendingLogin, setPendingLogin] = useState<YouTubeBeginLoginResult | null>(null);
+  const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
 
   useEffect(() => {
     setAiKeyInput(onboarding.apiKey);
   }, [onboarding.apiKey]);
 
-  useEffect(() => {
-    setS3Endpoint(runtime.s3EndpointUrl);
-    setS3Bucket(runtime.s3Bucket);
-    setS3Region(runtime.s3Region || 'auto');
-    setS3PublicBase(runtime.s3PublicBaseUrl);
-    setS3KeyPrefix(runtime.s3KeyPrefix);
-  }, [
-    runtime.s3EndpointUrl,
-    runtime.s3Bucket,
-    runtime.s3Region,
-    runtime.s3PublicBaseUrl,
-    runtime.s3KeyPrefix
-  ]);
+  const handleRefreshYouTube = async () => {
+    if (!studioApi.isTauriRuntime()) {
+      pushToast(t('common.desktopRequired'), 'info');
+      return;
+    }
+    setProbingBrowser(true);
+    try {
+      const [browserInfo, accounts] = await Promise.all([
+        studioApi.probeYouTubeBrowser(),
+        studioApi.listYouTubeAccounts()
+      ]);
+      setYouTubeBrowser(browserInfo);
+      setYouTubeAccounts(accounts);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'danger');
+    } finally {
+      setProbingBrowser(false);
+    }
+  };
+
+  const handleBeginYouTubeLogin = async (accountId?: string) => {
+    if (!studioApi.isTauriRuntime()) {
+      pushToast(t('common.desktopRequired'), 'info');
+      return;
+    }
+    if (startingLogin || confirmingLogin) return;
+    setStartingLogin(true);
+    try {
+      const res = await studioApi.beginYouTubeLogin(accountId);
+      setPendingLogin(res);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'danger');
+    } finally {
+      setStartingLogin(false);
+    }
+  };
+
+  const handleConfirmYouTubeLogin = async () => {
+    if (!pendingLogin || confirmingLogin) return;
+    setConfirmingLogin(true);
+    try {
+      const res = await studioApi.confirmYouTubeLogin(
+        pendingLogin.profileId,
+        pendingLogin.accountId ?? undefined,
+        pendingLogin.browserChannel
+      );
+      setYouTubeAccounts(res.accounts);
+      setPendingLogin(null);
+      pushToast(
+        t('settings.youtubeConnectedToast', { name: res.account.channelName }),
+        'success'
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'danger');
+    } finally {
+      setConfirmingLogin(false);
+    }
+  };
+
+  const handleCancelYouTubeLogin = async () => {
+    if (!pendingLogin || confirmingLogin) return;
+    const profileId = pendingLogin.profileId;
+    setPendingLogin(null);
+    try {
+      const res = await studioApi.cancelYouTubeLogin(profileId);
+      if (res.accounts) {
+        setYouTubeAccounts(res.accounts);
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'danger');
+    }
+  };
+
+  const persistYouTubeDefaults = (nextTime: string, nextVis: YouTubeVisibility) => {
+    setYouTubePublishDefaults(nextTime, nextVis);
+    void studioApi
+      .patchConfig({
+        youtube_default_publish_time: nextTime,
+        youtube_default_visibility: nextVis
+      })
+      .then(() => pushToast(t('settings.youtubeDefaultsSavedToast'), 'success'))
+      .catch((err) => pushToast(err instanceof Error ? err.message : String(err), 'danger'));
+  };
+
+  const pendingChannelName = pendingLogin?.accountId
+    ? youtubeAccounts.find((a) => a.id === pendingLogin.accountId)?.channelName
+    : undefined;
 
   const sections: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
     { id: 'general', label: t('settings.sections.general'), icon: Palette },
     { id: 'ai', label: t('settings.sections.ai'), icon: Sparkles },
     { id: 'cookies', label: t('settings.sections.cookies'), icon: KeyRound },
     { id: 'engine', label: t('settings.sections.engine'), icon: Cpu },
-    { id: 'repliz', label: t('settings.sections.repliz'), icon: Send },
+    { id: 'youtube', label: t('settings.sections.youtube'), icon: Youtube },
     { id: 'storage', label: t('settings.sections.storage'), icon: HardDrive },
     { id: 'about', label: t('settings.sections.about'), icon: Info }
   ];
@@ -699,290 +792,274 @@ export function SettingsScreen() {
             </div>
           )}
 
-          {sec === 'repliz' && (
+          {sec === 'youtube' && (
             <div className="flex flex-col gap-5">
               <div className="card flex flex-col gap-4">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <h2 className="h3">{t('settings.replizTitle')}</h2>
-                    {runtime.hasReplizKeys && (
-                      <span className="badge badge-success">{t('settings.keyStoredBadge')}</span>
-                    )}
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="flex flex-col gap-1 min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Youtube size={17} style={{ color: '#FF0033' }} />
+                      <h2 className="h3 m-0">{t('settings.youtubeTitle')}</h2>
+                      {youtubeBrowser?.available ? (
+                        <span className="badge badge-success" title={t('settings.youtubeBrowserLabel')}>
+                          <Check size={11} />
+                          {youtubeBrowser.browserChannel === 'msedge'
+                            ? t('settings.youtubeBrowserEdge')
+                            : youtubeBrowser.browserChannel === 'chrome'
+                            ? t('settings.youtubeBrowserChrome')
+                            : youtubeBrowser.browserChannel}
+                        </span>
+                      ) : (
+                        <span className="badge badge-warning" title={t('settings.youtubeBrowserLabel')}>
+                          <AlertTriangle size={11} />
+                          {t('settings.youtubeBrowserMissing')}
+                        </span>
+                      )}
+                    </div>
+                    <p className="muted m-0" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                      {t('settings.youtubeDesc')}
+                    </p>
                   </div>
-                  <div className="flex gap-2">
+
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm btn-pill"
-                      onClick={async () => {
-                        const ak = replizAk.trim();
-                        const sk = replizSk.trim();
-                        if (!ak && !sk && runtime.hasReplizKeys) {
-                          pushToast(t('settings.keyStoredBadge'), 'info');
-                          return;
-                        }
-                        if (ak) await studioApi.saveSecretKey('repliz_access_key', ak);
-                        if (sk) await studioApi.saveSecretKey('repliz_secret_key', sk);
-                        const status = await studioApi.getSecretStatus();
-                        setRuntimeSnapshot({
-                          hasReplizKeys: Boolean(status.has_repliz_access_key && status.has_repliz_secret_key)
-                        });
-                        pushToast(t('settings.replizSavedToast'), 'success');
-                      }}
+                      disabled={probingBrowser}
+                      onClick={() => void handleRefreshYouTube()}
                     >
-                      {t('settings.replizSaveBtn')}
+                      <RefreshCw size={13} className={probingBrowser ? 'animate-spin' : undefined} />
+                      {t('settings.youtubeRefreshBrowserBtn')}
                     </button>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm btn-pill"
-                      onClick={async () => {
-                        try {
-                          const dtos = await studioApi.listReplizAccounts({
-                            accessKey: replizAk || undefined,
-                            secretKey: replizSk || undefined
-                          });
-                          const mapped: ReplizAccount[] = dtos.map((d) => ({
-                            id: d.id,
-                            name: d.name,
-                            handle: d.handle,
-                            platform:
-                              d.platform === 'instagram' || d.platform === 'youtube' ? d.platform : 'tiktok',
-                            color:
-                              d.platform === 'instagram'
-                                ? '#E1306C'
-                                : d.platform === 'youtube'
-                                ? '#EF4444'
-                                : '#FF3B5C',
-                            connected: d.connected
-                          }));
-                          setReplizAccounts(mapped);
-                          pushToast(t('settings.replizLoadedToast', { n: mapped.length }), 'success');
-                        } catch (err) {
-                          pushToast(String(err), 'danger');
-                        }
-                      }}
+                      disabled={startingLogin || confirmingLogin || Boolean(pendingLogin)}
+                      onClick={() => void handleBeginYouTubeLogin()}
                     >
-                      <RefreshCw size={13} />
-                      {t('settings.replizLoadBtn')}
+                      {startingLogin ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <Youtube size={13} />
+                      )}
+                      {startingLogin
+                        ? t('settings.youtubeConnectingBtn')
+                        : t('settings.youtubeConnectBtn')}
                     </button>
                   </div>
                 </div>
-                <div className="options-grid-2">
-                  <div className="field">
-                    <span className="field-label">{t('settings.replizAccessKey')}</span>
-                    <input
-                      className="input mono"
-                      placeholder={
-                        runtime.hasReplizKeys ? t('settings.apiKeySavedPh') : t('settings.replizAccessPh')
-                      }
-                      value={replizAk}
-                      onChange={(e) => setReplizAk(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <span className="field-label">{t('settings.replizSecretKey')}</span>
-                    <input
-                      type="password"
-                      className="input mono"
-                      placeholder={
-                        runtime.hasReplizKeys ? t('settings.apiKeySavedPh') : t('settings.replizSecretPh')
-                      }
-                      value={replizSk}
-                      onChange={(e) => setReplizSk(e.target.value)}
-                    />
-                  </div>
-                </div>
-                {replizAccounts.length === 0 ? (
-                  <div className="card-sub muted" style={{ fontSize: 12.5 }}>
-                    {t('settings.replizEmpty')}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {replizAccounts.map((a) => (
-                      <div key={a.id} className="card-sub flex items-center justify-between">
-                        <span>
-                          <strong>{a.name}</strong> <span className="muted">({a.handle})</span>
-                        </span>
-                        <span className="badge badge-success">
-                          {t('settings.replizConnectedBadge')} · {a.platform.toUpperCase()}
+
+                {pendingLogin && (
+                  <div className="youtube-pending-card">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <strong style={{ fontSize: 13.5 }}>{t('settings.youtubePendingTitle')}</strong>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {pendingChannelName && (
+                          <span className="badge">{pendingChannelName}</span>
+                        )}
+                        <span className="badge badge-accent">
+                          {pendingLogin.browserChannel === 'msedge'
+                            ? 'Microsoft Edge'
+                            : pendingLogin.browserChannel === 'chrome'
+                            ? 'Google Chrome'
+                            : pendingLogin.browserChannel}
                         </span>
                       </div>
-                    ))}
+                    </div>
+                    <p className="m-0" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                      {t('settings.youtubePendingDesc')}
+                    </p>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm btn-pill"
+                        disabled={confirmingLogin}
+                        onClick={() => void handleConfirmYouTubeLogin()}
+                      >
+                        {confirmingLogin ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Check size={13} />
+                        )}
+                        {confirmingLogin
+                          ? t('settings.youtubeConfirmingBtn')
+                          : t('settings.youtubeConfirmBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm btn-pill"
+                        disabled={confirmingLogin}
+                        onClick={() => void handleCancelYouTubeLogin()}
+                      >
+                        {t('settings.youtubeCancelLoginBtn')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {youtubeAccounts.length === 0 ? (
+                  <div className="card-sub muted" style={{ fontSize: 12.5 }}>
+                    {t('settings.youtubeEmpty')}
+                  </div>
+                ) : (
+                  <div className="youtube-channel-list">
+                    {youtubeAccounts.map((acc) => {
+                      const isBusy = busyAccountId === acc.id;
+                      const browserLabel =
+                        acc.browserChannel === 'msedge'
+                          ? 'Edge'
+                          : acc.browserChannel === 'chrome'
+                          ? 'Chrome'
+                          : acc.browserChannel;
+                      return (
+                        <div
+                          key={acc.id}
+                          className={`youtube-channel-card${acc.isDefault ? ' is-default' : ''}`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <YouTubeChannelAvatar
+                              key={acc.avatarUrl || acc.id}
+                              avatarUrl={acc.avatarUrl}
+                              channelName={acc.channelName}
+                            />
+                            <div className="flex flex-col gap-0.5 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <strong className="truncate" style={{ fontSize: 13.5 }}>
+                                  {acc.channelName}
+                                </strong>
+                                {acc.isDefault && (
+                                  <span className="badge badge-accent">
+                                    <Star size={10} />
+                                    {t('settings.youtubeDefaultBadge')}
+                                  </span>
+                                )}
+                                {browserLabel && <span className="badge">{browserLabel}</span>}
+                              </div>
+                              <div className="subtle truncate" style={{ fontSize: 11.5 }}>
+                                {acc.handle ? `${acc.handle} · ` : ''}
+                                <span className="mono">{acc.channelId}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            {!acc.isDefault && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm btn-pill"
+                                disabled={isBusy || startingLogin || confirmingLogin}
+                                onClick={async () => {
+                                  setBusyAccountId(acc.id);
+                                  try {
+                                    const updated = await studioApi.setDefaultYouTubeAccount(acc.id);
+                                    setYouTubeAccounts(updated);
+                                    pushToast(t('settings.youtubeSetDefaultToast'), 'success');
+                                  } catch (err) {
+                                    pushToast(
+                                      err instanceof Error ? err.message : String(err),
+                                      'danger'
+                                    );
+                                  } finally {
+                                    setBusyAccountId(null);
+                                  }
+                                }}
+                              >
+                                <Star size={12} />
+                                {t('settings.youtubeSetDefaultBtn')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm btn-pill"
+                              disabled={isBusy || startingLogin || confirmingLogin || Boolean(pendingLogin)}
+                              onClick={() => void handleBeginYouTubeLogin(acc.id)}
+                            >
+                              <RefreshCw size={12} />
+                              {t('settings.youtubeVerifyBtn')}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm btn-pill"
+                              disabled={isBusy || startingLogin || confirmingLogin}
+                              onClick={() =>
+                                openModal({
+                                  title: t('settings.youtubeDisconnectTitle'),
+                                  body: t('settings.youtubeDisconnectBody', {
+                                    name: acc.channelName
+                                  }),
+                                  danger: true,
+                                  confirmLabel: t('settings.youtubeDisconnectConfirm'),
+                                  onConfirm: async () => {
+                                    setBusyAccountId(acc.id);
+                                    try {
+                                      const res = await studioApi.disconnectYouTubeAccount(acc.id);
+                                      setYouTubeAccounts(res.accounts);
+                                      pushToast(
+                                        t('settings.youtubeDisconnectedToast', {
+                                          name: acc.channelName
+                                        }),
+                                        'info'
+                                      );
+                                    } catch (err) {
+                                      pushToast(
+                                        err instanceof Error ? err.message : String(err),
+                                        'danger'
+                                      );
+                                    } finally {
+                                      setBusyAccountId(null);
+                                    }
+                                  }
+                                })
+                              }
+                            >
+                              <Trash2 size={12} />
+                              {t('settings.youtubeDisconnectBtn')}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
 
               <div className="card flex flex-col gap-4">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Cloud size={17} />
-                    <h2 className="h3 m-0">{t('settings.s3Title')}</h2>
-                    {runtime.hasS3Credentials && runtime.s3EndpointUrl.trim() && runtime.s3Bucket.trim() && (
-                      <span className="badge badge-success">{t('settings.s3ReadyBadge')}</span>
-                    )}
-                    {runtime.hasS3Credentials && (
-                      <span className="badge badge-accent">{t('settings.keyringBadge')}</span>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm btn-pill"
-                      onClick={async () => {
-                        const ep = s3Endpoint.trim();
-                        const bkt = s3Bucket.trim();
-                        const reg = s3Region.trim() || 'auto';
-                        const pub = s3PublicBase.trim();
-                        const pfx = s3KeyPrefix.trim();
-                        const ak = s3Ak.trim();
-                        const sk = s3Sk.trim();
-                        try {
-                          await studioApi.patchConfig({
-                            s3_endpoint_url: ep,
-                            s3_bucket: bkt,
-                            s3_region: reg,
-                            s3_public_base_url: pub,
-                            s3_key_prefix: pfx
-                          });
-                          if (ak) await studioApi.saveSecretKey('s3_access_key_id', ak);
-                          if (sk) await studioApi.saveSecretKey('s3_secret_access_key', sk);
-                          const status = await studioApi.getSecretStatus();
-                          setRuntimeSnapshot({
-                            hasS3Credentials: Boolean(
-                              status.has_s3_credentials ||
-                                (status.has_s3_access_key && status.has_s3_secret_key)
-                            ),
-                            s3EndpointUrl: ep,
-                            s3Bucket: bkt,
-                            s3Region: reg,
-                            s3PublicBaseUrl: pub,
-                            s3KeyPrefix: pfx
-                          });
-                          if (ak) setS3Ak('');
-                          if (sk) setS3Sk('');
-                          pushToast(t('settings.s3SavedToast'), 'success');
-                        } catch (err) {
-                          pushToast(String(err), 'danger');
-                        }
-                      }}
-                    >
-                      {t('settings.s3SaveBtn')}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm btn-pill"
-                      disabled={testingS3}
-                      onClick={async () => {
-                        const ep = s3Endpoint.trim();
-                        const bkt = s3Bucket.trim();
-                        if (!ep || !bkt) {
-                          pushToast(t('settings.s3MissingFieldsToast'), 'info');
-                          return;
-                        }
-                        setTestingS3(true);
-                        try {
-                          const res = await studioApi.testS3Connection({
-                            endpointUrl: ep,
-                            bucket: bkt,
-                            region: s3Region.trim() || 'auto',
-                            publicBaseUrl: s3PublicBase.trim(),
-                            accessKeyId: s3Ak.trim() || undefined,
-                            secretAccessKey: s3Sk.trim() || undefined
-                          });
-                          pushToast(
-                            t('settings.s3TestSuccessToast', {
-                              bucket: res.bucket,
-                              ms: res.latencyMs
-                            }),
-                            'success'
-                          );
-                        } catch (err) {
-                          pushToast(String(err), 'danger');
-                        } finally {
-                          setTestingS3(false);
-                        }
-                      }}
-                    >
-                      <Check size={13} />
-                      {testingS3 ? t('settings.s3TestingBtn') : t('settings.s3TestBtn')}
-                    </button>
-                  </div>
-                </div>
-
-                <p className="muted m-0" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
-                  {t('settings.s3Desc')}
-                </p>
-
+                <h2 className="h3 m-0">{t('settings.youtubeDefaultsTitle')}</h2>
                 <div className="options-grid-2">
                   <div className="field">
-                    <span className="field-label">{t('settings.s3EndpointLabel')}</span>
-                    <input
-                      className="input mono"
-                      placeholder={t('settings.s3EndpointPh')}
-                      value={s3Endpoint}
-                      onChange={(e) => setS3Endpoint(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <span className="field-label">{t('settings.s3BucketLabel')}</span>
-                    <input
-                      className="input mono"
-                      placeholder={t('settings.s3BucketPh')}
-                      value={s3Bucket}
-                      onChange={(e) => setS3Bucket(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <span className="field-label">{t('settings.s3RegionLabel')}</span>
-                    <input
-                      className="input mono"
-                      placeholder={t('settings.s3RegionPh')}
-                      value={s3Region}
-                      onChange={(e) => setS3Region(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <span className="field-label">{t('settings.s3KeyPrefixLabel')}</span>
-                    <input
-                      className="input mono"
-                      placeholder={t('settings.s3KeyPrefixPh')}
-                      value={s3KeyPrefix}
-                      onChange={(e) => setS3KeyPrefix(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="field">
-                  <span className="field-label">{t('settings.s3PublicBaseLabel')}</span>
-                  <input
-                    className="input mono"
-                    placeholder={t('settings.s3PublicBasePh')}
-                    value={s3PublicBase}
-                    onChange={(e) => setS3PublicBase(e.target.value)}
-                  />
-                </div>
-
-                <div className="options-grid-2">
-                  <div className="field">
-                    <span className="field-label">{t('settings.s3AccessKeyLabel')}</span>
-                    <input
-                      className="input mono"
-                      placeholder={
-                        runtime.hasS3Credentials ? t('settings.apiKeySavedPh') : t('settings.s3AccessKeyPh')
+                    <label className="field-label" htmlFor="yt-default-vis">
+                      {t('settings.youtubeDefaultVisibilityLabel')}
+                    </label>
+                    <select
+                      id="yt-default-vis"
+                      className="select"
+                      value={youtubeDefaultVisibility}
+                      onChange={(e) =>
+                        persistYouTubeDefaults(
+                          youtubeDefaultPublishTime,
+                          e.target.value as YouTubeVisibility
+                        )
                       }
-                      value={s3Ak}
-                      onChange={(e) => setS3Ak(e.target.value)}
-                    />
+                    >
+                      <option value="public">{t('clips.youtubeVisibilityPublic')}</option>
+                      <option value="unlisted">{t('clips.youtubeVisibilityUnlisted')}</option>
+                      <option value="private">{t('clips.youtubeVisibilityPrivate')}</option>
+                    </select>
                   </div>
                   <div className="field">
-                    <span className="field-label">{t('settings.s3SecretKeyLabel')}</span>
+                    <label className="field-label" htmlFor="yt-default-time">
+                      {t('settings.youtubeDefaultTimeLabel')}
+                    </label>
                     <input
-                      type="password"
+                      id="yt-default-time"
+                      type="time"
                       className="input mono"
-                      placeholder={
-                        runtime.hasS3Credentials ? t('settings.apiKeySavedPh') : t('settings.s3SecretKeyPh')
-                      }
-                      value={s3Sk}
-                      onChange={(e) => setS3Sk(e.target.value)}
+                      value={youtubeDefaultPublishTime}
+                      onChange={(e) => {
+                        const nextTime = e.target.value;
+                        if (!/^\d{2}:\d{2}$/.test(nextTime)) return;
+                        persistYouTubeDefaults(nextTime, youtubeDefaultVisibility);
+                      }}
                     />
                   </div>
                 </div>

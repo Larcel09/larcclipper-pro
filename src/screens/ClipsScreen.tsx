@@ -1,17 +1,30 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Calendar, Cloud, Download, Film, Folder, Send, Sparkles, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Calendar,
+  Copy,
+  Download,
+  ExternalLink,
+  Film,
+  Folder,
+  Loader2,
+  Send,
+  Sparkles,
+  Trash2,
+  X,
+  Youtube
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { shortWords } from '@/lib/format';
+import {
+  formatLocalDateTimeInput,
+  resolveTomorrowScheduleDate,
+  shortWords,
+  validateYouTubePublishPreconditions
+} from '@/lib/format';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
-import type { ClipStatus } from '@/types/domain';
-
-function defaultScheduleDateTime(): string {
-  const d = new Date(Date.now() + 24 * 3600 * 1000);
-  d.setMinutes(0, 0, 0);
-  return d.toISOString().slice(0, 16);
-}
+import type { ClipStatus, YouTubeVisibility } from '@/types/domain';
 
 const REFRAME_LABEL_KEYS = {
   face_tracking: 'style.modeSpeaker',
@@ -38,8 +51,10 @@ export function ClipsScreen() {
   const lang = useStudioStore((s) => s.lang);
   const clips = useStudioStore((s) => s.clips);
   const projects = useStudioStore((s) => s.projects);
-  const replizAccounts = useStudioStore((s) => s.replizAccounts);
-  const runtime = useStudioStore((s) => s.runtime);
+  const youtubeAccounts = useStudioStore((s) => s.youtubeAccounts);
+  const youtubeUploadProgress = useStudioStore((s) => s.youtubeUploadProgress);
+  const youtubeDefaultPublishTime = useStudioStore((s) => s.youtubeDefaultPublishTime);
+  const youtubeDefaultVisibility = useStudioStore((s) => s.youtubeDefaultVisibility);
   const outputFolder = useStudioStore((s) => s.renderConfig.outputFolder);
   const onboarding = useStudioStore((s) => s.onboarding);
   const cf = useStudioStore((s) => s.clipFilter);
@@ -50,21 +65,56 @@ export function ClipsScreen() {
   const setClipDrawerId = useStudioStore((s) => s.setClipDrawerId);
   const updateClip = useStudioStore((s) => s.updateClip);
   const removeClip = useStudioStore((s) => s.removeClip);
-  const toggleClipAccount = useStudioStore((s) => s.toggleClipAccount);
+  const setYouTubeUploadProgress = useStudioStore((s) => s.setYouTubeUploadProgress);
+  const recordClipYouTubePublish = useStudioStore((s) => s.recordClipYouTubePublish);
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
 
-  const [scheduleDt, setScheduleDt] = useState(defaultScheduleDateTime);
-  const [mediaUrlInput, setMediaUrlInput] = useState('');
+  const defaultAccount = youtubeAccounts.find((a) => a.isDefault) ?? youtubeAccounts[0];
+  const [selectedAccountId, setSelectedAccountId] = useState('');
+  const [visibility, setVisibility] = useState<YouTubeVisibility>(youtubeDefaultVisibility);
+  const [scheduleDt, setScheduleDt] = useState(() =>
+    formatLocalDateTimeInput(resolveTomorrowScheduleDate(new Date(), youtubeDefaultPublishTime))
+  );
   const [publishingClipId, setPublishingClipId] = useState<string | null>(null);
 
   useEffect(() => {
-    setMediaUrlInput('');
+    if (!drawerId) return;
+    const st = useStudioStore.getState();
+    const clip = st.clips.find((c) => c.id === drawerId);
+    const accs = st.youtubeAccounts;
+    const fallbackId = (accs.find((a) => a.isDefault) ?? accs[0])?.id ?? '';
+    const matchedAcc = clip
+      ? accs.find(
+          (a) =>
+            (clip.youtubeAccountId && a.id === clip.youtubeAccountId) ||
+            (clip.youtubeChannelId && a.channelId === clip.youtubeChannelId)
+        )
+      : undefined;
+    const nextAccId = matchedAcc?.id ?? fallbackId;
+    setSelectedAccountId(nextAccId);
+    setVisibility(clip?.youtubeVisibility ?? st.youtubeDefaultVisibility);
+    if (clip?.scheduledAt) {
+      const parsed = new Date(clip.scheduledAt);
+      if (!Number.isNaN(parsed.getTime())) {
+        setScheduleDt(formatLocalDateTimeInput(parsed));
+        return;
+      }
+    }
+    setScheduleDt(
+      formatLocalDateTimeInput(resolveTomorrowScheduleDate(new Date(), st.youtubeDefaultPublishTime))
+    );
   }, [drawerId]);
 
-  const s3Ready = Boolean(
-    runtime.hasS3Credentials && runtime.s3EndpointUrl.trim() && runtime.s3Bucket.trim()
-  );
+  useEffect(() => {
+    if (youtubeAccounts.length === 0) {
+      if (selectedAccountId) setSelectedAccountId('');
+      return;
+    }
+    if (!youtubeAccounts.some((a) => a.id === selectedAccountId)) {
+      setSelectedAccountId(defaultAccount?.id ?? '');
+    }
+  }, [youtubeAccounts, selectedAccountId, defaultAccount]);
 
   const list = clips.filter((c) => {
     if (cf.project !== 'all' && c.projectId !== cf.project) return false;
@@ -82,56 +132,76 @@ export function ClipsScreen() {
   ];
 
   const activeVideoUrl = activeClip?.outputPath ? studioApi.toAssetUrl(activeClip.outputPath) : '';
+  const isPublishingActive = Boolean(activeClip && publishingClipId === activeClip.id);
+  const clipProgress =
+    activeClip && youtubeUploadProgress?.clipId === activeClip.id ? youtubeUploadProgress : null;
+  const isAuthPause = clipProgress?.stage === 'waiting_user_auth';
+  const isActionPause = clipProgress?.stage === 'waiting_user_action';
 
   async function handlePublishClip(mode: 'now' | 'schedule') {
     if (!activeClip || publishingClipId !== null) return;
     const targetClipId = activeClip.id;
-    const manualUrl = mediaUrlInput.trim();
-    const canUploadLocal = Boolean(!manualUrl && s3Ready && activeClip.outputPath);
+    const parsedSchedule = mode === 'schedule' && scheduleDt ? new Date(scheduleDt) : null;
 
-    if (studioApi.isTauriRuntime() && activeClip.accounts.length > 0) {
-      if (!manualUrl && !canUploadLocal) {
-        pushToast(t('clips.needUrlOrS3Toast'), 'info');
+    const check = validateYouTubePublishPreconditions({
+      hasAccounts: youtubeAccounts.length > 0,
+      targetAccountId: selectedAccountId,
+      mode,
+      scheduleDate: parsedSchedule,
+      hasOutputFile: Boolean(activeClip.outputPath && activeClip.outputPath.trim())
+    });
+
+    if (!check.ok) {
+      if (check.reason === 'no_account') {
+        pushToast(t('clips.connectRequiredToast'), 'info');
         return;
       }
-      setPublishingClipId(targetClipId);
-      try {
-        if (canUploadLocal) {
-          pushToast(t('clips.s3UploadingToast'), 'info');
-        }
-        const iso =
-          mode === 'now'
-            ? new Date().toISOString()
-            : scheduleDt
-            ? new Date(scheduleDt).toISOString()
-            : new Date().toISOString();
-        const res = await studioApi.scheduleReplizPost({
-          accountIds: activeClip.accounts,
-          title: activeClip.title,
-          description: activeClip.socialDesc,
-          videoUrl: manualUrl || undefined,
-          localFilePath: canUploadLocal ? activeClip.outputPath : undefined,
-          scheduleIso: iso
-        });
-        const ok = res.filter((r) => r.success).length;
-        pushToast(
-          t('clips.replizScheduled', { ok, total: res.length }),
-          ok > 0 ? 'success' : 'danger'
-        );
-        if (ok === 0) return;
-      } catch (err) {
-        pushToast(String(err), 'danger');
+      if (check.reason === 'no_output_file') {
+        pushToast(t('clips.noOutputFiles'), 'danger');
         return;
-      } finally {
-        setPublishingClipId(null);
       }
-    } else {
-      pushToast(t(mode === 'now' ? 'clips.markedPosted' : 'clips.markedScheduled'), 'success');
+      pushToast(t('clips.youtubeInvalidScheduleToast'), 'danger');
+      return;
     }
 
-    updateClip(targetClipId, { status: mode === 'now' ? 'posted' : 'scheduled' });
-    if (useStudioStore.getState().clipDrawerId === targetClipId) {
-      setClipDrawerId(null);
+    if (!studioApi.isTauriRuntime()) {
+      pushToast(t('common.desktopRequired'), 'info');
+      return;
+    }
+
+    setPublishingClipId(targetClipId);
+    setYouTubeUploadProgress({
+      clipId: targetClipId,
+      stage: 'starting',
+      percent: 5,
+      message: t('clips.youtubePublishingBtn')
+    });
+
+    try {
+      const res = await studioApi.uploadClipToYouTube({
+        accountId: selectedAccountId,
+        localFilePath: activeClip.outputPath!,
+        title: activeClip.title,
+        description: activeClip.socialDesc,
+        mode,
+        visibility,
+        scheduleAt:
+          mode === 'schedule' && parsedSchedule
+            ? formatLocalDateTimeInput(parsedSchedule)
+            : undefined,
+        clipDir: activeClip.clipDir,
+        clipId: targetClipId
+      });
+      recordClipYouTubePublish(targetClipId, res);
+      pushToast(
+        t(res.status === 'scheduled' ? 'clips.youtubeScheduledToast' : 'clips.youtubeUploadedToast'),
+        'success'
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'danger');
+    } finally {
+      setPublishingClipId(null);
+      setYouTubeUploadProgress(null);
     }
   }
 
@@ -454,101 +524,180 @@ export function ClipsScreen() {
                 </div>
 
                 <div className="card flex flex-col gap-3" style={{ padding: 16 }}>
-                  <strong style={{ fontSize: 13.5 }}>{t('clips.replizAccounts')}</strong>
-                  {replizAccounts.length === 0 ? (
-                    <div className="card-sub flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Youtube size={16} style={{ color: '#FF0033' }} />
+                      <strong style={{ fontSize: 13.5 }}>{t('clips.youtubeChannelLabel')}</strong>
+                    </div>
+                    {activeClip.status !== 'rendered' && (
+                      <span
+                        className={`badge ${
+                          activeClip.status === 'posted' ? 'badge-success' : 'badge-info'
+                        }`}
+                      >
+                        {activeClip.status === 'posted'
+                          ? t('clips.statusPosted')
+                          : t('clips.statusScheduled')}
+                      </span>
+                    )}
+                  </div>
+
+                  {activeClip.youtubeUrl && (
+                    <div className="card-sub flex items-center justify-between gap-2 flex-wrap">
+                      <div className="min-w-0 flex-1">
+                        <div className="mono truncate" style={{ fontSize: 12 }}>
+                          {activeClip.youtubeUrl}
+                        </div>
+                        {activeClip.status === 'scheduled' && activeClip.scheduledAt && (
+                          <div className="subtle" style={{ fontSize: 11 }}>
+                            {new Date(activeClip.scheduledAt).toLocaleString()}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm btn-pill"
+                          onClick={() => void studioApi.openYouTubeUrl(activeClip.youtubeUrl!)}
+                        >
+                          <ExternalLink size={12} />
+                          {t('clips.youtubeOpenUrlBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm btn-pill"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(activeClip.youtubeUrl!);
+                              pushToast(t('clips.youtubeUrlCopiedToast'), 'success');
+                            } catch {
+                              pushToast(activeClip.youtubeUrl!, 'info');
+                            }
+                          }}
+                        >
+                          <Copy size={12} />
+                          {t('clips.youtubeCopyUrlBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {youtubeAccounts.length === 0 ? (
+                    <div className="card-sub flex items-center justify-between gap-2 flex-wrap">
                       <span className="muted" style={{ fontSize: 12 }}>
-                        {t('clips.noReplizAccounts')}
+                        {t('clips.noYoutubeAccounts')}
                       </span>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm btn-pill"
+                        className="btn btn-primary btn-sm btn-pill"
                         onClick={() => {
                           setClipDrawerId(null);
-                          navigate('settings', 'repliz');
+                          navigate('settings', 'youtube');
                         }}
                       >
-                        {t('nav.settings')}
+                        <Youtube size={13} />
+                        {t('clips.connectYoutubeBtn')}
                       </button>
                     </div>
                   ) : (
-                    <div className="repliz-grid-2x2">
-                      {replizAccounts.map((acc) => {
-                        const on = activeClip.accounts.includes(acc.id);
-                        return (
-                          <label key={acc.id} className={`repliz-acc-card${on ? ' is-on' : ''}`}>
-                            <div className="min-w-0">
-                              <div className="font-semibold truncate" style={{ fontSize: 12.5 }}>
-                                {acc.name}
-                              </div>
-                              <div className="subtle truncate" style={{ fontSize: 11 }}>
-                                {acc.handle}
-                              </div>
-                            </div>
-                            <input
-                              type="checkbox"
-                              className="checkbox"
-                              checked={on}
-                              onChange={() => toggleClipAccount(activeClip.id, acc.id)}
-                            />
+                    <>
+                      <div className="field">
+                        <label className="field-label" htmlFor="cd-yt-channel">
+                          {t('clips.youtubeChannelLabel')}
+                        </label>
+                        <select
+                          id="cd-yt-channel"
+                          className="select"
+                          value={selectedAccountId}
+                          disabled={publishingClipId !== null}
+                          onChange={(e) => setSelectedAccountId(e.target.value)}
+                        >
+                          {youtubeAccounts.map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {acc.channelName}
+                              {acc.handle ? ` (${acc.handle})` : ''}
+                              {acc.isDefault ? ` · ${t('settings.youtubeDefaultBadge')}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="options-grid-2">
+                        <div className="field">
+                          <label className="field-label" htmlFor="cd-yt-vis">
+                            {t('clips.youtubeVisibilityLabel')}
                           </label>
-                        );
-                      })}
+                          <select
+                            id="cd-yt-vis"
+                            className="select"
+                            value={visibility}
+                            disabled={publishingClipId !== null}
+                            onChange={(e) => setVisibility(e.target.value as YouTubeVisibility)}
+                          >
+                            <option value="public">{t('clips.youtubeVisibilityPublic')}</option>
+                            <option value="unlisted">{t('clips.youtubeVisibilityUnlisted')}</option>
+                            <option value="private">{t('clips.youtubeVisibilityPrivate')}</option>
+                          </select>
+                        </div>
+
+                        <div className="field">
+                          <label className="field-label" htmlFor="cd-dt">
+                            {t('clips.scheduleDateTime')}
+                          </label>
+                          <input
+                            id="cd-dt"
+                            type="datetime-local"
+                            className="input mono"
+                            value={scheduleDt}
+                            disabled={publishingClipId !== null}
+                            onChange={(e) => setScheduleDt(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {isPublishingActive && (
+                    <div
+                      className={`youtube-progress-banner${
+                        isAuthPause || isActionPause ? ' is-attention' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-semibold" style={{ fontSize: 12.5 }}>
+                          {isAuthPause || isActionPause ? (
+                            <AlertTriangle size={15} />
+                          ) : (
+                            <Loader2 size={15} className="animate-spin" />
+                          )}
+                          <span>{t('clips.youtubeProgressTitle')}</span>
+                        </div>
+                        <span className="mono" style={{ fontSize: 11.5 }}>
+                          {Math.round(clipProgress?.percent ?? 5)}%
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, lineHeight: 1.45 }}>
+                        {isAuthPause
+                          ? t('clips.waitingUserAuth')
+                          : isActionPause
+                          ? t('clips.waitingUserAction')
+                          : clipProgress?.message || t('clips.youtubePublishingBtn')}
+                      </div>
+                      {(isAuthPause || isActionPause) && clipProgress?.message && (
+                        <div style={{ fontSize: 11.5, opacity: 0.9 }}>
+                          {clipProgress.message}
+                        </div>
+                      )}
+                      <div className="progress-track">
+                        <div
+                          className="progress-fill"
+                          style={{
+                            width: `${Math.max(4, Math.min(100, clipProgress?.percent ?? 5))}%`
+                          }}
+                        />
+                      </div>
                     </div>
                   )}
-                  {s3Ready && activeClip.outputPath ? (
-                    <div className="card-sub flex items-center gap-2" style={{ fontSize: 12 }}>
-                      <span className="badge badge-success shrink-0">
-                        <Cloud size={11} />
-                        {t('settings.s3ReadyBadge')}
-                      </span>
-                      <span className="muted">{t('clips.s3AutoUploadReady')}</span>
-                    </div>
-                  ) : (
-                    <div className="card-sub flex items-center justify-between gap-2" style={{ fontSize: 12 }}>
-                      <span className="muted">{t('clips.s3AutoUploadHint')}</span>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm btn-pill shrink-0"
-                        onClick={() => {
-                          setClipDrawerId(null);
-                          navigate('settings', 'repliz');
-                        }}
-                      >
-                        {t('calendar.configureS3Btn')}
-                      </button>
-                    </div>
-                  )}
-                  <div className="field">
-                    <label className="field-label" htmlFor="cd-media-url">
-                      {s3Ready && activeClip.outputPath
-                        ? t('clips.mediaUrlOptionalLabel')
-                        : t('clips.mediaUrlLabel')}
-                    </label>
-                    <input
-                      id="cd-media-url"
-                      className="input mono"
-                      placeholder={
-                        s3Ready && activeClip.outputPath
-                          ? t('clips.mediaUrlAutoPh')
-                          : t('clips.mediaUrlPh')
-                      }
-                      value={mediaUrlInput}
-                      onChange={(e) => setMediaUrlInput(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label className="field-label" htmlFor="cd-dt">
-                      {t('clips.scheduleDateTime')}
-                    </label>
-                    <input
-                      id="cd-dt"
-                      type="datetime-local"
-                      className="input mono"
-                      value={scheduleDt}
-                      onChange={(e) => setScheduleDt(e.target.value)}
-                    />
-                  </div>
                 </div>
               </div>
 
@@ -559,8 +708,14 @@ export function ClipsScreen() {
                   disabled={publishingClipId !== null}
                   onClick={() => void handlePublishClip('now')}
                 >
-                  <Send size={14} />
-                  {publishingClipId !== null ? t('clips.publishingBtn') : t('clips.postNow')}
+                  {publishingClipId !== null ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Send size={14} />
+                  )}
+                  {publishingClipId !== null
+                    ? t('clips.youtubePublishingBtn')
+                    : t('clips.postNow')}
                 </button>
                 <button
                   type="button"
@@ -568,8 +723,14 @@ export function ClipsScreen() {
                   disabled={publishingClipId !== null}
                   onClick={() => void handlePublishClip('schedule')}
                 >
-                  <Calendar size={14} />
-                  {publishingClipId !== null ? t('clips.publishingBtn') : t('clips.scheduleBtn')}
+                  {publishingClipId !== null ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Calendar size={14} />
+                  )}
+                  {publishingClipId !== null
+                    ? t('clips.youtubePublishingBtn')
+                    : t('clips.scheduleBtn')}
                 </button>
               </div>
             </Dialog.Content>

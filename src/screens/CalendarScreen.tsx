@@ -1,6 +1,19 @@
 import { useState } from 'react';
-import { Calendar as CalendarIcon, Check, Cloud, Flame } from 'lucide-react';
+import {
+  AlertTriangle,
+  Calendar as CalendarIcon,
+  ExternalLink,
+  Flame,
+  Loader2,
+  Youtube
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import {
+  formatLocalDateTimeInput,
+  resolveDayScheduleDate,
+  resolveTomorrowScheduleDate,
+  validateYouTubePublishPreconditions
+} from '@/lib/format';
 import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 
@@ -8,12 +21,19 @@ export function CalendarScreen() {
   const { t } = useTranslation();
   const lang = useStudioStore((s) => s.lang);
   const clips = useStudioStore((s) => s.clips);
-  const replizAccounts = useStudioStore((s) => s.replizAccounts);
-  const runtime = useStudioStore((s) => s.runtime);
+  const youtubeAccounts = useStudioStore((s) => s.youtubeAccounts);
+  const youtubeUploadProgress = useStudioStore((s) => s.youtubeUploadProgress);
+  const youtubeDefaultPublishTime = useStudioStore((s) => s.youtubeDefaultPublishTime);
+  const youtubeDefaultVisibility = useStudioStore((s) => s.youtubeDefaultVisibility);
+  const calendarTargetAccountId = useStudioStore((s) => s.calendarTargetAccountId);
   const view = useStudioStore((s) => s.calendarView);
   const posts = useStudioStore((s) => s.calendarPosts);
   const setCalendarView = useStudioStore((s) => s.setCalendarView);
-  const scheduleClipToDay = useStudioStore((s) => s.scheduleClipToDay);
+  const setCalendarTargetAccountId = useStudioStore((s) => s.setCalendarTargetAccountId);
+  const setYouTubePublishDefaults = useStudioStore((s) => s.setYouTubePublishDefaults);
+  const setYouTubeUploadProgress = useStudioStore((s) => s.setYouTubeUploadProgress);
+  const recordClipYouTubePublish = useStudioStore((s) => s.recordClipYouTubePublish);
+  const setClipDrawerId = useStudioStore((s) => s.setClipDrawerId);
   const navigate = useStudioStore((s) => s.navigate);
   const pushToast = useStudioStore((s) => s.pushToast);
 
@@ -21,9 +41,11 @@ export function CalendarScreen() {
   const [dragOverDay, setDragOverDay] = useState<number | null>(null);
   const [schedulingClipId, setSchedulingClipId] = useState<string | null>(null);
 
-  const s3Ready = Boolean(
-    runtime.hasS3Credentials && runtime.s3EndpointUrl.trim() && runtime.s3Bucket.trim()
-  );
+  const defaultAccount = youtubeAccounts.find((a) => a.isDefault) ?? youtubeAccounts[0];
+  const effectiveAccountId = youtubeAccounts.some((a) => a.id === calendarTargetAccountId)
+    ? calendarTargetAccountId
+    : defaultAccount?.id ?? '';
+  const targetAccount = youtubeAccounts.find((a) => a.id === effectiveAccountId) ?? null;
 
   const now = new Date();
   const todayDay = now.getDate();
@@ -44,58 +66,104 @@ export function CalendarScreen() {
   const weekStart = Math.max(0, Math.min(daysInMonth - 7, todayDay - ((now.getDay() + 6) % 7) - 1));
   const visibleCells = view === 'week' ? cells.slice(weekStart, weekStart + 7) : cells;
   const leadingBlanks = view === 'month' ? firstDayOffset : 0;
-  const tomorrowDay = Math.min(daysInMonth, todayDay + 1);
 
-  async function handleScheduleClip(clipId: string, day: number, time: string) {
+  const activeProgress =
+    schedulingClipId && youtubeUploadProgress?.clipId === schedulingClipId
+      ? youtubeUploadProgress
+      : null;
+  const isAuthPause = activeProgress?.stage === 'waiting_user_auth';
+  const isActionPause = activeProgress?.stage === 'waiting_user_action';
+
+  async function scheduleClipForDate(clipId: string, targetDate: Date) {
     if (schedulingClipId !== null) return;
     const clip = clips.find((c) => c.id === clipId);
     if (!clip) return;
 
-    const targetAccountIds =
-      clip.accounts.length > 0
-        ? clip.accounts
-        : replizAccounts.filter((a) => a.connected).map((a) => a.id);
-    const effectiveAccountIds =
-      targetAccountIds.length > 0 ? targetAccountIds : replizAccounts.map((a) => a.id);
+    const check = validateYouTubePublishPreconditions({
+      hasAccounts: youtubeAccounts.length > 0,
+      targetAccountId: effectiveAccountId,
+      mode: 'schedule',
+      scheduleDate: targetDate,
+      hasOutputFile: Boolean(clip.outputPath && clip.outputPath.trim())
+    });
 
-    if (studioApi.isTauriRuntime() && effectiveAccountIds.length > 0 && s3Ready && clip.outputPath) {
-      setSchedulingClipId(clipId);
-      pushToast(t('calendar.uploadingAndSchedulingToast', { title: clip.title }), 'info');
-      try {
-        const [hh, mm] = time.split(':').map((n) => Number(n) || 0);
-        const targetDate = new Date(now.getFullYear(), now.getMonth(), day, hh, mm, 0, 0);
-        const res = await studioApi.scheduleReplizPost({
-          accountIds: effectiveAccountIds,
-          title: clip.title,
-          description: clip.socialDesc,
-          localFilePath: clip.outputPath,
-          scheduleIso: targetDate.toISOString()
-        });
-        const ok = res.filter((r) => r.success).length;
-        if (ok === 0) {
-          const firstErr = res.find((r) => !r.success)?.message || 'Repliz schedule failed';
-          pushToast(firstErr, 'danger');
-          return;
-        }
-        const primaryAcc = replizAccounts.find((a) => a.id === effectiveAccountIds[0]);
-        scheduleClipToDay(clipId, day, time, primaryAcc?.platform, primaryAcc?.color);
-        pushToast(
-          t('calendar.replizScheduledToast', { day, time, ok, total: res.length }),
-          'success'
-        );
-      } catch (err) {
-        pushToast(String(err), 'danger');
-      } finally {
-        setSchedulingClipId(null);
+    if (!check.ok) {
+      if (check.reason === 'no_account') {
+        pushToast(t('calendar.connectRequiredHint'), 'info');
+        return;
       }
+      if (check.reason === 'no_output_file') {
+        pushToast(t('clips.noOutputFiles'), 'danger');
+        return;
+      }
+      pushToast(t('calendar.pastDateToast'), 'danger');
       return;
     }
 
-    scheduleClipToDay(clipId, day, time);
-    if (studioApi.isTauriRuntime() && effectiveAccountIds.length > 0 && !s3Ready) {
-      pushToast(t('calendar.localOnlyHintToast', { day, time }), 'info');
-    } else {
-      pushToast(t('calendar.scheduledToast', { day, time }), 'success');
+    if (!studioApi.isTauriRuntime()) {
+      pushToast(t('common.desktopRequired'), 'info');
+      return;
+    }
+
+    const scheduleStr = formatLocalDateTimeInput(targetDate);
+    const timeStr = `${String(targetDate.getHours()).padStart(2, '0')}:${String(
+      targetDate.getMinutes()
+    ).padStart(2, '0')}`;
+    const channelLabel = targetAccount?.channelName || 'YouTube';
+
+    setSchedulingClipId(clipId);
+    setYouTubeUploadProgress({
+      clipId,
+      stage: 'starting',
+      percent: 5,
+      message: t('calendar.uploadingAndSchedulingToast', {
+        title: clip.title,
+        channel: channelLabel
+      })
+    });
+    pushToast(
+      t('calendar.uploadingAndSchedulingToast', {
+        title: clip.title,
+        channel: channelLabel
+      }),
+      'info'
+    );
+
+    try {
+      const res = await studioApi.uploadClipToYouTube({
+        accountId: effectiveAccountId,
+        localFilePath: clip.outputPath!,
+        title: clip.title,
+        description: clip.socialDesc,
+        mode: 'schedule',
+        visibility: youtubeDefaultVisibility,
+        scheduleAt: scheduleStr,
+        clipDir: clip.clipDir,
+        clipId: clip.id
+      });
+      recordClipYouTubePublish(clip.id, res);
+      const effectiveDt = res.scheduledAt ? new Date(res.scheduledAt) : targetDate;
+      const effectiveDay = Number.isNaN(effectiveDt.getTime())
+        ? targetDate.getDate()
+        : effectiveDt.getDate();
+      const effectiveTime = Number.isNaN(effectiveDt.getTime())
+        ? timeStr
+        : `${String(effectiveDt.getHours()).padStart(2, '0')}:${String(
+            effectiveDt.getMinutes()
+          ).padStart(2, '0')}`;
+      pushToast(
+        t('calendar.scheduledToast', {
+          title: clip.title,
+          day: effectiveDay,
+          time: effectiveTime
+        }),
+        'success'
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'danger');
+    } finally {
+      setSchedulingClipId(null);
+      setYouTubeUploadProgress(null);
     }
   }
 
@@ -143,9 +211,18 @@ export function CalendarScreen() {
                   type="button"
                   className="btn btn-secondary btn-sm btn-pill"
                   disabled={schedulingClipId !== null}
-                  onClick={() => void handleScheduleClip(c.id, tomorrowDay, '19:00')}
+                  onClick={() =>
+                    void scheduleClipForDate(
+                      c.id,
+                      resolveTomorrowScheduleDate(new Date(), youtubeDefaultPublishTime)
+                    )
+                  }
                 >
-                  <CalendarIcon size={13} />
+                  {schedulingClipId === c.id ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <CalendarIcon size={13} />
+                  )}
                   {schedulingClipId === c.id ? t('calendar.schedulingBtn') : t('calendar.scheduleTomorrow')}
                 </button>
               </div>
@@ -165,33 +242,58 @@ export function CalendarScreen() {
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            {replizAccounts.length > 0 ? (
-              <span className="badge badge-success">
-                <Check size={12} />
-                {t('calendar.replizConnected')} ({replizAccounts.length})
-              </span>
+            {youtubeAccounts.length > 0 ? (
+              <>
+                <label className="youtube-inline-control">
+                  <span className="subtle" style={{ fontSize: 11.5 }}>
+                    {t('calendar.targetChannelLabel')}
+                  </span>
+                  <select
+                    className="select select-sm"
+                    style={{ width: 'auto', minWidth: 165, maxWidth: 230, borderRadius: 999 }}
+                    value={effectiveAccountId}
+                    disabled={schedulingClipId !== null}
+                    onChange={(e) => setCalendarTargetAccountId(e.target.value)}
+                  >
+                    {youtubeAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.channelName}
+                        {acc.isDefault ? ` (${t('settings.youtubeDefaultBadge')})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="youtube-inline-control">
+                  <span className="subtle" style={{ fontSize: 11.5 }}>
+                    {t('calendar.defaultTimeLabel')}
+                  </span>
+                  <input
+                    type="time"
+                    className="input input-sm mono"
+                    style={{ width: 106, borderRadius: 999 }}
+                    value={youtubeDefaultPublishTime}
+                    disabled={schedulingClipId !== null}
+                    onChange={(e) => {
+                      const nextTime = e.target.value;
+                      if (!/^\d{2}:\d{2}$/.test(nextTime)) return;
+                      setYouTubePublishDefaults(nextTime, youtubeDefaultVisibility);
+                      void studioApi
+                        .patchConfig({ youtube_default_publish_time: nextTime })
+                        .catch((err) =>
+                          pushToast(err instanceof Error ? err.message : String(err), 'danger')
+                        );
+                    }}
+                  />
+                </label>
+              </>
             ) : (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm btn-pill"
-                onClick={() => navigate('settings', 'repliz')}
+                className="btn btn-primary btn-sm btn-pill"
+                onClick={() => navigate('settings', 'youtube')}
               >
-                {t('calendar.connectRepliz')}
-              </button>
-            )}
-            {s3Ready ? (
-              <span className="badge badge-accent">
-                <Cloud size={12} />
-                {t('calendar.s3ReadyBadge')}
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm btn-pill"
-                onClick={() => navigate('settings', 'repliz')}
-              >
-                <Cloud size={12} />
-                {t('calendar.configureS3Btn')}
+                <Youtube size={13} />
+                {t('calendar.connectYoutube')}
               </button>
             )}
             <div className="segmented">
@@ -212,6 +314,61 @@ export function CalendarScreen() {
             </div>
           </div>
         </div>
+
+        {youtubeAccounts.length === 0 && (
+          <div className="card-sub flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 muted" style={{ fontSize: 12.5 }}>
+              <Youtube size={15} style={{ color: '#FF0033' }} />
+              <span>{t('calendar.connectRequiredHint')}</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-pill shrink-0"
+              onClick={() => navigate('settings', 'youtube')}
+            >
+              {t('calendar.connectYoutube')}
+            </button>
+          </div>
+        )}
+
+        {schedulingClipId !== null && (
+          <div
+            className={`youtube-progress-banner${
+              isAuthPause || isActionPause ? ' is-attention' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold" style={{ fontSize: 12.5 }}>
+                {isAuthPause || isActionPause ? (
+                  <AlertTriangle size={15} />
+                ) : (
+                  <Loader2 size={15} className="animate-spin" />
+                )}
+                <span>
+                  {isAuthPause
+                    ? t('calendar.waitingUserAuth')
+                    : isActionPause
+                    ? t('calendar.waitingUserAction')
+                    : activeProgress?.message || t('calendar.schedulingBtn')}
+                </span>
+              </div>
+              <span className="mono" style={{ fontSize: 11.5 }}>
+                {Math.round(activeProgress?.percent ?? 5)}%
+              </span>
+            </div>
+            {(isAuthPause || isActionPause) && activeProgress?.message && (
+              <div style={{ fontSize: 11.5, opacity: 0.9 }}>
+                {activeProgress.message}
+              </div>
+            )}
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ width: `${Math.max(4, Math.min(100, activeProgress?.percent ?? 5))}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         <div className="calendar-month-grid">
           {days.map((d) => (
@@ -239,7 +396,10 @@ export function CalendarScreen() {
                   if (draggedId) {
                     const droppedClipId = draggedId;
                     setDraggedId(null);
-                    void handleScheduleClip(droppedClipId, day, '19:30');
+                    void scheduleClipForDate(
+                      droppedClipId,
+                      resolveDayScheduleDate(new Date(), day, youtubeDefaultPublishTime)
+                    );
                   }
                 }}
               >
@@ -255,17 +415,42 @@ export function CalendarScreen() {
                 {dayPosts.map((p) => (
                   <div
                     key={p.id}
-                    className="cal-post-chip"
+                    className="cal-post-chip flex items-center justify-between gap-1 cursor-pointer"
                     style={{
                       background: `${p.color}22`,
                       color: 'var(--text)',
                       borderLeft: `3px solid ${p.color}`
                     }}
+                    title={p.channelName ? `${p.time} · ${p.title} (${p.channelName})` : `${p.time} · ${p.title}`}
+                    onClick={() => {
+                      if (p.clipId) {
+                        setClipDrawerId(p.clipId);
+                        navigate('clips');
+                      } else if (p.youtubeUrl) {
+                        void studioApi.openYouTubeUrl(p.youtubeUrl);
+                      }
+                    }}
                   >
-                    <span className="mono" style={{ fontSize: 10 }}>
-                      {p.time}
-                    </span>{' '}
-                    {p.title}
+                    <span className="truncate">
+                      <span className="mono" style={{ fontSize: 10 }}>
+                        {p.time}
+                      </span>{' '}
+                      {p.title}
+                    </span>
+                    {p.youtubeUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        style={{ height: 16, width: 16, padding: 0, flexShrink: 0 }}
+                        aria-label={t('clips.youtubeOpenUrlBtn')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void studioApi.openYouTubeUrl(p.youtubeUrl!);
+                        }}
+                      >
+                        <ExternalLink size={10} />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
