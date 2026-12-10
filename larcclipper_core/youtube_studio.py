@@ -36,6 +36,56 @@ _YPP_KEYWORDS = (
     "self-certification",
     "sertifikasi mandiri",
 )
+_CREATE_BUTTON_SELECTORS = (
+    "#create-icon",
+    "ytcp-button#create-icon",
+    'button[aria-label*="Create" i]',
+    'button[aria-label*="Buat" i]',
+    'ytcp-button[aria-label*="Create" i]',
+)
+_UPLOAD_MENU_SELECTORS = (
+    "#text-item-0",
+    "tp-yt-paper-item#text-item-0",
+    'tp-yt-paper-item:has-text("Upload videos")',
+    'tp-yt-paper-item:has-text("Upload video")',
+    '[role="menuitem"]:has-text("Upload videos")',
+    '[role="menuitem"]:has-text("Upload video")',
+)
+_TITLE_TEXTBOX_SELECTORS = (
+    "#title-textarea #textbox",
+    "ytcp-social-suggestions-textbox#title-textarea #textbox",
+    '[aria-label*="Add a title" i]',
+    '[aria-label*="Tambahkan judul" i]',
+)
+_TIME_INPUT_SELECTORS = (
+    "#time-of-day-trigger input",
+    "ytcp-time-of-day-picker input",
+    'input[aria-label*="Time" i]',
+    'input[aria-label*="Waktu" i]',
+)
+_SHARE_DIALOG_CLOSE_SELECTORS = (
+    "ytcp-video-share-dialog #close-button",
+    "ytcp-uploads-still-processing-dialog #close-button",
+)
+_SHARE_DIALOG_READY_SELECTORS = (
+    "ytcp-video-share-dialog",
+    "ytcp-video-share-dialog #close-button",
+    "ytcp-uploads-still-processing-dialog",
+    "ytcp-uploads-still-processing-dialog #close-button",
+)
+_SCOPED_VIDEO_URL_SELECTORS = (
+    'ytcp-video-share-dialog a[href*="youtu.be/"]',
+    'ytcp-video-share-dialog a[href*="youtube.com/shorts/"]',
+    'ytcp-video-share-dialog a[href*="youtube.com/watch"]',
+    "ytcp-video-share-dialog #share-url",
+    "ytcp-video-share-dialog a",
+    "#share-url",
+)
+_UNSCOPED_VIDEO_URL_SELECTORS = (
+    'a[href*="youtu.be/"]',
+    'a[href*="youtube.com/shorts/"]',
+    'a[href*="youtube.com/watch"]',
+)
 
 ProgressCallback = Callable[[Dict[str, Any]], None]
 LogCallback = Callable[[str], None]
@@ -525,6 +575,33 @@ def _wait_for_studio_after_auth(
         time.sleep(poll_interval)
 
 
+def _wait_for_upload_trigger_ready(page: Any, poll_interval: float) -> Optional[Any]:
+    """Wait up to 15s for Polymer Create button or file input after domcontentloaded."""
+    deadline = time.monotonic() + 15.0
+    wait_step = min(0.25, poll_interval)
+    while True:
+        if _first_visible(page, ('input[type="file"]',)) is not None:
+            return None
+        create_btn = _first_visible(page, _CREATE_BUTTON_SELECTORS)
+        if create_btn is not None:
+            return create_btn
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(wait_step)
+
+
+def _wait_for_file_input(page: Any, *, timeout_sec: float, poll_interval: float) -> Optional[Any]:
+    deadline = time.monotonic() + timeout_sec
+    wait_step = min(0.25, poll_interval)
+    while True:
+        loc = page.locator('input[type="file"]').first
+        if loc.count() > 0:
+            return loc
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(wait_step)
+
+
 def _open_upload_and_attach(
     page: Any,
     *,
@@ -534,74 +611,38 @@ def _open_upload_and_attach(
     emit_progress: Callable[[str, float, str], None],
 ) -> None:
     emit_progress("opening_upload", 15.0, "Opening YouTube Studio upload dialog...")
-    if _first_visible(page, ('input[type="file"]',)) is None:
-        create_clicked = _click_first_visible(
-            page,
-            (
-                "#create-icon",
-                "ytcp-button#create-icon",
-                'button[aria-label*="Create" i]',
-                'button[aria-label*="Buat" i]',
-                'ytcp-button[aria-label*="Create" i]',
-            ),
-        )
-        if create_clicked:
-            menu_deadline = time.monotonic() + 5.0
-            while time.monotonic() < menu_deadline:
-                if _click_first_visible(
-                    page,
-                    (
-                        "#text-item-0",
-                        "tp-yt-paper-item#text-item-0",
-                        'tp-yt-paper-item:has-text("Upload videos")',
-                        'tp-yt-paper-item:has-text("Upload video")',
-                        '[role="menuitem"]:has-text("Upload videos")',
-                        '[role="menuitem"]:has-text("Upload video")',
-                    ),
-                ):
-                    break
-                time.sleep(min(0.1, poll_interval))
+    create_btn = _wait_for_upload_trigger_ready(page, poll_interval)
+    if _first_visible(page, ('input[type="file"]',)) is None and create_btn is not None:
+        create_btn.click()
+        menu_deadline = time.monotonic() + 5.0
+        while time.monotonic() < menu_deadline:
+            if _click_first_visible(page, _UPLOAD_MENU_SELECTORS):
+                break
+            time.sleep(min(0.1, poll_interval))
 
-    file_input = None
-    attach_deadline = time.monotonic() + 5.0
-    while time.monotonic() <= attach_deadline:
-        loc = page.locator('input[type="file"]').first
-        if loc.count() > 0:
-            file_input = loc
-            break
-        time.sleep(min(0.1, poll_interval))
-
+    file_input = _wait_for_file_input(page, timeout_sec=5.0, poll_interval=poll_interval)
     if file_input is None:
         fallback_url = f"{YOUTUBE_STUDIO_URL}/channel/{channel_id}/videos/upload?d=ud"
         page.goto(fallback_url, wait_until="domcontentloaded", timeout=30_000)
-        loc = page.locator('input[type="file"]').first
-        if loc.count() == 0:
+        file_input = _wait_for_file_input(page, timeout_sec=15.0, poll_interval=poll_interval)
+        if file_input is None:
             raise RuntimeError("Could not locate YouTube Studio file upload input.")
-        file_input = loc
 
     emit_progress("uploading_file", 25.0, f"Attaching video {video_path.name}...")
     file_input.set_input_files(str(video_path))
 
     details_deadline = time.monotonic() + 15.0
-    while time.monotonic() <= details_deadline:
-        if _first_visible(
-            page,
-            ("#title-textarea #textbox", "#next-button", "ytcp-uploads-dialog"),
-        ):
+    wait_step = min(0.25, poll_interval)
+    while True:
+        if _first_visible(page, _TITLE_TEXTBOX_SELECTORS) is not None:
             return
-        time.sleep(min(0.1, poll_interval))
+        if time.monotonic() >= details_deadline:
+            raise RuntimeError("Timed out waiting for YouTube Studio upload details form to mount.")
+        time.sleep(wait_step)
 
 
 def _fill_upload_details(page: Any, title: str, description: str) -> None:
-    title_loc = _first_visible(
-        page,
-        (
-            "#title-textarea #textbox",
-            "ytcp-social-suggestions-textbox#title-textarea #textbox",
-            '[aria-label*="Add a title" i]',
-            '[aria-label*="Tambahkan judul" i]',
-        ),
-    )
+    title_loc = _first_visible(page, _TITLE_TEXTBOX_SELECTORS)
     if title_loc is None:
         raise RuntimeError("Could not locate YouTube Studio title input.")
     title_loc.click()
@@ -685,7 +726,20 @@ def _advance_to_visibility(
 
         if _is_visibility_step_visible(page):
             return
+        prev_step_text = _read_step_context_text(page)
         next_btn.click()
+
+        transition_deadline = time.monotonic() + min(1.0, max(0.05, poll_interval))
+        while time.monotonic() < transition_deadline:
+            if _is_visibility_step_visible(page):
+                return
+            cur_btn = _first_visible(page, ("#next-button", "ytcp-button#next-button"))
+            if cur_btn is not None and _is_locator_disabled(cur_btn):
+                break
+            if _read_step_context_text(page) != prev_step_text:
+                break
+            time.sleep(min(0.05, poll_interval))
+        time.sleep(min(0.4, max(0.05, poll_interval)))
 
     if not _is_visibility_step_visible(page):
         raise RuntimeError("Could not reach the YouTube Studio Visibility step.")
@@ -769,40 +823,27 @@ def _apply_visibility_or_schedule(
     date_input.fill(schedule_info["date_us"])
     date_input.press("Enter")
 
-    time_input = _first_visible(
-        page,
-        (
-            "#time-of-day-trigger input",
-            "ytcp-time-of-day-picker input",
-            'input[aria-label*="Time" i]',
-            'input[aria-label*="Waktu" i]',
-        ),
+    time_option_selectors = (
+        f'tp-yt-paper-item:has-text("{schedule_info["time_12h"]}")',
+        f'tp-yt-paper-item:has-text("{schedule_info["time_24h"]}")',
     )
+    time_input = _first_visible(page, _TIME_INPUT_SELECTORS)
     if time_input is None:
         _click_first_visible(page, ("#time-of-day-trigger",))
-        time_input = _first_visible(
-            page,
-            (
-                "#time-of-day-trigger input",
-                "ytcp-time-of-day-picker input",
-                'input[aria-label*="Time" i]',
-                'input[aria-label*="Waktu" i]',
-            ),
-        )
+        time_input = _first_visible(page, _TIME_INPUT_SELECTORS)
+
     if time_input is None:
-        raise RuntimeError("Could not locate YouTube Studio schedule time input.")
+        if not _click_first_visible(page, time_option_selectors):
+            raise RuntimeError("Could not locate YouTube Studio schedule time input.")
+        return
+
     time_input.click()
     try:
         time_input.fill(schedule_info["time_12h"])
-        time_input.press("Enter")
+        if not _click_first_visible(page, time_option_selectors):
+            time_input.press("Enter")
     except Exception:
-        if not _click_first_visible(
-            page,
-            (
-                f'tp-yt-paper-item:has-text("{schedule_info["time_12h"]}")',
-                f'tp-yt-paper-item:has-text("{schedule_info["time_24h"]}")',
-            ),
-        ):
+        if not _click_first_visible(page, time_option_selectors):
             raise
 
 
@@ -841,18 +882,16 @@ def _wait_for_upload_transfer(
         time.sleep(poll_interval)
 
 
-def _collect_video_url_candidates(page: Any) -> List[str]:
+def _collect_video_url_candidates(
+    page: Any, *, include_unscoped: bool = False
+) -> List[str]:
+    selectors: Sequence[str] = (
+        (*_SCOPED_VIDEO_URL_SELECTORS, *_UNSCOPED_VIDEO_URL_SELECTORS)
+        if include_unscoped
+        else _SCOPED_VIDEO_URL_SELECTORS
+    )
     candidates: List[str] = []
-    for selector in (
-        'ytcp-video-share-dialog a[href*="youtu.be/"]',
-        'ytcp-video-share-dialog a[href*="youtube.com/shorts/"]',
-        'ytcp-video-share-dialog a[href*="youtube.com/watch"]',
-        "#share-url",
-        "ytcp-video-share-dialog a",
-        'a[href*="youtu.be/"]',
-        'a[href*="youtube.com/shorts/"]',
-        'a[href*="youtube.com/watch"]',
-    ):
+    for selector in selectors:
         try:
             loc = page.locator(selector).first
             if loc.count() == 0:
@@ -881,19 +920,26 @@ def _publish_and_capture_url(page: Any, *, poll_interval: float) -> str:
 
     captured_url = ""
     deadline = time.monotonic() + 15.0
+    wait_step = min(0.25, poll_interval)
     while True:
-        captured_url = extract_youtube_video_url(_collect_video_url_candidates(page))
-        if captured_url:
-            break
-        if _first_visible(page, ("ytcp-video-share-dialog #close-button",)):
-            captured_url = extract_youtube_video_url(_collect_video_url_candidates(page))
-            if captured_url or time.monotonic() >= deadline:
-                break
-        if time.monotonic() >= deadline:
-            break
-        time.sleep(min(0.25, poll_interval))
+        share_dialog_open = _first_visible(page, _SHARE_DIALOG_READY_SELECTORS) is not None
+        done_still_visible = _first_visible(page, ("#done-button", "ytcp-button#done-button")) is not None
 
-    _click_first_visible(page, ("ytcp-video-share-dialog #close-button", "#close-button"))
+        if share_dialog_open or not done_still_visible:
+            captured_url = extract_youtube_video_url(
+                _collect_video_url_candidates(page, include_unscoped=True)
+            )
+            if captured_url or share_dialog_open:
+                break
+
+        if time.monotonic() >= deadline:
+            captured_url = extract_youtube_video_url(
+                _collect_video_url_candidates(page, include_unscoped=not done_still_visible)
+            )
+            break
+        time.sleep(wait_step)
+
+    _click_first_visible(page, _SHARE_DIALOG_CLOSE_SELECTORS)
     return captured_url
 
 
@@ -925,6 +971,12 @@ def upload_clip_to_youtube(
     profile_dir_str = str(account.get("profileDir") or "").strip()
     if not profile_dir_str:
         raise ValueError(f"YouTube account {account_id} is missing profileDir.")
+    profile_dir = Path(profile_dir_str)
+    profiles_root = youtube_profiles.get_youtube_profiles_dir()
+    if not _is_within_root(profile_dir, profiles_root):
+        raise PermissionError(
+            "Access denied: profileDir resolves outside configured youtube_profiles directory."
+        )
     channel_id = str(account.get("channelId") or "").strip()
     if not channel_id:
         raise ValueError(f"YouTube account {account_id} is missing channelId.")
@@ -985,7 +1037,6 @@ def upload_clip_to_youtube(
         if on_log:
             on_log(str(msg))
 
-    profile_dir = Path(profile_dir_str)
     emit_progress("launching", 5.0, f"Launching {resolved_channel} for YouTube Studio...")
     log(f"Launching {resolved_channel} for channel {channel_id}...")
 

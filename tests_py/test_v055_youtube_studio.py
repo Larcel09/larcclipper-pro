@@ -78,6 +78,15 @@ class _FakeStudioPage:
         simulate_ypp_pause_polls: int = 0,
         ypp_stays_blocked: bool = False,
         simulate_transfer_polls: int = 0,
+        delay_create_polls: int = 0,
+        delay_title_polls: int = 0,
+        delay_fallback_file_polls: int = 0,
+        no_create_icon: bool = False,
+        delay_step_transition_polls: int = 0,
+        delay_done_completion_polls: int = 0,
+        presave_sidepanel_url: str = "",
+        has_bare_close_button: bool = False,
+        listbox_only_time_picker: bool = False,
         published_url: str = "",
         studio_target_url: str = "https://studio.youtube.com/channel/UClive01",
     ) -> None:
@@ -89,12 +98,27 @@ class _FakeStudioPage:
         self._auth_stays_blocked = bool(auth_stays_blocked)
         self._ypp_polls_left = int(simulate_ypp_pause_polls)
         self._ypp_stays_blocked = bool(ypp_stays_blocked)
+        self._ypp_wait_entered = False
         self._transfer_polls_left = int(simulate_transfer_polls)
+        self._delay_create_polls = int(delay_create_polls)
+        self._delay_title_polls = int(delay_title_polls)
+        self._delay_fallback_file_polls = int(delay_fallback_file_polls)
+        self._no_create_icon = bool(no_create_icon)
+        self._delay_step_transition_polls = int(delay_step_transition_polls)
+        self._step_transition_left = 0
+        self._pending_step = ""
+        self._delay_done_completion_polls = int(delay_done_completion_polls)
+        self._done_pending_left = 0
+        self._done_clicked = False
+        self._presave_sidepanel_url = presave_sidepanel_url
+        self._has_bare_close_button = bool(has_bare_close_button)
+        self._listbox_only_time_picker = bool(listbox_only_time_picker)
         self._published_url = published_url
 
         self.step = "dashboard"
         self.menu_open = False
         self.upload_dialog_open = False
+        self.time_picker_open = False
         self.uploaded_files: List[str] = []
         self.title_value = ""
         self.desc_value = ""
@@ -119,6 +143,10 @@ class _FakeStudioPage:
 
     def goto(self, url: str, wait_until: str = "domcontentloaded", timeout: float = 30000) -> None:
         self._factory.visited_urls.append(url)
+        if "/videos/upload" in url:
+            self._url = url
+            self.upload_dialog_open = True
+            return
         if self._auth_stays_blocked or self._auth_polls_left > 0:
             self._url = "https://accounts.google.com/v3/signin/identifier"
         elif self._url.startswith("https://accounts.google.com"):
@@ -143,35 +171,72 @@ class _FakeStudioPage:
     def wait_for_timeout(self, ms: float) -> None:
         pass
 
-    def _is_ypp_blocked(self) -> bool:
+    def _is_ypp_blocked(self, *, consume: bool = False) -> bool:
         if self.step != "ypp_ad_suitability":
             return False
         if self._ypp_stays_blocked:
             return True
         if self._ypp_polls_left > 0:
-            self._ypp_polls_left -= 1
+            if consume and self._ypp_wait_entered:
+                self._ypp_polls_left -= 1
             return True
         return False
 
     def _count(self, selector: str) -> int:
         return 1 if self._is_visible(selector) else 0
 
+    def _advance_pending_step_if_ready(self) -> None:
+        if self._pending_step:
+            if self._step_transition_left > 0:
+                self._step_transition_left -= 1
+            else:
+                self.step = self._pending_step
+                self._pending_step = ""
+
     def _is_visible(self, selector: str) -> bool:
         s = selector
+        self._advance_pending_step_if_ready()
+
         if s in ("#create-icon", "ytcp-button#create-icon"):
-            return self.step == "dashboard" and not self.upload_dialog_open
+            if self._no_create_icon or self.step != "dashboard" or self.upload_dialog_open:
+                return False
+            if s == "#create-icon" and self._delay_create_polls > 0:
+                self._delay_create_polls -= 1
+                return False
+            return self._delay_create_polls <= 0
         if s in ("#text-item-0", "tp-yt-paper-item#text-item-0"):
             return self.menu_open and not self.upload_dialog_open
         if 'input[type="file"]' in s:
-            return self.upload_dialog_open and not self.uploaded_files
+            if not self.upload_dialog_open or self.uploaded_files:
+                return False
+            if self._delay_fallback_file_polls > 0:
+                self._delay_fallback_file_polls -= 1
+                return False
+            return True
         if "#title-textarea" in s:
-            return self.step == "details"
+            if self.step != "details":
+                return False
+            if s == "#title-textarea #textbox" and self._delay_title_polls > 0:
+                self._delay_title_polls -= 1
+                return False
+            return self._delay_title_polls <= 0
         if "#description-textarea" in s:
-            return self.step == "details"
+            return self.step == "details" and self._delay_title_polls <= 0
         if "VIDEO_MADE_FOR_KIDS_NOT_MFK" in s:
             return self.step == "details"
         if s == "#next-button":
             return self.step in ("details", "ypp_ad_suitability", "checks")
+        if s == "#close-button":
+            return self._has_bare_close_button and self.upload_dialog_open
+        if s in (
+            "ytcp-video-share-dialog",
+            "ytcp-video-share-dialog #close-button",
+            "ytcp-uploads-still-processing-dialog",
+            "ytcp-uploads-still-processing-dialog #close-button",
+        ):
+            if "still-processing" in s:
+                return False
+            return self.published and bool(self._published_url)
         if any(tok in s for tok in ("step-badge", "dialog-title", "ytcp-uploads-dialog", "h1")):
             return self.upload_dialog_open
         if s in ("#privacy-radios", 'tp-yt-paper-radio-button[name="PUBLIC"]', '[name="PUBLIC"]'):
@@ -186,20 +251,42 @@ class _FakeStudioPage:
             return self.step == "visibility"
         if any(tok in s for tok in ("datepicker", "ytcp-date-picker", "Date")):
             return self.step == "visibility" and (self.schedule_expanded or self.schedule_selected)
-        if any(tok in s for tok in ("time-of-day", "ytcp-time-of-day", "Time")):
+        if s == "#time-of-day-trigger":
             return self.step == "visibility" and (self.schedule_expanded or self.schedule_selected)
-        if s == "#done-button":
-            return self.step == "visibility" and not self.published
+        if s.startswith("tp-yt-paper-item:has-text("):
+            return (
+                self.step == "visibility"
+                and (self.schedule_expanded or self.schedule_selected)
+                and self.time_picker_open
+            )
+        if any(tok in s for tok in ("time-of-day", "ytcp-time-of-day", "Time")):
+            if self._listbox_only_time_picker:
+                return False
+            return self.step == "visibility" and (self.schedule_expanded or self.schedule_selected)
+        if s in ("#done-button", "ytcp-button#done-button"):
+            if self.step != "visibility":
+                return False
+            if self._done_clicked and not self.published:
+                if s == "#done-button" and self._done_pending_left > 0:
+                    self._done_pending_left -= 1
+                    return True
+                self.published = True
+                return False
+            return not self.published
         if "progress-label" in s or "ytcp-video-upload-progress" in s:
             return self.upload_dialog_open
-        if any(tok in s for tok in ("youtu.be/", "youtube.com/shorts/", "youtube.com/watch", "#share-url")):
+        if s.startswith("ytcp-video-share-dialog") or s == "#share-url":
             return self.published and bool(self._published_url)
+        if any(tok in s for tok in ("youtu.be/", "youtube.com/shorts/", "youtube.com/watch")):
+            if self.published and bool(self._published_url):
+                return True
+            return self.upload_dialog_open and bool(self._presave_sidepanel_url)
         return False
 
     def _is_enabled(self, selector: str) -> bool:
         if selector == "#next-button":
             if self.step == "ypp_ad_suitability":
-                return not self._is_ypp_blocked()
+                return not self._is_ypp_blocked(consume=False)
             return self.step in ("details", "checks")
         if selector == "#done-button":
             if self._transfer_polls_left > 0:
@@ -210,6 +297,10 @@ class _FakeStudioPage:
 
     def _get_attribute(self, selector: str, name: str) -> Optional[str]:
         if selector == "#next-button" and name in ("disabled", "aria-disabled"):
+            if self.step == "ypp_ad_suitability":
+                if self._is_ypp_blocked(consume=(name == "disabled")):
+                    return "true" if name == "aria-disabled" else ""
+                return None
             if not self._is_enabled("#next-button"):
                 return "true" if name == "aria-disabled" else ""
             return None
@@ -217,9 +308,16 @@ class _FakeStudioPage:
             if not self._is_enabled("#done-button"):
                 return "true" if name == "aria-disabled" else ""
             return None
-        if any(tok in selector for tok in ("youtu.be/", "youtube.com/shorts/", "youtube.com/watch", "#share-url")):
+        if selector.startswith("ytcp-video-share-dialog") or selector == "#share-url":
             if name == "href" and self.published:
                 return self._published_url
+            return None
+        if any(tok in selector for tok in ("youtu.be/", "youtube.com/shorts/", "youtube.com/watch")):
+            if name == "href":
+                if self.published:
+                    return self._published_url
+                if self._presave_sidepanel_url:
+                    return self._presave_sidepanel_url
         return None
 
     def _click(self, selector: str) -> None:
@@ -241,15 +339,25 @@ class _FakeStudioPage:
             self.not_for_kids_selected = True
             return
         if selector == "#next-button":
+            self._factory.next_clicks += 1
             if self.step == "details":
-                if self._ypp_polls_left > 0 or self._ypp_stays_blocked:
-                    self.step = "ypp_ad_suitability"
-                else:
-                    self.step = "checks"
+                next_step = (
+                    "ypp_ad_suitability"
+                    if (self._ypp_polls_left > 0 or self._ypp_stays_blocked)
+                    else "checks"
+                )
             elif self.step == "ypp_ad_suitability":
-                self.step = "checks"
+                next_step = "checks"
             elif self.step == "checks":
-                self.step = "visibility"
+                next_step = "visibility"
+            else:
+                next_step = self.step
+
+            if self._delay_step_transition_polls > 0:
+                self._pending_step = next_step
+                self._step_transition_left = self._delay_step_transition_polls
+            else:
+                self.step = next_step
             return
         if "PUBLIC" in selector:
             self.selected_visibility = "PUBLIC"
@@ -268,8 +376,26 @@ class _FakeStudioPage:
             self.schedule_selected = True
             self.schedule_expanded = True
             return
+        if selector == "#time-of-day-trigger":
+            self.time_picker_open = True
+            return
+        if selector.startswith("tp-yt-paper-item:has-text("):
+            val = selector.split('tp-yt-paper-item:has-text("', 1)[1].rstrip('")')
+            self.time_value = val
+            self.time_picker_open = False
+            return
         if selector == "#done-button":
-            self.published = True
+            self._done_clicked = True
+            if self._delay_done_completion_polls > 0:
+                self._done_pending_left = self._delay_done_completion_polls
+            else:
+                self.published = True
+            return
+        if selector == "#close-button":
+            self._factory.clicked_bare_close_button = True
+            raise AssertionError("Must NEVER click bare #close-button on upload modal!")
+        if selector in ("ytcp-video-share-dialog #close-button", "ytcp-uploads-still-processing-dialog #close-button"):
+            self._factory.clicked_share_dialog_close = True
             return
 
     def _fill(self, selector: str, value: str) -> None:
@@ -293,6 +419,7 @@ class _FakeStudioPage:
     def _text_content(self, selector: str) -> str:
         if any(tok in selector for tok in ("step-badge", "dialog-title", "ytcp-uploads-dialog", "h1")):
             if self.step == "ypp_ad_suitability":
+                self._ypp_wait_entered = True
                 return "Ad suitability / Monetization"
             if self.step == "visibility":
                 return "Visibility"
@@ -350,6 +477,9 @@ class _FakePlaywrightFactory:
         self.contexts: List[_FakeContext] = []
         self.contexts_closed = 0
         self.clicked_self_certification = False
+        self.clicked_bare_close_button = False
+        self.clicked_share_dialog_close = False
+        self.next_clicks = 0
 
     def __call__(self) -> "_FakePlaywrightFactory":
         return self
@@ -384,6 +514,15 @@ def _make_fake_upload_playwright_factory(
     simulate_ypp_pause_polls: int = 0,
     ypp_stays_blocked: bool = False,
     simulate_transfer_polls: int = 0,
+    delay_create_polls: int = 0,
+    delay_title_polls: int = 0,
+    delay_fallback_file_polls: int = 0,
+    no_create_icon: bool = False,
+    delay_step_transition_polls: int = 0,
+    delay_done_completion_polls: int = 0,
+    presave_sidepanel_url: str = "",
+    has_bare_close_button: bool = False,
+    listbox_only_time_picker: bool = False,
     published_url: str = "https://youtu.be/ytVid987654",
 ) -> _FakePlaywrightFactory:
     factory = _FakePlaywrightFactory.__new__(_FakePlaywrightFactory)
@@ -400,6 +539,15 @@ def _make_fake_upload_playwright_factory(
         simulate_ypp_pause_polls=simulate_ypp_pause_polls,
         ypp_stays_blocked=ypp_stays_blocked,
         simulate_transfer_polls=simulate_transfer_polls,
+        delay_create_polls=delay_create_polls,
+        delay_title_polls=delay_title_polls,
+        delay_fallback_file_polls=delay_fallback_file_polls,
+        no_create_icon=no_create_icon,
+        delay_step_transition_polls=delay_step_transition_polls,
+        delay_done_completion_polls=delay_done_completion_polls,
+        presave_sidepanel_url=presave_sidepanel_url,
+        has_bare_close_button=has_bare_close_button,
+        listbox_only_time_picker=listbox_only_time_picker,
         published_url=published_url,
         studio_target_url="https://studio.youtube.com/channel/UClive01",
     )
@@ -879,6 +1027,247 @@ def test_upload_preflight_validation_rejects_bad_inputs_before_browser_launch(
         )
 
     assert factory.launch_calls == []
+
+
+def test_upload_waits_for_delayed_polymer_hydration_title_mount_and_fallback_file_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    prof = youtube_profiles.get_youtube_profiles_dir() / "yt_hydrate01"
+    prof.mkdir(parents=True)
+    youtube_profiles.upsert_account(
+        {
+            "id": "yt_hydrate01",
+            "channelId": "UChydrate01",
+            "channelName": "Hydrate Creator",
+            "handle": "@hydrate",
+            "avatarUrl": "",
+            "profileDir": str(prof),
+            "browserChannel": "msedge",
+        }
+    )
+
+    mp4 = tmp_path / "hydrate.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    # 1. Delays both #create-icon (2 polls) and #title-textarea #textbox (2 polls) while ytcp-uploads-dialog is already mounted
+    factory = _make_fake_upload_playwright_factory(
+        delay_create_polls=2,
+        delay_title_polls=2,
+        published_url="https://youtu.be/hydr1234567",
+    )
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        res = youtube_studio.upload_clip_to_youtube(
+            account_id="yt_hydrate01",
+            video_path=mp4,
+            title="Delayed Hydration Clip",
+            poll_interval_sec=0.01,
+            _playwright_factory=factory,
+        )
+    assert res["ok"] is True
+    assert res["youtubeUrl"] == "https://youtu.be/hydr1234567"
+    assert factory.page.title_value == "Delayed Hydration Clip"
+
+    # 2. Fallback upload URL waits for delayed input[type="file"] mount after page.goto(fallback_url)
+    fallback_factory = _make_fake_upload_playwright_factory(
+        no_create_icon=True,
+        delay_fallback_file_polls=2,
+        delay_title_polls=1,
+        published_url="https://youtu.be/fall7654321",
+    )
+    orig_wait = youtube_studio._wait_for_file_input
+
+    def fast_first_miss(page: Any, *, timeout_sec: float, poll_interval: float) -> Any:
+        if timeout_sec == 5.0:
+            return None
+        return orig_wait(page, timeout_sec=timeout_sec, poll_interval=poll_interval)
+
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ), mock.patch.object(
+        youtube_studio, "_wait_for_upload_trigger_ready", return_value=None
+    ), mock.patch.object(
+        youtube_studio, "_wait_for_file_input", side_effect=fast_first_miss
+    ):
+        res_fb = youtube_studio.upload_clip_to_youtube(
+            account_id="yt_hydrate01",
+            video_path=mp4,
+            title="Fallback Mount Clip",
+            poll_interval_sec=0.01,
+            _playwright_factory=fallback_factory,
+        )
+    assert res_fb["ok"] is True
+    assert any("/videos/upload?d=ud" in u for u in fallback_factory.visited_urls)
+    assert fallback_factory.page.title_value == "Fallback Mount Clip"
+
+
+def test_publish_waits_for_done_completion_and_never_clicks_bare_close_button(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    prof = youtube_profiles.get_youtube_profiles_dir() / "yt_donewait01"
+    prof.mkdir(parents=True)
+    youtube_profiles.upsert_account(
+        {
+            "id": "yt_donewait01",
+            "channelId": "UCdone01",
+            "channelName": "Done Wait",
+            "handle": "@donewait",
+            "avatarUrl": "",
+            "profileDir": str(prof),
+            "browserChannel": "msedge",
+        }
+    )
+
+    mp4 = tmp_path / "donewait.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    factory = _make_fake_upload_playwright_factory(
+        delay_done_completion_polls=2,
+        presave_sidepanel_url="https://youtu.be/preSaveSide00",
+        has_bare_close_button=True,
+        published_url="https://youtu.be/finalRealId99",
+    )
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        res = youtube_studio.upload_clip_to_youtube(
+            account_id="yt_donewait01",
+            video_path=mp4,
+            title="Done Wait Clip",
+            poll_interval_sec=0.01,
+            _playwright_factory=factory,
+        )
+
+    assert res["youtubeUrl"] == "https://youtu.be/finalRealId99"
+    assert factory.clicked_bare_close_button is False
+    assert factory.clicked_share_dialog_close is True
+
+
+def test_advance_to_visibility_waits_between_async_step_transitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    prof = youtube_profiles.get_youtube_profiles_dir() / "yt_step01"
+    prof.mkdir(parents=True)
+    youtube_profiles.upsert_account(
+        {
+            "id": "yt_step01",
+            "channelId": "UCstep01",
+            "channelName": "Async Step",
+            "handle": "@asyncstep",
+            "avatarUrl": "",
+            "profileDir": str(prof),
+            "browserChannel": "msedge",
+        }
+    )
+
+    mp4 = tmp_path / "asyncstep.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    events: List[Dict[str, Any]] = []
+    factory = _make_fake_upload_playwright_factory(
+        simulate_ypp_pause_polls=1,
+        delay_step_transition_polls=1,
+        published_url="https://youtu.be/asyncStep123",
+    )
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        res = youtube_studio.upload_clip_to_youtube(
+            account_id="yt_step01",
+            video_path=mp4,
+            title="Async Step Clip",
+            poll_interval_sec=0.01,
+            on_progress=events.append,
+            _playwright_factory=factory,
+        )
+
+    assert res["ok"] is True
+    assert any(e["stage"] == "waiting_user_action" for e in events)
+    assert factory.next_clicks == 3
+
+
+def test_schedule_listbox_only_time_picker_without_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    prof = youtube_profiles.get_youtube_profiles_dir() / "yt_listbox01"
+    prof.mkdir(parents=True)
+    youtube_profiles.upsert_account(
+        {
+            "id": "yt_listbox01",
+            "channelId": "UClist01",
+            "channelName": "Listbox Creator",
+            "handle": "@listbox",
+            "avatarUrl": "",
+            "profileDir": str(prof),
+            "browserChannel": "msedge",
+        }
+    )
+
+    mp4 = tmp_path / "listbox.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    future_dt = (datetime.now().astimezone() + timedelta(days=2)).replace(
+        hour=9, minute=15, second=0, microsecond=0
+    )
+    factory = _make_fake_upload_playwright_factory(
+        listbox_only_time_picker=True,
+        published_url="https://youtu.be/listboxVid01",
+    )
+    with mock.patch.object(
+        youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
+    ):
+        res = youtube_studio.upload_clip_to_youtube(
+            account_id="yt_listbox01",
+            video_path=mp4,
+            title="Listbox Schedule Clip",
+            mode="schedule",
+            schedule_at=future_dt.strftime("%Y-%m-%dT%H:%M"),
+            poll_interval_sec=0.01,
+            _playwright_factory=factory,
+        )
+
+    assert res["ok"] is True
+    assert res["status"] == "scheduled"
+    assert factory.page.time_value == "9:15 AM"
+
+
+def test_upload_rejects_tampered_profile_dir_outside_youtube_profiles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
+    outside_dir = tmp_path / "outside_evil_dir"
+    outside_dir.mkdir(parents=True)
+    youtube_profiles.upsert_account(
+        {
+            "id": "yt_evil01",
+            "channelId": "UCevil01",
+            "channelName": "Evil",
+            "handle": "@evil",
+            "avatarUrl": "",
+            "profileDir": str(outside_dir),
+            "browserChannel": "msedge",
+        }
+    )
+
+    mp4 = tmp_path / "clip.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    factory = _make_fake_upload_playwright_factory()
+
+    with pytest.raises(PermissionError, match="youtube_profiles"):
+        youtube_studio.upload_clip_to_youtube(
+            account_id="yt_evil01",
+            video_path=mp4,
+            title="Blocked Upload",
+            _playwright_factory=factory,
+        )
+
+    assert factory.launch_calls == []
+    assert not (outside_dir / ".larc_upload.lock").exists()
 
 
 
