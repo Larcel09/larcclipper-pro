@@ -205,6 +205,56 @@ def save_session_highlights(
     return updated
 
 
+VALID_CLIP_PUBLISH_STATUSES = ("rendered", "scheduled", "posted")
+
+
+def update_clip_publish_metadata(
+    clip_dir: str | Path,
+    *,
+    status: str,
+    channel_id: str = "",
+    account_id: str = "",
+    youtube_url: str = "",
+    visibility: str = "",
+    scheduled_at: Optional[str] = None,
+    sessions_root: Optional[str | Path] = None,
+) -> Dict[str, Any]:
+    """Atomically persist YouTube publish metadata into a clip's ``data.json``."""
+    raw_dir = str(clip_dir).strip()
+    if not raw_dir:
+        raise ValueError("clip_dir is required.")
+    if status not in VALID_CLIP_PUBLISH_STATUSES:
+        raise ValueError(
+            f"Invalid publish status {status!r}: expected one of {VALID_CLIP_PUBLISH_STATUSES}."
+        )
+
+    target = Path(raw_dir)
+    if not _is_within_root(target, sessions_root):
+        raise PermissionError(
+            "Access denied: clip_dir resolves outside configured sessions directory."
+        )
+
+    meta_file = target / "data.json"
+    if not target.is_dir() or not meta_file.is_file():
+        raise FileNotFoundError(f"Clip metadata not found: {clip_dir}")
+
+    existing = json.loads(meta_file.read_text(encoding="utf-8"))
+    if not isinstance(existing, dict):
+        raise ValueError(f"Invalid clip metadata JSON in {meta_file}")
+
+    updated = dict(existing)
+    updated["publish_status"] = status
+    updated["youtube_channel_id"] = str(channel_id or "")
+    updated["youtube_account_id"] = str(account_id or "")
+    updated["youtube_url"] = str(youtube_url or "")
+    updated["youtube_visibility"] = str(visibility or "")
+    updated["scheduled_at"] = scheduled_at
+    updated["published_at"] = int(time.time()) if status in ("scheduled", "posted") else None
+
+    _atomic_write_json(meta_file, updated)
+    return updated
+
+
 def delete_clip(clip_dir: str | Path, sessions_root: Optional[str | Path] = None) -> bool:
     target = Path(clip_dir)
     if not _is_within_root(target, sessions_root):
