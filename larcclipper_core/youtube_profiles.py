@@ -83,18 +83,12 @@ def _dedupe_paths(items: List[Optional[str | Path]]) -> List[Path]:
 
 
 def _candidate_browser_paths() -> Dict[str, List[Path]]:
-    """Return candidate executable paths for Microsoft Edge and Google Chrome."""
+    """Return candidate executable paths for Google Chrome."""
     if sys.platform == "win32":
         pf_x86 = os.environ.get("ProgramFiles(x86)", "")
         pf = os.environ.get("ProgramFiles", "")
         local_app = os.environ.get("LOCALAPPDATA", "")
 
-        edge_candidates: List[Optional[str | Path]] = [
-            Path(pf_x86) / "Microsoft" / "Edge" / "Application" / "msedge.exe" if pf_x86 else None,
-            Path(pf) / "Microsoft" / "Edge" / "Application" / "msedge.exe" if pf else None,
-            Path(local_app) / "Microsoft" / "Edge" / "Application" / "msedge.exe" if local_app else None,
-            shutil.which("msedge"),
-        ]
         chrome_candidates: List[Optional[str | Path]] = [
             Path(pf) / "Google" / "Chrome" / "Application" / "chrome.exe" if pf else None,
             Path(pf_x86) / "Google" / "Chrome" / "Application" / "chrome.exe" if pf_x86 else None,
@@ -102,18 +96,11 @@ def _candidate_browser_paths() -> Dict[str, List[Path]]:
             shutil.which("chrome"),
         ]
         return {
-            "msedge": _dedupe_paths(edge_candidates),
             "chrome": _dedupe_paths(chrome_candidates),
         }
 
     if sys.platform == "darwin":
         return {
-            "msedge": _dedupe_paths(
-                [
-                    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-                    shutil.which("msedge"),
-                ]
-            ),
             "chrome": _dedupe_paths(
                 [
                     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -124,14 +111,6 @@ def _candidate_browser_paths() -> Dict[str, List[Path]]:
         }
 
     return {
-        "msedge": _dedupe_paths(
-            [
-                shutil.which("microsoft-edge"),
-                shutil.which("microsoft-edge-stable"),
-                shutil.which("msedge"),
-                "/usr/bin/microsoft-edge",
-            ]
-        ),
         "chrome": _dedupe_paths(
             [
                 shutil.which("google-chrome"),
@@ -144,12 +123,13 @@ def _candidate_browser_paths() -> Dict[str, List[Path]]:
 
 
 def detect_system_browsers(preferred: Optional[str] = None) -> Dict[str, Any]:
-    """Detect installed system Edge/Chrome executables without downloading Chromium."""
+    """Detect installed system Google Chrome executable without downloading Chromium."""
+    _ = preferred  # YouTube Studio automation exclusively uses Google Chrome
     candidates = _candidate_browser_paths()
     found: Dict[str, str] = {}
     detected: List[str] = []
 
-    for channel in ("msedge", "chrome"):
+    for channel in ("chrome",):
         for path in candidates.get(channel, []):
             try:
                 if path.is_file():
@@ -159,15 +139,7 @@ def detect_system_browsers(preferred: Optional[str] = None) -> Dict[str, Any]:
             except OSError:
                 continue
 
-    pref = str(preferred or "").strip().lower()
-    if pref in found:
-        selected = pref
-    elif "msedge" in found:
-        selected = "msedge"
-    elif "chrome" in found:
-        selected = "chrome"
-    else:
-        selected = ""
+    selected = "chrome" if "chrome" in found else ""
 
     return {
         "available": bool(selected),
@@ -435,11 +407,11 @@ def begin_native_login(
     if not _is_within_root(profile_dir, profiles_root):
         raise PermissionError("Refusing to create YouTube profile outside youtube_profiles directory.")
 
-    browser_info = detect_system_browsers(preferred=preferred)
+    browser_info = detect_system_browsers(preferred="chrome")
     if not browser_info["available"]:
         raise RuntimeError(
-            "Neither Microsoft Edge nor Google Chrome was found on this system. "
-            "Install Microsoft Edge or Google Chrome to connect a YouTube channel."
+            "Google Chrome was not found on this system. "
+            "Install Google Chrome to connect a YouTube channel."
         )
 
     close_pending_login(profile_id)
@@ -552,17 +524,13 @@ def _get_process_image_name_win32(pid: int) -> str:
 
 
 def _pid_matches_browser(pid: int, browser_channel: Optional[str] = None) -> bool:
-    """Verify ``pid`` still belongs to Edge/Chrome to guard against Windows PID reuse."""
+    """Verify ``pid`` still belongs to Google Chrome to guard against Windows PID reuse."""
     if pid <= 0:
         return False
     channel = str(browser_channel or "").strip().lower()
     if sys.platform == "win32":
-        if channel == "msedge":
-            expected = {"msedge.exe"}
-        elif channel == "chrome":
+        if channel in ("", "chrome"):
             expected = {"chrome.exe"}
-        elif not channel:
-            expected = {"msedge.exe", "chrome.exe"}
         else:
             return False
         return _get_process_image_name_win32(pid) in expected
@@ -588,12 +556,8 @@ def _pid_matches_browser(pid: int, browser_channel: Optional[str] = None) -> boo
             comm = ""
     if not comm:
         return False
-    if channel == "msedge":
-        return "edge" in comm or "msedge" in comm
-    if channel == "chrome":
+    if channel in ("", "chrome"):
         return "chrome" in comm or "chromium" in comm
-    if not channel:
-        return any(tok in comm for tok in ("edge", "msedge", "chrome", "chromium"))
     return False
 
 

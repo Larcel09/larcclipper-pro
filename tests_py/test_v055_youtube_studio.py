@@ -636,9 +636,9 @@ def _make_fake_upload_playwright_factory(
 def _stub_browser_available() -> Dict[str, Any]:
     return {
         "available": True,
-        "browserChannel": "msedge",
-        "browserPath": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-        "detectedBrowsers": ["msedge"],
+        "browserChannel": "chrome",
+        "browserPath": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+        "detectedBrowsers": ["chrome"],
     }
 
 
@@ -746,7 +746,7 @@ def test_confirm_youtube_channel_reads_studio_metadata_and_rejects_signed_out(
     ):
         with pytest.raises(RuntimeError, match="Sign in"):
             youtube_studio.confirm_youtube_channel(
-                "yt_test01", browser_channel="msedge", _playwright_factory=signed_out_factory
+                "yt_test01", browser_channel="chrome", _playwright_factory=signed_out_factory
             )
     assert signed_out_factory.contexts_closed == 1
 
@@ -763,7 +763,7 @@ def test_confirm_youtube_channel_reads_studio_metadata_and_rejects_signed_out(
         youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
     ):
         res = youtube_studio.confirm_youtube_channel(
-            "yt_test01", browser_channel="msedge", _playwright_factory=signed_in_factory
+            "yt_test01", browser_channel="chrome", _playwright_factory=signed_in_factory
         )
 
     assert res["account"]["channelId"] == "UC999brand"
@@ -789,7 +789,7 @@ def test_upload_now_handles_auth_wait_ypp_pause_and_persists_data_json(
             "handle": "@live",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -875,7 +875,7 @@ def test_upload_schedule_flow_and_past_schedule_rejected_before_browser_launch(
             "handle": "@sched",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -961,7 +961,7 @@ def test_upload_auth_timeout_raises_clean_timeout_error(
             "handle": "@timeout",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1003,7 +1003,7 @@ def test_upload_ypp_timeout_closes_context_without_self_certification(
             "handle": "@ypp",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1044,7 +1044,7 @@ def test_missing_browser_raises_actionable_error(
         "detect_system_browsers",
         return_value={"available": False, "browserChannel": "", "browserPath": "", "detectedBrowsers": []},
     ):
-        with pytest.raises(RuntimeError, match="Microsoft Edge.*Google Chrome"):
+        with pytest.raises(RuntimeError, match="Google Chrome"):
             youtube_studio.confirm_youtube_channel("yt_nobrowser")
 
 
@@ -1062,7 +1062,7 @@ def test_upload_preflight_validation_rejects_bad_inputs_before_browser_launch(
             "handle": "@val",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1121,7 +1121,7 @@ def test_upload_waits_for_delayed_polymer_hydration_title_mount_and_fallback_fil
             "handle": "@hydrate",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1195,7 +1195,7 @@ def test_publish_waits_for_done_completion_and_never_clicks_bare_close_button(
             "handle": "@donewait",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1238,7 +1238,7 @@ def test_advance_to_visibility_waits_between_async_step_transitions(
             "handle": "@asyncstep",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1282,7 +1282,7 @@ def test_schedule_listbox_only_time_picker_without_input(
             "handle": "@listbox",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1328,7 +1328,7 @@ def test_upload_rejects_tampered_profile_dir_outside_youtube_profiles(
             "handle": "@evil",
             "avatarUrl": "",
             "profileDir": str(outside_dir),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1397,7 +1397,7 @@ def test_schedule_exact_time_picker_avoids_1215_prefix_collision_and_supports_in
             "handle": "@exacttime",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1490,7 +1490,7 @@ def test_confirm_youtube_channel_waits_for_delayed_polymer_metadata_hydration(
     ):
         res = youtube_studio.confirm_youtube_channel(
             "yt_metahydrate01",
-            browser_channel="msedge",
+            browser_channel="chrome",
             meta_timeout_sec=2.0,
             poll_interval_sec=0.01,
             _playwright_factory=factory,
@@ -1517,7 +1517,7 @@ def test_upload_aborts_immediately_when_browser_page_closed_mid_auth_ypp_or_tran
             "handle": "@closed",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1593,7 +1593,7 @@ def test_launch_existing_browser_lock_executable_fallback_and_indonesian_mengung
             "handle": "@idcreator",
             "avatarUrl": "",
             "profileDir": str(prof),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -1606,7 +1606,7 @@ def test_launch_existing_browser_lock_executable_fallback_and_indonesian_mengung
     with mock.patch.object(
         youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
     ):
-        with pytest.raises(RuntimeError, match="another Edge/Chrome window"):
+        with pytest.raises(RuntimeError, match="another Google Chrome window"):
             youtube_studio.upload_clip_to_youtube(
                 account_id="yt_id01",
                 video_path=mp4,
@@ -1621,7 +1621,7 @@ def test_launch_existing_browser_lock_executable_fallback_and_indonesian_mengung
         published_url="https://youtu.be/idUpload99",
     )
     fb_factory.launch_errors.append(
-        RuntimeError("Chromium distribution 'msedge' is not found at default location")
+        RuntimeError("Chromium distribution 'chrome' is not found at default location")
     )
     with mock.patch.object(
         youtube_profiles, "detect_system_browsers", return_value=_stub_browser_available()
@@ -1637,10 +1637,10 @@ def test_launch_existing_browser_lock_executable_fallback_and_indonesian_mengung
     assert res["ok"] is True
     assert res["youtubeUrl"] == "https://youtu.be/idUpload99"
     assert len(fb_factory.launch_calls) == 2
-    assert fb_factory.launch_calls[0]["channel"] == "msedge"
+    assert fb_factory.launch_calls[0]["channel"] == "chrome"
     assert (
         fb_factory.launch_calls[1]["executable_path"]
-        == "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+        == "C:/Program Files/Google/Chrome/Application/chrome.exe"
     )
     assert "channel" not in fb_factory.launch_calls[1]
     assert fb_factory.launch_calls[1]["headless"] is False

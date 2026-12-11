@@ -416,7 +416,7 @@ export const enLocale = {
     scheduledToast: 'Scheduled "{{title}}" on YouTube for day {{day}} at {{time}}.',
     uploadingAndSchedulingToast: 'Uploading "{{title}}" to YouTube Studio for {{channel}}...',
     pastDateToast: 'Cannot schedule in the past. Pick a later time today or a future date.',
-    waitingUserAuth: 'Check the opened Edge/Chrome window to sign in to YouTube.',
+    waitingUserAuth: 'Check the opened Google Chrome window to sign in to YouTube.',
     waitingUserAction: 'Check the opened YouTube Studio window to finish Monetization / Ad Suitability.',
     today: 'Today'
   },
@@ -558,11 +558,10 @@ export const enLocale = {
     gpuActiveToast: 'Active encoders: {{list}}',
     youtubeTitle: 'YouTube Studio Publishing',
     youtubeDesc:
-      'Connect your YouTube channels via Microsoft Edge or Google Chrome to upload and schedule clips directly — 100% free with no third-party servers.',
+      'Connect your YouTube channels via Google Chrome to upload and schedule clips directly — 100% free with no third-party servers.',
     youtubeBrowserLabel: 'Detected Browser',
-    youtubeBrowserEdge: 'Microsoft Edge Ready',
     youtubeBrowserChrome: 'Google Chrome Ready',
-    youtubeBrowserMissing: 'Install Microsoft Edge or Google Chrome to connect YouTube',
+    youtubeBrowserMissing: 'Install Google Chrome to connect YouTube',
     youtubeRefreshBrowserBtn: 'Refresh',
     youtubeConnectBtn: 'Connect YouTube Channel',
     youtubeConnectingBtn: 'Opening Browser...',
@@ -574,7 +573,7 @@ export const enLocale = {
     youtubeCancelLoginBtn: 'Cancel',
     youtubeConnectedToast: 'Connected YouTube channel: {{name}}',
     youtubeEmpty:
-      'No YouTube channels connected yet. Click Connect YouTube Channel to sign in via Edge or Chrome.',
+      'No YouTube channels connected yet. Click Connect YouTube Channel to sign in via Google Chrome.',
     youtubeDefaultBadge: 'Default',
     youtubeSetDefaultBtn: 'Set Default',
     youtubeSetDefaultToast: 'Default channel updated.',

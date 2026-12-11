@@ -17,7 +17,7 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 
 ## What's New in v0.5.5
 
-- **Free YouTube Studio Browser Automation (Replaces Repliz & BYO S3/R2)** — Publish and schedule Shorts directly through YouTube Studio using **Playwright** driving your system-installed **Microsoft Edge** or **Google Chrome** — zero paid Repliz subscriptions, zero S3/R2 cloud buckets, and zero bundled 200 MB Chromium binary.
+- **Free YouTube Studio Browser Automation (Replaces Repliz & BYO S3/R2)** — Publish and schedule Shorts directly through YouTube Studio using **Playwright** driving your system-installed **Google Chrome** — zero paid Repliz subscriptions, zero S3/R2 cloud buckets, and zero bundled 200 MB Chromium binary.
 - **Isolated Multi-Channel Profiles & Two-Step Login** — Connect multiple YouTube channels (including Brand Accounts) from **Settings → YouTube** in dedicated `%LOCALAPPDATA%\LarcClipperPro\youtube_profiles\` profiles, with one-click **Set Default** / **Disconnect** and native sign-in without automation flags.
 - **Direct Upload Now & Scheduled Calendar Publishing** — Publish or schedule clips from **Clips** or the **Calendar** to a selected target channel with live step-by-step upload progress, Shorts-friendly defaults (`Not made for kids`), persisted YouTube URL badges, and customizable default schedule time/visibility.
 - **Safe Interactive 2FA & YPP Ad Suitability Pauses** — Automatically pauses for creator input when Google requests sign-in/2FA verification (`waiting_user_auth`) or when YPP Monetization / Ad Suitability self-certification blocks Next (`waiting_user_action`), resuming seamlessly once advanced.
@@ -55,7 +55,7 @@ Turn long-form YouTube videos, Twitch VODs, Google Drive footage, or local recor
 3. Follow the automatic **Setup Wizard** (or open **Settings**):
    - **AI Providers**: Enter your API key (Gemini, OpenAI, OpenRouter, Groq, Ollama, or custom OpenAI-compatible URL), click **Fetch Models**, and choose a model.
    - **Dependencies**: Click **Download / Update All** to install `yt-dlp`, `ffmpeg + ffprobe`, `deno`, and `MediaPipe Face Landmarker` into the `bin` folder beside the `.exe`.
-   - **YouTube Studio & Cookies** *(optional)*: Connect your YouTube channel in **Settings → YouTube** using system Edge/Chrome for direct free publishing, or upload Netscape `cookies.txt` to unlock 1080p YouTube downloads.
+   - **YouTube Studio & Cookies** *(optional)*: Connect your YouTube channel in **Settings → YouTube** using system Google Chrome for direct free publishing, or upload Netscape `cookies.txt` to unlock 1080p YouTube downloads.
 
 ---
 

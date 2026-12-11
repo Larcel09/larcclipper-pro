@@ -15,11 +15,24 @@ import pytest
 from larcclipper_core import session, youtube_profiles
 
 
-def test_detect_system_browsers_prefers_msedge_and_falls_back_to_chrome(tmp_path: Path) -> None:
+def test_detect_system_browsers_uses_google_chrome_only_and_ignores_edge(tmp_path: Path) -> None:
     edge = tmp_path / "msedge.exe"
     chrome = tmp_path / "chrome.exe"
-    chrome.write_bytes(b"MZ")
+    edge.write_bytes(b"MZ")
 
+    # Even when msedge.exe is present, automation must NOT pick Edge when Chrome is missing
+    with mock.patch.object(
+        youtube_profiles,
+        "_candidate_browser_paths",
+        return_value={"msedge": [edge], "chrome": [chrome]},
+    ):
+        res_missing = youtube_profiles.detect_system_browsers()
+        assert res_missing["available"] is False
+        assert res_missing["browserChannel"] == ""
+        assert res_missing["browserPath"] == ""
+        assert res_missing["detectedBrowsers"] == []
+
+    chrome.write_bytes(b"MZ")
     with mock.patch.object(
         youtube_profiles,
         "_candidate_browser_paths",
@@ -31,29 +44,18 @@ def test_detect_system_browsers_prefers_msedge_and_falls_back_to_chrome(tmp_path
         assert res["browserPath"] == str(chrome)
         assert res["detectedBrowsers"] == ["chrome"]
 
-    edge.write_bytes(b"MZ")
-    with mock.patch.object(
-        youtube_profiles,
-        "_candidate_browser_paths",
-        return_value={"msedge": [edge], "chrome": [chrome]},
-    ):
-        res2 = youtube_profiles.detect_system_browsers()
-        assert res2["available"] is True
-        assert res2["browserChannel"] == "msedge"
-        assert res2["browserPath"] == str(edge)
-        assert res2["detectedBrowsers"] == ["msedge", "chrome"]
-
-        res_chrome = youtube_profiles.detect_system_browsers(preferred="chrome")
-        assert res_chrome["browserChannel"] == "chrome"
-        assert res_chrome["browserPath"] == str(chrome)
+        # Legacy preferred="msedge" still resolves Google Chrome
+        res_legacy = youtube_profiles.detect_system_browsers(preferred="msedge")
+        assert res_legacy["browserChannel"] == "chrome"
+        assert res_legacy["browserPath"] == str(chrome)
 
 
-def test_detect_system_browsers_reports_unavailable_when_none_installed(tmp_path: Path) -> None:
+def test_detect_system_browsers_reports_unavailable_when_chrome_missing(tmp_path: Path) -> None:
     missing = tmp_path / "nope.exe"
     with mock.patch.object(
         youtube_profiles,
         "_candidate_browser_paths",
-        return_value={"msedge": [missing], "chrome": [missing]},
+        return_value={"chrome": [missing]},
     ):
         res = youtube_profiles.detect_system_browsers()
         assert res["available"] is False
@@ -79,7 +81,7 @@ def test_accounts_crud_default_promotion_and_path_traversal_guard(
             "handle": "@one",
             "avatarUrl": "https://yt3.ggpht.com/a",
             "profileDir": str(p1),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
     assert acc1["isDefault"] is True
@@ -110,7 +112,7 @@ def test_accounts_crud_default_promotion_and_path_traversal_guard(
             "handle": "@one_new",
             "avatarUrl": "https://yt3.ggpht.com/b",
             "profileDir": str(p1),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
     assert len(all_relogin) == 2
@@ -126,7 +128,7 @@ def test_accounts_crud_default_promotion_and_path_traversal_guard(
             "handle": "@one_new",
             "avatarUrl": "https://yt3.ggpht.com/b",
             "profileDir": str(p1),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
     assert len(all_empty_id) == 2
@@ -171,8 +173,8 @@ def test_begin_and_cancel_native_login_launches_without_automation_flag_and_clea
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path))
-    fake_edge = tmp_path / "msedge.exe"
-    fake_edge.write_bytes(b"MZ")
+    fake_chrome = tmp_path / "chrome.exe"
+    fake_chrome.write_bytes(b"MZ")
     spawned: list[list[str]] = []
     terminated: list[int] = []
 
@@ -201,7 +203,7 @@ def test_begin_and_cancel_native_login_launches_without_automation_flag_and_clea
         "detect_system_browsers",
         return_value={"available": False, "browserChannel": "", "browserPath": "", "detectedBrowsers": []},
     ):
-        with pytest.raises(RuntimeError, match="Edge|Chrome"):
+        with pytest.raises(RuntimeError, match="Google Chrome"):
             youtube_profiles.begin_native_login()
 
     # 2. Brand-new login launches without --enable-automation and deletes uncommitted profile dir on cancel
@@ -210,15 +212,15 @@ def test_begin_and_cancel_native_login_launches_without_automation_flag_and_clea
         "detect_system_browsers",
         return_value={
             "available": True,
-            "browserChannel": "msedge",
-            "browserPath": str(fake_edge),
-            "detectedBrowsers": ["msedge"],
+            "browserChannel": "chrome",
+            "browserPath": str(fake_chrome),
+            "detectedBrowsers": ["chrome"],
         },
     ), mock.patch.object(youtube_profiles.subprocess, "Popen", side_effect=fake_popen):
         started = youtube_profiles.begin_native_login()
 
-    assert started["browserChannel"] == "msedge"
-    assert started["browserPath"] == str(fake_edge)
+    assert started["browserChannel"] == "chrome"
+    assert started["browserPath"] == str(fake_chrome)
     assert started["accountId"] is None
     assert Path(started["profileDir"]).is_dir()
     assert any("--user-data-dir=" in arg for arg in spawned[0])
@@ -244,7 +246,7 @@ def test_begin_and_cancel_native_login_launches_without_automation_flag_and_clea
             "handle": "@existing",
             "avatarUrl": "",
             "profileDir": str(existing_dir),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
 
@@ -253,9 +255,9 @@ def test_begin_and_cancel_native_login_launches_without_automation_flag_and_clea
         "detect_system_browsers",
         return_value={
             "available": True,
-            "browserChannel": "msedge",
-            "browserPath": str(fake_edge),
-            "detectedBrowsers": ["msedge"],
+            "browserChannel": "chrome",
+            "browserPath": str(fake_chrome),
+            "detectedBrowsers": ["chrome"],
         },
     ), mock.patch.object(youtube_profiles.subprocess, "Popen", side_effect=fake_popen):
         relogin = youtube_profiles.begin_native_login(account_id="yt_existing01")
@@ -361,8 +363,8 @@ def test_cross_process_pending_login_persistence_and_graceful_close(
     monkeypatch.setattr(sys, "platform", "win32")
     youtube_profiles._PENDING_LOGINS.clear()
 
-    fake_edge = tmp_path / "msedge.exe"
-    fake_edge.write_bytes(b"MZ")
+    fake_chrome = tmp_path / "chrome.exe"
+    fake_chrome.write_bytes(b"MZ")
     spawned_pids = [55101, 55102, 55103, 55104]
 
     class FakeProc:
@@ -384,9 +386,9 @@ def test_cross_process_pending_login_persistence_and_graceful_close(
 
     browser_stub = {
         "available": True,
-        "browserChannel": "msedge",
-        "browserPath": str(fake_edge),
-        "detectedBrowsers": ["msedge"],
+        "browserChannel": "chrome",
+        "browserPath": str(fake_chrome),
+        "detectedBrowsers": ["chrome"],
     }
 
     # 1. Process #1 starts native login -> persisted atomically to youtube_pending_logins.json
@@ -402,8 +404,8 @@ def test_cross_process_pending_login_persistence_and_graceful_close(
     assert rec["profileId"] == started["profileId"]
     assert rec["profileDir"] == started["profileDir"]
     assert rec["pid"] == 55101
-    assert rec["browserChannel"] == "msedge"
-    assert rec["browserPath"] == str(fake_edge)
+    assert rec["browserChannel"] == "chrome"
+    assert rec["browserPath"] == str(fake_chrome)
     assert rec["accountId"] is None
     assert rec["createdAt"]
     assert "proc" not in rec
@@ -433,7 +435,7 @@ def test_cross_process_pending_login_persistence_and_graceful_close(
         closed = youtube_profiles.close_pending_login(started["profileId"], wait_sec=1.0)
 
     assert closed is True
-    m_match.assert_called_once_with(55101, "msedge")
+    m_match.assert_called_once_with(55101, "chrome")
     # Graceful taskkill WITHOUT /F must be sent first, and /F must NOT run when process exits cleanly
     assert taskkill_calls == [["taskkill", "/PID", "55101"]]
     persisted_after = json.loads(pending_file.read_text(encoding="utf-8"))
@@ -509,7 +511,7 @@ def test_cross_process_pending_login_persistence_and_graceful_close(
             "handle": "@cross",
             "avatarUrl": "",
             "profileDir": str(acc_dir),
-            "browserChannel": "msedge",
+            "browserChannel": "chrome",
         }
     )
     with mock.patch.object(
@@ -567,7 +569,7 @@ def test_is_pid_alive_win64_and_empty_profile_dir_guard(
                         "profileId": "yt_emptydir",
                         "profileDir": "",
                         "pid": 0,
-                        "browserChannel": "msedge",
+                        "browserChannel": "chrome",
                         "browserPath": "",
                         "accountId": None,
                         "createdAt": "2026-12-11T00:00:00Z",

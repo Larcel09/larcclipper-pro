@@ -298,7 +298,7 @@ def _launch_persistent_browser(
     browser_channel: str,
     browser_path: str = "",
 ) -> Any:
-    """Launch visible persistent Edge/Chrome context without anti-bot evasion flags."""
+    """Launch visible persistent Google Chrome context without anti-bot evasion flags."""
     common_kwargs: Dict[str, Any] = {
         "user_data_dir": str(profile_dir),
         "headless": False,
@@ -312,7 +312,7 @@ def _launch_persistent_browser(
     except Exception as exc:
         if _is_profile_lock_error(exc):
             raise RuntimeError(
-                "Could not open the YouTube browser profile because another Edge/Chrome window is still using it. "
+                "Could not open the YouTube browser profile because another Google Chrome window is still using it. "
                 "Please close the YouTube login browser window and try again."
             ) from exc
 
@@ -326,7 +326,7 @@ def _launch_persistent_browser(
             except Exception as fallback_exc:
                 if _is_profile_lock_error(fallback_exc):
                     raise RuntimeError(
-                        "Could not open the YouTube browser profile because another Edge/Chrome window is still using it. "
+                        "Could not open the YouTube browser profile because another Google Chrome window is still using it. "
                         "Please close the YouTube login browser window and try again."
                     ) from fallback_exc
                 raise
@@ -553,11 +553,11 @@ def confirm_youtube_channel(
         profile_id, account_id, browser_channel
     )
 
-    browser_info = youtube_profiles.detect_system_browsers(preferred=preferred)
+    browser_info = youtube_profiles.detect_system_browsers(preferred="chrome")
     if not browser_info["available"]:
         raise RuntimeError(
-            "Neither Microsoft Edge nor Google Chrome was found on this system. "
-            "Install Microsoft Edge or Google Chrome to connect a YouTube channel."
+            "Google Chrome was not found on this system. "
+            "Install Google Chrome to connect a YouTube channel."
         )
     resolved_channel = str(browser_info["browserChannel"])
     resolved_path = str(browser_info.get("browserPath") or "")
@@ -1175,12 +1175,11 @@ def upload_clip_to_youtube(
         if not cdir.is_dir() or not (cdir / "data.json").is_file():
             raise FileNotFoundError(f"Clip metadata not found: {clip_dir}")
 
-    preferred_channel = str(account.get("browserChannel") or "").strip().lower() or None
-    browser_info = youtube_profiles.detect_system_browsers(preferred=preferred_channel)
+    browser_info = youtube_profiles.detect_system_browsers(preferred="chrome")
     if not browser_info["available"]:
         raise RuntimeError(
-            "Neither Microsoft Edge nor Google Chrome was found on this system. "
-            "Install Microsoft Edge or Google Chrome to upload to YouTube."
+            "Google Chrome was not found on this system. "
+            "Install Google Chrome to upload to YouTube."
         )
     resolved_channel = str(browser_info["browserChannel"])
     resolved_path = str(browser_info.get("browserPath") or "")

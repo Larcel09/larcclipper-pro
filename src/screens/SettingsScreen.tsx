@@ -804,11 +804,7 @@ export function SettingsScreen() {
                       {youtubeBrowser?.available ? (
                         <span className="badge badge-success" title={t('settings.youtubeBrowserLabel')}>
                           <Check size={11} />
-                          {youtubeBrowser.browserChannel === 'msedge'
-                            ? t('settings.youtubeBrowserEdge')
-                            : youtubeBrowser.browserChannel === 'chrome'
-                            ? t('settings.youtubeBrowserChrome')
-                            : youtubeBrowser.browserChannel}
+                          {t('settings.youtubeBrowserChrome')}
                         </span>
                       ) : (
                         <span className="badge badge-warning" title={t('settings.youtubeBrowserLabel')}>
@@ -859,11 +855,7 @@ export function SettingsScreen() {
                           <span className="badge">{pendingChannelName}</span>
                         )}
                         <span className="badge badge-accent">
-                          {pendingLogin.browserChannel === 'msedge'
-                            ? 'Microsoft Edge'
-                            : pendingLogin.browserChannel === 'chrome'
-                            ? 'Google Chrome'
-                            : pendingLogin.browserChannel}
+                          Google Chrome
                         </span>
                       </div>
                     </div>
@@ -906,12 +898,7 @@ export function SettingsScreen() {
                   <div className="youtube-channel-list">
                     {youtubeAccounts.map((acc) => {
                       const isBusy = busyAccountId === acc.id;
-                      const browserLabel =
-                        acc.browserChannel === 'msedge'
-                          ? 'Edge'
-                          : acc.browserChannel === 'chrome'
-                          ? 'Chrome'
-                          : acc.browserChannel;
+                      const browserLabel = 'Chrome';
                       return (
                         <div
                           key={acc.id}

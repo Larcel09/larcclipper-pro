@@ -416,7 +416,7 @@ export const idLocale = {
     scheduledToast: 'Clip "{{title}}" dijadwalkan di YouTube untuk tanggal {{day}} pukul {{time}}.',
     uploadingAndSchedulingToast: 'Mengunggah "{{title}}" ke YouTube Studio untuk {{channel}}...',
     pastDateToast: 'Tidak dapat menjadwalkan waktu yang sudah lewat. Pilih jam mendatang atau tanggal berikutnya.',
-    waitingUserAuth: 'Periksa jendela Edge/Chrome yang terbuka untuk login ke YouTube.',
+    waitingUserAuth: 'Periksa jendela Google Chrome yang terbuka untuk login ke YouTube.',
     waitingUserAction: 'Periksa jendela YouTube Studio yang terbuka untuk menyelesaikan Monetisasi / Kesesuaian Iklan.',
     today: 'Hari ini'
   },
@@ -558,11 +558,10 @@ export const idLocale = {
     gpuActiveToast: 'Encoder aktif: {{list}}',
     youtubeTitle: 'Publikasi YouTube Studio',
     youtubeDesc:
-      'Hubungkan channel YouTube Anda melalui Microsoft Edge atau Google Chrome untuk mengunggah dan menjadwalkan clip langsung — 100% gratis tanpa server pihak ketiga.',
+      'Hubungkan channel YouTube Anda melalui Google Chrome untuk mengunggah dan menjadwalkan clip langsung — 100% gratis tanpa server pihak ketiga.',
     youtubeBrowserLabel: 'Browser Terdeteksi',
-    youtubeBrowserEdge: 'Microsoft Edge Siap',
     youtubeBrowserChrome: 'Google Chrome Siap',
-    youtubeBrowserMissing: 'Pasang Microsoft Edge atau Google Chrome untuk menghubungkan YouTube',
+    youtubeBrowserMissing: 'Pasang Google Chrome untuk menghubungkan YouTube',
     youtubeRefreshBrowserBtn: 'Segarkan',
     youtubeConnectBtn: 'Hubungkan Channel YouTube',
     youtubeConnectingBtn: 'Membuka Browser...',
@@ -574,7 +573,7 @@ export const idLocale = {
     youtubeCancelLoginBtn: 'Batal',
     youtubeConnectedToast: 'Channel YouTube terhubung: {{name}}',
     youtubeEmpty:
-      'Belum ada channel YouTube terhubung. Klik Hubungkan Channel YouTube untuk login via Edge atau Chrome.',
+      'Belum ada channel YouTube terhubung. Klik Hubungkan Channel YouTube untuk login via Google Chrome.',
     youtubeDefaultBadge: 'Default',
     youtubeSetDefaultBtn: 'Jadikan Default',
     youtubeSetDefaultToast: 'Channel default diperbarui.',

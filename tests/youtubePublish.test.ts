@@ -21,7 +21,7 @@ const ACC_PRIMARY: YouTubeAccount = {
   handle: '@larcmain',
   avatarUrl: 'https://yt3.ggpht.com/a',
   profileDir: 'C:/AppData/youtube_profiles/yt_acc1',
-  browserChannel: 'msedge',
+  browserChannel: 'chrome',
   isDefault: false,
   connectedAt: '2026-12-10T10:00:00Z'
 };
@@ -123,12 +123,12 @@ describe('YouTube Studio Bridge, Store & Schedule Helpers', () => {
   it('dispatches all YouTube sidecar RPC commands and open_youtube_url with exact parameter names', async () => {
     invokeMock.mockResolvedValueOnce({
       available: true,
-      browserChannel: 'msedge',
-      browserPath: 'C:/Edge/msedge.exe',
-      detectedBrowsers: ['msedge']
+      browserChannel: 'chrome',
+      browserPath: 'C:/Chrome/chrome.exe',
+      detectedBrowsers: ['chrome']
     });
     const probe = await studioApi.probeYouTubeBrowser();
-    expect(probe.browserChannel).toBe('msedge');
+    expect(probe.browserChannel).toBe('chrome');
     expect(invokeMock).toHaveBeenNthCalledWith(
       1,
       'sidecar_invoke',
@@ -149,8 +149,8 @@ describe('YouTube Studio Bridge, Store & Schedule Helpers', () => {
     invokeMock.mockResolvedValueOnce({
       profileId: 'prof_1',
       profileDir: 'C:/profiles/prof_1',
-      browserChannel: 'msedge',
-      browserPath: 'C:/Edge/msedge.exe',
+      browserChannel: 'chrome',
+      browserPath: 'C:/Chrome/chrome.exe',
       pid: 1234,
       accountId: 'yt_acc2'
     });

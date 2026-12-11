@@ -111,15 +111,15 @@ def test_sidecar_youtube_commands_dispatch_and_forward_progress() -> None:
         "detect_system_browsers",
         return_value={
             "available": True,
-            "browserChannel": "msedge",
-            "browserPath": "C:/Edge/msedge.exe",
-            "detectedBrowsers": ["msedge"],
+            "browserChannel": "chrome",
+            "browserPath": "C:/Chrome/chrome.exe",
+            "detectedBrowsers": ["chrome"],
         },
     ) as m_probe:
-        probe = sidecar.dispatch_command("youtube_probe_browser", {"preferred": "msedge"})
+        probe = sidecar.dispatch_command("youtube_probe_browser", {"preferred": "chrome"})
         assert probe["available"] is True
-        assert probe["browserChannel"] == "msedge"
-        m_probe.assert_called_once_with(preferred="msedge")
+        assert probe["browserChannel"] == "chrome"
+        m_probe.assert_called_once_with(preferred="chrome")
 
     with mock.patch.object(
         youtube_profiles,
@@ -136,17 +136,17 @@ def test_sidecar_youtube_commands_dispatch_and_forward_progress() -> None:
         return_value={
             "profileId": "yt_new1",
             "profileDir": "C:/data/youtube_profiles/yt_new1",
-            "browserChannel": "msedge",
-            "browserPath": "C:/Edge/msedge.exe",
+            "browserChannel": "chrome",
+            "browserPath": "C:/Chrome/chrome.exe",
             "pid": 1234,
             "accountId": None,
         },
     ) as m_begin:
         started = sidecar.dispatch_command(
-            "youtube_begin_login", {"browser_channel": "msedge"}
+            "youtube_begin_login", {"browser_channel": "chrome"}
         )
         assert started["profileId"] == "yt_new1"
-        m_begin.assert_called_once_with(account_id=None, browser_channel="msedge")
+        m_begin.assert_called_once_with(account_id=None, browser_channel="chrome")
 
     with mock.patch.object(
         youtube_studio,
