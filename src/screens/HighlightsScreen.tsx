@@ -272,6 +272,17 @@ export function HighlightsScreen() {
     return buildTranscriptForHighlight(active);
   }, [active, session.segments]);
 
+  const highlightIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    highlights.forEach((h, idx) => map.set(h.id, idx));
+    return map;
+  }, [highlights]);
+
+  const filmstripThumbs = useMemo(
+    () => session.thumbs.map((p) => studioApi.toAssetUrl(p)),
+    [session.thumbs]
+  );
+
   if (!active) {
     return (
       <>
@@ -296,12 +307,11 @@ export function HighlightsScreen() {
     );
   }
 
-  const activeIdx = highlights.indexOf(active);
+  const activeIdx = highlightIndexById.get(active.id) ?? 0;
   const selCount = highlights.filter((h) => h.selected).length;
   const durSec = active.endSec - active.startSec;
   const srcImg = metadata?.thumbnail || '';
   const proxyVideoUrl = session.proxyPath ? studioApi.toAssetUrl(session.proxyPath) : '';
-  const filmstripThumbs = session.thumbs.map((p) => studioApi.toAssetUrl(p));
 
   const seekVideoTo = (sec: number) => {
     setCurrentTime(sec);
@@ -484,7 +494,7 @@ export function HighlightsScreen() {
                 <div className="p-4 text-center muted text-xs">{t('highlights.emptyFilter')}</div>
               ) : (
                 filtered.map((h) => {
-                  const num = highlights.indexOf(h) + 1;
+                  const num = (highlightIndexById.get(h.id) ?? 0) + 1;
                   const scoreCls =
                     h.virality_score >= 8 ? 'score-high' : h.virality_score >= 5 ? 'score-mid' : 'score-low';
                   return (
@@ -554,7 +564,9 @@ export function HighlightsScreen() {
                 }}
                 onTimeUpdate={(e) => {
                   const v = e.currentTarget;
-                  setCurrentTime(v.currentTime);
+                  if (!f.playing) {
+                    setCurrentTime(v.currentTime);
+                  }
                   if (v.currentTime >= active.endSec && !v.paused) {
                     v.pause();
                     patchHlFilter({ playing: false });
@@ -872,11 +884,23 @@ export function HighlightsScreen() {
               {Array.from({ length: 8 }).map((_, i) => {
                 const bgUrl = filmstripThumbs[i % Math.max(1, filmstripThumbs.length)] || srcImg;
                 return (
-                  <div
-                    key={i}
-                    className="dock-film-cell"
-                    style={bgUrl ? { backgroundImage: `url('${bgUrl}')` } : undefined}
-                  />
+                  <div key={i} className="dock-film-cell" style={{ overflow: 'hidden' }}>
+                    {bgUrl && (
+                      <img
+                        src={bgUrl}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                          display: 'block',
+                          pointerEvents: 'none'
+                        }}
+                      />
+                    )}
+                  </div>
                 );
               })}
               <div className="dock-handle is-left" title="Clip start" />

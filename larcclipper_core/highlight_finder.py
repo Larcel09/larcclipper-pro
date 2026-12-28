@@ -207,8 +207,11 @@ def list_ai_models(
     api_key: Optional[str],
 ) -> List[Dict[str, str]]:
     """Fetch live model list from an OpenAI-compatible ``/models`` endpoint."""
-    client = _make_client(base_url, api_key, timeout=25.0)
-    resp = client.models.list()
+    try:
+        client = _make_client(base_url, api_key, timeout=25.0)
+        resp = client.models.list()
+    except Exception as exc:
+        raise RuntimeError(_redact_secret(str(exc), api_key)) from None
     models: List[Dict[str, str]] = []
     seen: set[str] = set()
     for m in resp.data:
@@ -231,13 +234,16 @@ def test_ai_connection(
     models = list_ai_models(base_url, api_key)
     model_id = (model or "").strip()
     if model_id:
-        client = _make_client(base_url, api_key, timeout=30.0)
-        resp = client.chat.completions.create(
-            model=model_id,
-            messages=[{"role": "user", "content": "Reply with OK"}],
-            max_tokens=8,
-            temperature=0,
-        )
+        try:
+            client = _make_client(base_url, api_key, timeout=30.0)
+            resp = client.chat.completions.create(
+                model=model_id,
+                messages=[{"role": "user", "content": "Reply with OK"}],
+                max_tokens=8,
+                temperature=0,
+            )
+        except Exception as exc:
+            raise RuntimeError(_redact_secret(str(exc), api_key)) from None
         reply = (resp.choices[0].message.content or "").strip() if resp.choices else ""
         return {"ok": True, "model_count": len(models), "model": model_id, "reply": reply}
     return {"ok": True, "model_count": len(models), "model": None, "reply": ""}
@@ -700,12 +706,15 @@ def generate_social_title(
         output_language=output_language,
         platform=platform,
     )
-    client = _make_client(base_url, api_key, timeout=60.0)
-    resp = client.chat.completions.create(
-        model=model.strip(),
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.6,
-    )
+    try:
+        client = _make_client(base_url, api_key, timeout=60.0)
+        resp = client.chat.completions.create(
+            model=model.strip(),
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.6,
+        )
+    except Exception as exc:
+        raise RuntimeError(_redact_secret(str(exc), api_key)) from None
     raw = _strip_code_fences((resp.choices[0].message.content or "").strip() if resp.choices else "")
     start = raw.find("{")
     end = raw.rfind("}")

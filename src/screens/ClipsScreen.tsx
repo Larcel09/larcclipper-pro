@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   AlertTriangle,
@@ -45,8 +45,10 @@ const REFRAME_LABEL_KEYS = {
 type ReframeLabelKey = (typeof REFRAME_LABEL_KEYS)[keyof typeof REFRAME_LABEL_KEYS];
 
 function getReframeModeKey(mode?: string): ReframeLabelKey {
-  const norm = (mode || '').trim().toLowerCase() as keyof typeof REFRAME_LABEL_KEYS;
-  return REFRAME_LABEL_KEYS[norm] ?? 'style.modeSpeaker';
+  const norm = (mode || '').trim().toLowerCase();
+  return Object.hasOwn(REFRAME_LABEL_KEYS, norm)
+    ? REFRAME_LABEL_KEYS[norm as keyof typeof REFRAME_LABEL_KEYS]
+    : 'style.modeSpeaker';
 }
 
 export function ClipsScreen() {
@@ -119,13 +121,22 @@ export function ClipsScreen() {
     }
   }, [youtubeAccounts, selectedAccountId, defaultAccount]);
 
-  const list = clips.filter((c) => {
-    if (cf.project !== 'all' && c.projectId !== cf.project) return false;
-    if (cf.status !== 'all' && c.status !== cf.status) return false;
-    return true;
-  });
+  const list = useMemo(
+    () =>
+      clips.filter((c) => {
+        if (cf.project !== 'all' && c.projectId !== cf.project) return false;
+        if (cf.status !== 'all' && c.status !== cf.status) return false;
+        return true;
+      }),
+    [clips, cf.project, cf.status]
+  );
 
-  const activeClip = clips.find((c) => c.id === drawerId) ?? null;
+  const selectedIdSet = useMemo(() => new Set(cf.selectedIds), [cf.selectedIds]);
+
+  const activeClip = useMemo(
+    () => clips.find((c) => c.id === drawerId) ?? null,
+    [clips, drawerId]
+  );
 
   const statusChips: { id: 'all' | ClipStatus; label: string }[] = [
     { id: 'all', label: t('clips.statusAll') },
@@ -334,12 +345,18 @@ export function ClipsScreen() {
                   : c.status === 'scheduled'
                   ? t('clips.statusScheduled')
                   : t('clips.statusRendered');
-              const checked = cf.selectedIds.includes(c.id);
+              const checked = selectedIdSet.has(c.id);
               return (
                 <article key={c.id} className="clip-poster-item">
                   <div className="clip-poster-frame" onClick={() => setClipDrawerId(c.id)}>
                     {c.thumb ? (
-                      <img src={c.thumb} style={{ objectPosition: c.cropPos }} alt={c.title} />
+                      <img
+                        src={c.thumb}
+                        loading="lazy"
+                        decoding="async"
+                        style={{ objectPosition: c.cropPos }}
+                        alt={c.title}
+                      />
                     ) : (
                       <div className="flex items-center justify-center w-full h-full muted">
                         <Film size={24} />

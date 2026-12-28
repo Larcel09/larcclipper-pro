@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 import sys
 from pathlib import Path
@@ -80,15 +81,14 @@ def _norm_key(value: Optional[str]) -> str:
     return re.sub(r"[^a-z0-9]+", "", (value or "").strip().lower())
 
 
-def get_bundled_fonts_dir() -> Optional[Path]:
-    """Locate bundled ``assets/fonts`` in dev or PyInstaller frozen builds."""
+@lru_cache(maxsize=8)
+def _find_bundled_fonts_dir_cached(meipass: Optional[str], frozen: bool, executable: str) -> Optional[Path]:
     candidates: List[Path] = []
-    meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        candidates.append(Path(str(meipass)) / "assets" / "fonts")
+        candidates.append(Path(meipass) / "assets" / "fonts")
 
-    if getattr(sys, "frozen", False):
-        exe_dir = Path(sys.executable).resolve().parent
+    if frozen:
+        exe_dir = Path(executable).resolve().parent
         candidates.append(exe_dir / "assets" / "fonts")
         candidates.append(exe_dir / "_internal" / "assets" / "fonts")
 
@@ -101,6 +101,16 @@ def get_bundled_fonts_dir() -> Optional[Path]:
         ):
             return cand
     return None
+
+
+def get_bundled_fonts_dir() -> Optional[Path]:
+    """Locate bundled ``assets/fonts`` in dev or PyInstaller frozen builds."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    return _find_bundled_fonts_dir_cached(
+        str(meipass) if meipass else None,
+        bool(getattr(sys, "frozen", False)),
+        str(sys.executable),
+    )
 
 
 def list_bundled_fonts() -> List[Dict[str, str]]:
@@ -175,9 +185,11 @@ def resolve_font_path(font_name: Optional[str] = None) -> Optional[Path]:
 
 
 def resolve_ass_font_name(font_name: Optional[str], default: str = "Plus Jakarta Sans ExtraBold") -> str:
-    """Resolve a UI/preset font name to its bundled ASS family name when available."""
+    """Resolve a UI/preset font name to its bundled ASS family name and strip ASS control characters."""
     raw = (font_name or "").strip() or default
     key = _norm_key(raw)
     if key in _ASS_NAME_BY_ALIAS:
         return _ASS_NAME_BY_ALIAS[key]
-    return raw
+    sanitized = re.sub(r"[\r\n,{}\\\x00-\x1f]+", " ", raw)
+    sanitized = re.sub(r"\s+", " ", sanitized).strip()
+    return sanitized or default

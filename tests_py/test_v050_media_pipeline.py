@@ -395,6 +395,7 @@ def test_clip_processor_shifts_ass_captions_by_intro_hold_and_fails_loudly_on_tt
         "process_selected_highlights",
         {
             "session_dir": str(sdir_a),
+            "sessions_dir": str(tmp_path),
             "highlights": [],
             "elevenlabs_api_key": "el_sidecar_999",
         },

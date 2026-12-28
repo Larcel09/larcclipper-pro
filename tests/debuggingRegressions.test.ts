@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildCaptionGroups, getActiveCaptionGroup } from '@/lib/captionEngine';
+import { buildCaptionGroups, buildCaptionLine, getActiveCaptionGroup } from '@/lib/captionEngine';
 import {
   DEFAULT_STYLE_GLOBAL,
   OUTPUT_LANGUAGE_CODES,
   formatOutputLanguageLabel,
-  groupSubtitleTracks
+  groupSubtitleTracks,
+  normalizeCaptionPresetId,
+  normalizeHookStyleId,
+  sanitizeHexColor
 } from '@/lib/defaults';
 import { enLocale } from '@/i18n/locales/en';
 import { idLocale } from '@/i18n/locales/id';
@@ -17,7 +20,7 @@ import {
   createAudioPreviewController,
   isAudioAbortError
 } from '@/screens/StyleScreen';
-import { studioApi } from '@/services/api';
+import { buildRenderOptions, isValidAiBaseUrl, studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 import type { ClipItem, Highlight, SubtitleTrack } from '@/types/domain';
 
@@ -1062,5 +1065,78 @@ describe('Frontend Bridge, Store & UI Debugging Regressions', () => {
     expect(idLocale.onboarding.testingConn).toBeTruthy();
     expect(enLocale.settings.testingConnBtn).toBeTruthy();
     expect(idLocale.settings.testingConnBtn).toBeTruthy();
+  });
+
+  it('positions frameless window controls flush at top-right with native Windows geometry and Restore icon support', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/studio.css'), 'utf8');
+    const navSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/layout/FloatingPillNav.tsx'),
+      'utf8'
+    );
+
+    expect(css).toMatch(/\.corner-window-controls\s*\{[^}]*top:\s*0;[^}]*right:\s*0;[^}]*gap:\s*0;/s);
+    expect(css).toMatch(/\.win-btn\s*\{[^}]*width:\s*46px;[^}]*height:\s*32px;[^}]*border-radius:\s*0;/s);
+    expect(css).toMatch(/\.win-btn\.is-close:hover\s*\{[^}]*background:\s*#c42b1c;/s);
+    expect(navSrc).toContain('studioApi.windowIsMaximized()');
+    expect(navSrc).toContain('studioApi.onWindowResized');
+    expect(navSrc).toContain("isMaximized ? 'Restore' : 'Maximize'");
+  });
+
+  it('hardens prototype lookups, media/AI URL validation, CSS hex colors, and render file affixes', () => {
+    // Prototype-chain keys must never resolve to Object.prototype functions
+    const line = buildCaptionLine(['constructor', 'toString', 'valueOf'], {
+      captionCase: 'caps',
+      highlightKeywords: true,
+      autoEmoji: true
+    });
+    expect(typeof line.emoji).toBe('string');
+    expect(line.emoji).toBe('🔥');
+    expect(normalizeCaptionPresetId('constructor')).toBe('viral_pop');
+    expect(normalizeHookStyleId('toString')).toBe('bold_headline');
+
+    // toAssetUrl blocks dangerous schemes and untrusted http:// while keeping safe media URLs
+    expect(studioApi.toAssetUrl('javascript:alert(1)')).toBe('');
+    expect(studioApi.toAssetUrl('vbscript:msgbox(1)')).toBe('');
+    expect(studioApi.toAssetUrl('data:text/html,<script>alert(1)</script>')).toBe('');
+    expect(studioApi.toAssetUrl('http://evil.example/img.png')).toBe('');
+    expect(studioApi.toAssetUrl('https://i.ytimg.com/vi/abc/hqdefault.jpg')).toBe(
+      'https://i.ytimg.com/vi/abc/hqdefault.jpg'
+    );
+    expect(studioApi.toAssetUrl('http://asset.localhost/C%3A%2Fclip.mp4')).toBe(
+      'http://asset.localhost/C%3A%2Fclip.mp4'
+    );
+
+    // AI baseUrl validation requires HTTPS for remote endpoints and allows localhost HTTP
+    expect(isValidAiBaseUrl('https://api.openai.com/v1')).toBe(true);
+    expect(isValidAiBaseUrl('http://127.0.0.1:11434/v1')).toBe(true);
+    expect(isValidAiBaseUrl('http://localhost:11434/v1')).toBe(true);
+    expect(isValidAiBaseUrl('')).toBe(true);
+    expect(isValidAiBaseUrl('http://evil.example/v1')).toBe(false);
+    expect(isValidAiBaseUrl('https://user:pass@api.openai.com/v1')).toBe(false);
+    expect(isValidAiBaseUrl('file:///etc/passwd')).toBe(false);
+
+    // Hex color validator blocks CSS injection payloads
+    expect(sanitizeHexColor('#FACC15')).toBe('#FACC15');
+    expect(sanitizeHexColor('#0f0')).toBe('#00FF00');
+    expect(sanitizeHexColor('#fff; background: url(https://evil.example)')).toBe('#FACC15');
+
+    // Render options strip path traversal from filePrefix/fileSuffix
+    const opts = buildRenderOptions(DEFAULT_STYLE_GLOBAL, {
+      useGpu: true,
+      quality: 'balanced',
+      paddingBefore: 1.5,
+      paddingAfter: 2.5,
+      filePrefix: '../evil/pre_',
+      fileSuffix: '..\\..\\suf'
+    });
+    expect(opts.file_prefix).toBe('evilpre_');
+    expect(opts.file_suffix).toBe('suf');
+
+    // HighlightsScreen must not interpolate CSS backgroundImage url('...')
+    const hlSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/screens/HighlightsScreen.tsx'),
+      'utf8'
+    );
+    expect(hlSrc).not.toContain("backgroundImage: `url('${bgUrl}')`");
   });
 });

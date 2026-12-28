@@ -421,6 +421,8 @@ const initialLang = (boot.lang ?? (safeLocalGet('lc_lang') as LangCode | null) ?
 const initialSetupDone = safeLocalGet('lc_setup_done') === 'true';
 const initialGpuEnabled = safeLocalGet('lc_gpu_enabled') !== 'false';
 
+const toastTimers = new Map<string, number>();
+
 export const useStudioStore = create<StudioState>((set, get) => ({
   theme: initialTheme,
   mode: initialMode,
@@ -540,7 +542,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   runtime: {
     isNative: false,
-    version: '0.5.5',
+    version: '0.5.6',
     exeDir: '',
     appDataDir: '',
     sessionsDir: '',
@@ -639,12 +641,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { id, message, kind }] }));
     if (typeof window !== 'undefined') {
-      window.setTimeout(() => {
+      const timerId = window.setTimeout(() => {
+        toastTimers.delete(id);
         get().dismissToast(id);
       }, 4200);
+      toastTimers.set(id, timerId);
     }
   },
-  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  dismissToast: (id) => {
+    const timerId = toastTimers.get(id);
+    if (timerId !== undefined && typeof window !== 'undefined') {
+      window.clearTimeout(timerId);
+      toastTimers.delete(id);
+    }
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  },
 
   patchOnboarding: (patch) => set((s) => ({ onboarding: { ...s.onboarding, ...patch } })),
   patchCreate: (patch) => set((s) => ({ create: { ...s.create, ...patch } })),

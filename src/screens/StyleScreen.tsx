@@ -37,7 +37,8 @@ import {
   HOOK_STYLE_PRESETS,
   captionFontFamilyCss,
   normalizeCaptionPresetId,
-  normalizeHookStyleId
+  normalizeHookStyleId,
+  sanitizeHexColor
 } from '@/lib/defaults';
 import { fmtSec, shortWords } from '@/lib/format';
 import { studioApi } from '@/services/api';
@@ -169,7 +170,7 @@ function renderHookBannerContent(
   accentColor: string,
   compact = false
 ) {
-  const accent = accentColor || '#FACC15';
+  const accent = sanitizeHexColor(accentColor, '#FACC15');
   const fs = compact ? 9.5 : 11;
 
   if (hookStyle === 'bold_headline') {
@@ -238,13 +239,12 @@ function renderHookBannerContent(
     return (
       <div
         style={{
-          background: 'rgba(14, 16, 22, 0.86)',
+          background: 'linear-gradient(180deg, rgba(20, 23, 32, 0.92), rgba(11, 13, 19, 0.94))',
           color: '#F8FAFC',
           borderRadius: compact ? 7 : 10,
           padding: compact ? '4px 8px 5px' : '6px 12px 7px',
           border: '1px solid rgba(255,255,255,0.18)',
           boxShadow: '0 4px 16px rgba(0,0,0,0.55)',
-          backdropFilter: 'blur(8px)',
           maxWidth: '100%'
         }}
       >
@@ -572,6 +572,9 @@ export function StyleScreen() {
     audio.volume = Math.max(0, Math.min(1, rawPct / 100));
   }, [previewAudioMode, st.sfxVolume, st.hookTtsVolume]);
 
+  const hookDragRafRef = useRef<number | null>(null);
+  const hookDragPendingRef = useRef<{ hookPosX: number; hookPosY: number } | null>(null);
+
   const finishHookDrag = (
     target: HTMLDivElement,
     pointerId: number,
@@ -579,6 +582,14 @@ export function StyleScreen() {
   ) => {
     const drag = hookDragRef.current;
     if (!drag || drag.pointerId !== pointerId) return;
+    if (hookDragRafRef.current !== null) {
+      window.cancelAnimationFrame(hookDragRafRef.current);
+      hookDragRafRef.current = null;
+    }
+    if (hookDragPendingRef.current) {
+      patchActiveStyle(hookDragPendingRef.current);
+      hookDragPendingRef.current = null;
+    }
     hookDragRef.current = null;
     setDraggingHook(false);
     if (target.hasPointerCapture?.(pointerId)) {
@@ -621,8 +632,17 @@ export function StyleScreen() {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      videoRef.current?.pause();
-      secondaryVideoRef.current?.pause();
+      if (hookDragRafRef.current !== null) {
+        window.cancelAnimationFrame(hookDragRafRef.current);
+        hookDragRafRef.current = null;
+      }
+      for (const el of [videoRef.current, secondaryVideoRef.current]) {
+        if (el) {
+          el.pause();
+          el.removeAttribute('src');
+          el.load();
+        }
+      }
       audioControllerRef.current?.stop(true);
     };
   }, []);
@@ -1081,7 +1101,11 @@ export function StyleScreen() {
               });
             }
           }}
-          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onTimeUpdate={(e) => {
+            if (!playingRef.current) {
+              setCurrentTime(e.currentTarget.currentTime);
+            }
+          }}
           onEnded={() => {
             setPlaying(false);
             secondaryVideoRef.current?.pause();
@@ -2337,7 +2361,16 @@ export function StyleScreen() {
                   if (rect.width <= 0 || rect.height <= 0) return;
                   const rawX = ((e.clientX - drag.offsetX - rect.left) / rect.width) * 100;
                   const rawY = ((e.clientY - drag.offsetY - rect.top) / rect.height) * 100;
-                  patchActiveStyle(clampHookPreviewPosition(rawX, rawY));
+                  hookDragPendingRef.current = clampHookPreviewPosition(rawX, rawY);
+                  if (hookDragRafRef.current === null) {
+                    hookDragRafRef.current = window.requestAnimationFrame(() => {
+                      hookDragRafRef.current = null;
+                      if (hookDragPendingRef.current) {
+                        patchActiveStyle(hookDragPendingRef.current);
+                        hookDragPendingRef.current = null;
+                      }
+                    });
+                  }
                 }}
                 onPointerUp={(e) => finishHookDrag(e.currentTarget, e.pointerId, true)}
                 onPointerCancel={(e) => finishHookDrag(e.currentTarget, e.pointerId, false)}

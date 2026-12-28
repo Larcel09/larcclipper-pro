@@ -96,6 +96,8 @@ excludes = [
     "jupyter",
     "notebook",
     "pytest",
+    "pydoc",
+    "email.test",
     "torch",
     "tensorflow",
     "yt_dlp",  # yt-dlp runs as managed on-demand external executable in AppData/bin

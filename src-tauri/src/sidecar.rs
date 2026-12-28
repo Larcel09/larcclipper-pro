@@ -139,6 +139,7 @@ mod win_job {
             cb_job_object_info_length: u32,
         ) -> i32;
         fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
     }
 
     #[cfg(not(test))]
@@ -161,6 +162,7 @@ mod win_job {
                 std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
             );
             if ok == 0 {
+                CloseHandle(h);
                 return None;
             }
             Some(JobHandle(h as usize))
@@ -178,6 +180,19 @@ mod win_job {
     }
 }
 
+#[cfg(all(windows, not(test)))]
+fn system32_exe(name: &str) -> PathBuf {
+    let sys_root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let full = sys_root.join("System32").join(name);
+    if full.is_file() {
+        full
+    } else {
+        PathBuf::from(name)
+    }
+}
+
 /// Terminate active Python sidecar processes (and their child FFmpeg/yt-dlp trees) matching `tag`.
 #[cfg(not(test))]
 pub fn cancel_sidecar_jobs(tag: Option<&str>) -> usize {
@@ -185,7 +200,7 @@ pub fn cancel_sidecar_jobs(tag: Option<&str>) -> usize {
     for &pid in &pids {
         #[cfg(windows)]
         {
-            let mut killer = Command::new("taskkill");
+            let mut killer = Command::new(system32_exe("taskkill.exe"));
             killer.args(["/F", "/T", "/PID", &pid.to_string()]);
             killer.creation_flags(CREATE_NO_WINDOW);
             let _ = killer.status();
@@ -204,15 +219,16 @@ pub fn cancel_sidecar_jobs(tag: Option<&str>) -> usize {
 pub enum SidecarTarget {
     FrozenBinary(PathBuf),
     PythonModule { python: String, workdir: PathBuf },
+    MissingFrozen(PathBuf),
 }
 
-/// Resolve frozen sidecar next to executable first (`sidecar/larcclipper-sidecar.exe`
-/// or `larcclipper-sidecar.exe`), falling back to `python -m larcclipper_core.sidecar` in dev.
-pub fn resolve_sidecar_target() -> SidecarTarget {
+fn compute_sidecar_target() -> SidecarTarget {
+    let mut expected_frozen = PathBuf::from(sidecar_exe_name());
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            expected_frozen = dir.join("sidecar").join(sidecar_exe_name());
             let candidates = [
-                dir.join("sidecar").join(sidecar_exe_name()),
+                expected_frozen.clone(),
                 dir.join(sidecar_exe_name()),
                 dir.join("binaries").join(sidecar_exe_name()),
             ];
@@ -224,40 +240,59 @@ pub fn resolve_sidecar_target() -> SidecarTarget {
         }
     }
 
+    // Production release builds fail closed instead of executing arbitrary PATH `python`.
+    #[cfg(all(not(debug_assertions), not(test)))]
+    {
+        return SidecarTarget::MissingFrozen(expected_frozen);
+    }
+
     // Walk up from current dir / exe dir to locate repo root containing `larcclipper_core/`
-    let mut search_roots = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        search_roots.push(cwd);
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            search_roots.push(parent.to_path_buf());
+    #[cfg(any(debug_assertions, test))]
+    {
+        let _ = expected_frozen;
+        let mut search_roots = Vec::new();
+        if let Ok(cwd) = std::env::current_dir() {
+            search_roots.push(cwd);
         }
-    }
-
-    for root in search_roots {
-        let mut cursor = Some(root.as_path());
-        while let Some(dir) = cursor {
-            if dir.join("larcclipper_core").join("sidecar.py").is_file() {
-                return SidecarTarget::PythonModule {
-                    python: std::env::var("LARCCLIPPER_PYTHON").unwrap_or_else(|_| "python".into()),
-                    workdir: dir.to_path_buf(),
-                };
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                search_roots.push(parent.to_path_buf());
             }
-            cursor = dir.parent();
+        }
+
+        for root in search_roots {
+            let mut cursor = Some(root.as_path());
+            while let Some(dir) = cursor {
+                if dir.join("larcclipper_core").join("sidecar.py").is_file() {
+                    return SidecarTarget::PythonModule {
+                        python: std::env::var("LARCCLIPPER_PYTHON")
+                            .unwrap_or_else(|_| "python".into()),
+                        workdir: dir.to_path_buf(),
+                    };
+                }
+                cursor = dir.parent();
+            }
+        }
+
+        SidecarTarget::PythonModule {
+            python: std::env::var("LARCCLIPPER_PYTHON").unwrap_or_else(|_| "python".into()),
+            workdir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         }
     }
+}
 
-    SidecarTarget::PythonModule {
-        python: std::env::var("LARCCLIPPER_PYTHON").unwrap_or_else(|_| "python".into()),
-        workdir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-    }
+/// Resolve frozen sidecar next to executable first (`sidecar/larcclipper-sidecar.exe`
+/// or `larcclipper-sidecar.exe`), falling back to `python -m larcclipper_core.sidecar` in dev.
+pub fn resolve_sidecar_target() -> SidecarTarget {
+    static CACHED: OnceLock<SidecarTarget> = OnceLock::new();
+    CACHED.get_or_init(compute_sidecar_target).clone()
 }
 
 pub fn sidecar_mode_label() -> String {
     match resolve_sidecar_target() {
         SidecarTarget::FrozenBinary(p) => format!("frozen ({})", p.display()),
         SidecarTarget::PythonModule { python, .. } => format!("python ({python})"),
+        SidecarTarget::MissingFrozen(p) => format!("missing ({})", p.display()),
     }
 }
 
@@ -285,32 +320,65 @@ pub fn parse_sidecar_line(line: &str) -> Option<SidecarMessage> {
         Ok(v) => v,
         Err(_) => return Some(SidecarMessage::RawLog(trimmed.to_string())),
     };
-    let msg_type = parsed.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    let Value::Object(mut map) = parsed else {
+        return None;
+    };
+    let msg_type = map
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     if msg_type == "event" {
-        let ev_name = parsed
-            .get("event")
-            .and_then(|v| v.as_str())
-            .unwrap_or("log")
-            .to_string();
-        let data = parsed.get("data").cloned().unwrap_or_else(|| json!({}));
+        let ev_name = map
+            .remove("event")
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| "log".to_string());
+        let data = map.remove("data").unwrap_or_else(|| json!({}));
         return Some(SidecarMessage::Event { name: ev_name, data });
     }
     if msg_type == "response" {
-        let id = parsed.get("id").and_then(|v| v.as_str()).map(|s| s.to_string());
-        let ok = parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        let id = map
+            .remove("id")
+            .and_then(|v| v.as_str().map(str::to_string));
+        let ok = map.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
         let result = if ok {
-            Ok(parsed.get("data").cloned().unwrap_or_else(|| json!({})))
+            Ok(map.remove("data").unwrap_or_else(|| json!({})))
         } else {
-            let err = parsed
-                .get("error")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Sidecar command failed")
-                .to_string();
+            let err = map
+                .remove("error")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_else(|| "Sidecar command failed".to_string());
             Err(err)
         };
         return Some(SidecarMessage::Response { id, result });
     }
     None
+}
+
+pub fn redact_secrets_in_text(text: &str, secrets: &[String]) -> String {
+    let mut out = text.to_string();
+    for secret in secrets {
+        if secret.len() >= 6 && out.contains(secret.as_str()) {
+            out = out.replace(secret.as_str(), "[REDACTED]");
+        }
+    }
+    out
+}
+
+#[cfg(not(test))]
+fn collect_param_secrets(params: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Value::Object(map) = params {
+        for key in ["api_key", "elevenlabs_api_key"] {
+            if let Some(s) = map.get(key).and_then(|v| v.as_str()) {
+                let trimmed = s.trim();
+                if trimmed.len() >= 6 {
+                    out.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Read lines using lossy UTF-8 decoding so non-UTF8 bytes from native C/C++ libraries
@@ -338,6 +406,7 @@ pub fn call_sidecar_blocking(
     command: &str,
     params: Value,
 ) -> Result<Value, String> {
+    let secrets = collect_param_secrets(&params);
     let target = resolve_sidecar_target();
     let mut cmd = match target {
         SidecarTarget::FrozenBinary(ref path) => Command::new(path),
@@ -349,6 +418,12 @@ pub fn call_sidecar_blocking(
             c.args(["-m", "larcclipper_core.sidecar"]);
             c.current_dir(workdir);
             c
+        }
+        SidecarTarget::MissingFrozen(ref expected) => {
+            return Err(format!(
+                "Frozen Python sidecar is missing at '{}'. Please reinstall or update LarcClipper Pro.",
+                expected.display()
+            ));
         }
     };
 
@@ -381,12 +456,11 @@ pub fn call_sidecar_blocking(
     });
 
     if let Some(mut stdin) = child.stdin.take() {
-        let write_res = serde_json::to_string(&req_payload)
-            .map_err(|e| e.to_string())
-            .and_then(|line| {
+        let write_res = serde_json::to_writer(&mut stdin, &req_payload)
+            .map_err(|e| format!("Failed serializing request to sidecar: {e}"))
+            .and_then(|_| {
                 stdin
-                    .write_all(line.as_bytes())
-                    .and_then(|_| stdin.write_all(b"\n"))
+                    .write_all(b"\n")
                     .and_then(|_| stdin.flush())
                     .map_err(|e| format!("Failed writing request to sidecar: {e}"))
             });
@@ -395,7 +469,7 @@ pub fn call_sidecar_blocking(
             unregister_active_pid(child_pid);
             let _ = child.kill();
             let _ = child.wait();
-            return Err(err);
+            return Err(redact_secrets_in_text(&err, &secrets));
         }
     }
 
@@ -405,37 +479,47 @@ pub fn call_sidecar_blocking(
         .ok_or_else(|| "Sidecar stdout pipe unavailable".to_string())?;
     let stderr = child.stderr.take();
 
+    // Capture up to 64 KB of stderr AND keep draining to EOF so native libs (MediaPipe/OpenCV)
+    // never crash with BrokenPipeError when emitting verbose warnings on long renders.
     let stderr_handle = std::thread::spawn(move || {
         let mut raw = Vec::new();
-        if let Some(se) = stderr {
-            let mut limited = se.take(65_536);
+        if let Some(mut se) = stderr {
+            let mut limited = (&mut se).take(65_536);
             let _ = limited.read_to_end(&mut raw);
+            let _ = std::io::copy(&mut se, &mut std::io::sink());
         }
         String::from_utf8_lossy(&raw).into_owned()
     });
 
     let mut final_result: Option<Result<Value, String>> = None;
-    let reader = BufReader::new(stdout);
-    read_lossy_lines(reader, |line| {
-        match parse_sidecar_line(line) {
-            Some(SidecarMessage::RawLog(trimmed)) => {
-                if let Some(handle) = app {
-                    let _ = handle.emit("sidecar:log", json!({ "message": trimmed }));
-                }
+    let reader = BufReader::with_capacity(64 * 1024, stdout);
+    read_lossy_lines(reader, |line| match parse_sidecar_line(line) {
+        Some(SidecarMessage::RawLog(trimmed)) => {
+            if let Some(handle) = app {
+                let safe_msg = redact_secrets_in_text(&trimmed, &secrets);
+                let _ = handle.emit("sidecar:log", json!({ "message": safe_msg }));
             }
-            Some(SidecarMessage::Event { name, data }) => {
-                if let Some(handle) = app {
-                    let channel = map_sidecar_event_channel(name.as_str());
-                    let _ = handle.emit(channel, data);
-                }
-            }
-            Some(SidecarMessage::Response { id, result }) => {
-                if id.is_none() || id.as_deref() == Some(req_id.as_str()) {
-                    final_result = Some(result);
-                }
-            }
-            None => {}
         }
+        Some(SidecarMessage::Event { name, mut data }) => {
+            if !secrets.is_empty() {
+                if let Some(msg) = data.get("message").and_then(|v| v.as_str()) {
+                    let safe_msg = redact_secrets_in_text(msg, &secrets);
+                    if let Some(obj) = data.as_object_mut() {
+                        obj.insert("message".into(), Value::String(safe_msg));
+                    }
+                }
+            }
+            if let Some(handle) = app {
+                let channel = map_sidecar_event_channel(name.as_str());
+                let _ = handle.emit(channel, data);
+            }
+        }
+        Some(SidecarMessage::Response { id, result }) => {
+            if id.is_none() || id.as_deref() == Some(req_id.as_str()) {
+                final_result = Some(result.map_err(|e| redact_secrets_in_text(&e, &secrets)));
+            }
+        }
+        None => {}
     });
 
     let status = child.wait().map_err(|e| {
@@ -443,7 +527,7 @@ pub fn call_sidecar_blocking(
         e.to_string()
     })?;
     unregister_active_pid(child_pid);
-    let stderr_text = stderr_handle.join().unwrap_or_default();
+    let stderr_text = redact_secrets_in_text(&stderr_handle.join().unwrap_or_default(), &secrets);
 
     if let Some(res) = final_result {
         return res;

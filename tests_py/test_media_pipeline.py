@@ -145,7 +145,7 @@ def test_session_and_clips_persistence_round_trip(tmp_path: Path) -> None:
     clips = session.list_all_clips(tmp_path)
     assert len(clips) == 1
     assert clips[0]["title"] == "Clip 1"
-    assert session.delete_clip(cdir) is True
+    assert session.delete_clip(cdir, sessions_root=tmp_path) is True
     assert session.list_all_clips(tmp_path) == []
 
 

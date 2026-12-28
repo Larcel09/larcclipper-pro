@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 import sys
 import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+_ALLOWED_AUDIO_EXTS = frozenset({".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac", ".opus"})
 
 BUNDLED_SFX_SPECS: Tuple[Dict[str, Any], ...] = (
     {
@@ -71,15 +74,14 @@ def _probe_wav_duration_ms(path: Path, fallback_ms: int = 0) -> int:
     return fallback_ms
 
 
-def get_bundled_sfx_dir() -> Optional[Path]:
-    """Locate bundled ``assets/sfx`` in dev or PyInstaller frozen builds."""
+@lru_cache(maxsize=8)
+def _find_bundled_sfx_dir_cached(meipass: Optional[str], frozen: bool, executable: str) -> Optional[Path]:
     candidates: List[Path] = []
-    meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        candidates.append(Path(str(meipass)) / "assets" / "sfx")
+        candidates.append(Path(meipass) / "assets" / "sfx")
 
-    if getattr(sys, "frozen", False):
-        exe_dir = Path(sys.executable).resolve().parent
+    if frozen:
+        exe_dir = Path(executable).resolve().parent
         candidates.append(exe_dir / "assets" / "sfx")
         candidates.append(exe_dir / "_internal" / "assets" / "sfx")
 
@@ -92,6 +94,16 @@ def get_bundled_sfx_dir() -> Optional[Path]:
         ):
             return cand
     return None
+
+
+def get_bundled_sfx_dir() -> Optional[Path]:
+    """Locate bundled ``assets/sfx`` in dev or PyInstaller frozen builds."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    return _find_bundled_sfx_dir_cached(
+        str(meipass) if meipass else None,
+        bool(getattr(sys, "frozen", False)),
+        str(sys.executable),
+    )
 
 
 def list_bundled_sfx() -> List[Dict[str, Any]]:
@@ -142,8 +154,8 @@ def resolve_sfx_path(
     if not raw_preset or raw_preset == "custom":
         if custom_path:
             candidate = Path(str(custom_path).strip())
-            if candidate.is_file():
-                return candidate
+            if candidate.is_file() and candidate.suffix.lower() in _ALLOWED_AUDIO_EXTS:
+                return candidate.resolve()
         return None
 
     key = _norm_key(raw_preset)

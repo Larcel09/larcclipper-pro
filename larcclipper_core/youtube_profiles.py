@@ -113,10 +113,12 @@ def _candidate_browser_paths() -> Dict[str, List[Path]]:
     return {
         "chrome": _dedupe_paths(
             [
+                "/usr/bin/google-chrome",
+                "/usr/bin/google-chrome-stable",
+                "/opt/google/chrome/chrome",
                 shutil.which("google-chrome"),
                 shutil.which("google-chrome-stable"),
                 shutil.which("chrome"),
-                "/usr/bin/google-chrome",
             ]
         ),
     }
@@ -416,6 +418,12 @@ def begin_native_login(
 
     close_pending_login(profile_id)
     profile_dir.mkdir(parents=True, exist_ok=True)
+    active_upload_lock = profile_dir / _UPLOAD_LOCK_FILENAME
+    if active_upload_lock.exists() and not _is_lockfile_stale(active_upload_lock):
+        raise RuntimeError(
+            "An upload is currently running on this YouTube channel profile. "
+            "Wait for it to finish before starting a new sign-in session."
+        )
 
     cmd = [
         browser_info["browserPath"],
@@ -813,11 +821,17 @@ def profile_upload_lock(
                 fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
             except FileExistsError:
                 if _is_lockfile_stale(lock_path):
+                    # Atomically claim stale lockfile via rename before unlink to prevent TOCTOU race
+                    stale_claim = resolved / f".larc_upload.stale.{os.getpid()}.{uuid.uuid4().hex}"
                     try:
-                        lock_path.unlink(missing_ok=True)
+                        os.replace(str(lock_path), str(stale_claim))
+                        stale_claim.unlink(missing_ok=True)
                         continue
                     except OSError:
-                        pass
+                        try:
+                            stale_claim.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError(

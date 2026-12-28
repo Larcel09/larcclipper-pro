@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ from .helpers import (
     build_ytdlp_common_args,
     resolve_managed_binary,
     run_hidden,
+    validate_remote_media_url,
 )
 
 ProgressFn = Callable[[float, str], None]
@@ -40,17 +42,20 @@ def extract_filmstrip_thumbs(
     if len(existing) >= max(4, count // 2):
         return existing
 
-    # Compute fps to yield ~`count` evenly spaced frames across the whole video
+    # Compute fps to yield ~`count` evenly spaced frames across the whole video using keyframes only
     fps = max(0.01, count / max(duration, 12.0)) if duration > 0 else 0.1
     out_pattern = str(thumbs_dir / "thumb_%02d.jpg")
+    resolved_video = video_path.resolve()
     cmd = [
         str(ffmpeg),
         "-hide_banner",
         "-loglevel",
         "error",
         "-y",
+        "-skip_frame",
+        "nokey",
         "-i",
-        str(video_path),
+        str(resolved_video),
         "-vf",
         f"fps={fps:.5f},scale=240:-2",
         "-frames:v",
@@ -60,7 +65,28 @@ def extract_filmstrip_thumbs(
         out_pattern,
     ]
     run_hidden(cmd, timeout=90.0)
-    return sorted(str(p) for p in thumbs_dir.glob("thumb_*.jpg"))
+    thumbs = sorted(str(p) for p in thumbs_dir.glob("thumb_*.jpg"))
+    if not thumbs:
+        # Fallback for short/intra-sparse clips where keyframe skipping yielded zero frames
+        fallback_cmd = [
+            str(ffmpeg),
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            str(resolved_video),
+            "-vf",
+            f"fps={fps:.5f},scale=240:-2",
+            "-frames:v",
+            str(count),
+            "-q:v",
+            "6",
+            out_pattern,
+        ]
+        run_hidden(fallback_cmd, timeout=90.0)
+        thumbs = sorted(str(p) for p in thumbs_dir.glob("thumb_*.jpg"))
+    return thumbs
 
 
 def download_proxy_video(
@@ -88,12 +114,17 @@ def download_proxy_video(
         )
         return {"proxy_path": str(proxy_path), "cached": True, "thumbs": thumbs}
 
-    # Local source file: transcode fast 480p preview or copy directly if already MP4
+    # Local source file: transcode fast 480p preview or hardlink/copy directly if already MP4
     if not url.startswith(("http://", "https://")) and Path(url).is_file():
-        src = Path(url)
+        src = Path(url).resolve()
         ffmpeg = resolve_managed_binary("ffmpeg", bin_dir)
         if src.suffix.lower() == ".mp4" and src.stat().st_size <= 250 * 1024 * 1024:
-            shutil.copy2(str(src), str(proxy_path))
+            try:
+                if proxy_path.exists():
+                    proxy_path.unlink()
+                os.link(str(src), str(proxy_path))
+            except OSError:
+                shutil.copy2(str(src), str(proxy_path))
         elif ffmpeg is not None:
             if on_log:
                 on_log("Generating 480p preview proxy from local video...")
@@ -144,6 +175,7 @@ def download_proxy_video(
             on_progress(100.0, "Proxy video ready")
         return {"proxy_path": str(proxy_path), "cached": False, "thumbs": thumbs}
 
+    url = validate_remote_media_url(url)
     ytdlp = resolve_managed_binary("yt-dlp", bin_dir)
     if ytdlp is None:
         raise RuntimeError("yt-dlp is not installed. Download it in Settings -> Dependencies.")

@@ -1,6 +1,6 @@
 [package]
 name = "larcclipper-pro"
-version = "0.5.5"
+version = "0.5.6"
 description = "AI-powered desktop video clipper built on Tauri 2 and Python MediaPipe/OpenCV core."
 authors = ["LarcClipper Pro"]
 edition = "2021"
@@ -29,6 +29,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "stream"] }
 sha2 = "0.10"
 futures-util = "0.3"
+url = "2"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
@@ -41,6 +42,6 @@ keyring = { version = "3", features = ["sync-secret-service"] }
 
 [profile.release]
 codegen-units = 1
-lto = "thin"
-opt-level = "s"
+lto = "fat"
+opt-level = 3
 strip = true

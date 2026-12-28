@@ -660,7 +660,7 @@ def _detect_frame_faces_multiscale(
         th = py1 - py0
         if tw < 96 or th < 96:
             continue
-        tile = np.ascontiguousarray(frame_bgr[py0:py1, px0:px1])
+        tile = frame_bgr[py0:py1, px0:px1]
         tile_faces = _detect_frame_faces(tile, landmarker=landmarker, haar=None, is_video=False)
         if not tile_faces:
             continue
@@ -800,7 +800,7 @@ def _analyze_speaker_track(
             if not ok:
                 break
 
-            small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (64, 36))
+            small = cv2.cvtColor(cv2.resize(frame, (64, 36), interpolation=cv2.INTER_NEAREST), cv2.COLOR_BGR2GRAY)
             is_cut = False
             if prev_small is not None:
                 diff = float(np.mean(cv2.absdiff(small, prev_small)))
@@ -820,7 +820,14 @@ def _analyze_speaker_track(
                 if landmarker is not None:
                     ts_ms = max(last_ts_ms + 1, int(round((frame_idx / fps) * 1000.0)))
                     last_ts_ms = ts_ms
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    # Downscale >640px frames before BGR->RGB (~9x faster; normalized [0..1] coords unchanged)
+                    fh, fw = frame.shape[:2]
+                    if fw > 640:
+                        det_h = max(2, int(round(fh * (640.0 / fw))))
+                        det_frame = cv2.resize(frame, (640, det_h), interpolation=cv2.INTER_LINEAR)
+                    else:
+                        det_frame = frame
+                    rgb = cv2.cvtColor(det_frame, cv2.COLOR_BGR2RGB)
                     faces = _detect_faces_mediapipe(rgb, landmarker, ts_ms, is_video=True)
                 elif haar is not None:
                     faces = _detect_faces_haar(frame, haar)
@@ -916,13 +923,16 @@ def _compose_reframed_frame(
         bot_h = max(2, target_h - top_h)
         lx, ly, lcw, lch = compute_crop_box(src_w, src_h, target_w, top_h, left_cx)
         rx, ry, rcw, rch = compute_crop_box(src_w, src_h, target_w, bot_h, right_cx)
-        top_img = cv2.resize(frame[ly : ly + lch, lx : lx + lcw], (target_w, top_h), interpolation=cv2.INTER_AREA)
-        bot_img = cv2.resize(frame[ry : ry + rch, rx : rx + rcw], (target_w, bot_h), interpolation=cv2.INTER_AREA)
+        interp_l = cv2.INTER_LINEAR if target_w > lcw or top_h > lch else cv2.INTER_AREA
+        interp_r = cv2.INTER_LINEAR if target_w > rcw or bot_h > rch else cv2.INTER_AREA
+        top_img = cv2.resize(frame[ly : ly + lch, lx : lx + lcw], (target_w, top_h), interpolation=interp_l)
+        bot_img = cv2.resize(frame[ry : ry + rch, rx : rx + rcw], (target_w, bot_h), interpolation=interp_r)
         return np.vstack((top_img, bot_img))
 
     x, y, cw, ch = compute_crop_box(src_w, src_h, target_w, target_h, cx)
     cropped = frame[y : y + ch, x : x + cw]
-    return cv2.resize(cropped, (target_w, target_h), interpolation=cv2.INTER_AREA)
+    interp = cv2.INTER_LINEAR if target_w > cw or target_h > ch else cv2.INTER_AREA
+    return cv2.resize(cropped, (target_w, target_h), interpolation=interp)
 
 
 def _pipe_cropped_frames(
@@ -973,11 +983,13 @@ def _pipe_cropped_frames(
         cmd.extend(["-c:a", "aac", "-b:a", "192k", "-shortest"])
     cmd.extend(["-movflags", "+faststart", str(output_path)])
 
+    frame_bufsize = max(65_536, target_w * target_h * 3)
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
+        bufsize=frame_bufsize,
         creationflags=SUBPROCESS_FLAGS,
     )
 
@@ -1006,7 +1018,7 @@ def _pipe_cropped_frames(
 
     timeout_sec = max(0.05, float(300.0 if stall_timeout_sec is None else stall_timeout_sec))
     poll_sec = min(1.0, max(0.02, timeout_sec / 4.0))
-    frame_queue: queue.Queue[Optional[bytes]] = queue.Queue(maxsize=2)
+    frame_queue: queue.Queue[Optional[Any]] = queue.Queue(maxsize=8)
     activity_lock = threading.Lock()
     write_started_at: List[Optional[float]] = [None]
     last_progress_at: List[float] = [time.monotonic()]
@@ -1085,7 +1097,7 @@ def _pipe_cropped_frames(
             composed = _compose_reframed_frame(
                 frame, cx=cx, dual_pair=dual_pair, target_w=target_w, target_h=target_h
             )
-            data = composed.tobytes()
+            data = memoryview(np.ascontiguousarray(composed))
 
             while not stalled.is_set() and not pipe_broken.is_set():
                 try:

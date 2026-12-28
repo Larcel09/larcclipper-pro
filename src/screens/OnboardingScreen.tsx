@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { BrandMark } from '@/components/brand/BrandMark';
 import { DependenciesManager } from '@/components/settings/DependenciesManager';
 import { AI_PROVIDER_BASE_URLS } from '@/lib/defaults';
-import { studioApi } from '@/services/api';
+import { isValidAiBaseUrl, studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 
 export function OnboardingScreen() {
@@ -160,7 +160,12 @@ export function OnboardingScreen() {
                       value={ob.baseUrl}
                       onChange={(e) => {
                         patchOnboarding({ baseUrl: e.target.value, connTested: false });
-                        void studioApi.dbSetSetting('ai_base_url', e.target.value);
+                      }}
+                      onBlur={(e) => {
+                        const val = e.target.value.trim();
+                        if (isValidAiBaseUrl(val)) {
+                          void studioApi.dbSetSetting('ai_base_url', val).catch(() => {});
+                        }
                       }}
                     />
                   </div>
@@ -192,13 +197,21 @@ export function OnboardingScreen() {
                     onClick={async () => {
                       setFetchingModels(true);
                       try {
-                        if (ob.apiKey.trim()) {
-                          await studioApi.saveSecretKey('ai_api_key', ob.apiKey.trim());
+                        const cleanBase = ob.baseUrl.trim();
+                        if (!isValidAiBaseUrl(cleanBase)) {
+                          throw new Error('Base URL must use https:// (or http://localhost for local models).');
+                        }
+                        if (cleanBase) {
+                          await studioApi.patchConfig({ ai_provider: ob.provider, ai_base_url: cleanBase });
+                        }
+                        const explicitKey = ob.apiKey.trim();
+                        if (explicitKey) {
+                          await studioApi.saveSecretKey('ai_api_key', explicitKey);
+                          patchOnboarding({ apiKey: '' });
                           setRuntimeSnapshot({ hasAiKey: true });
                         }
                         const list = await studioApi.fetchAiModels({
-                          apiKey: ob.apiKey || undefined,
-                          baseUrl: ob.baseUrl
+                          baseUrl: cleanBase
                         });
                         const chosen = list[0] ?? '';
                         patchOnboarding({
@@ -228,18 +241,26 @@ export function OnboardingScreen() {
                       if (testingConn) return;
                       setTestingConn(true);
                       try {
-                        if (ob.apiKey.trim()) {
-                          await studioApi.saveSecretKey('ai_api_key', ob.apiKey.trim());
+                        const cleanBase = ob.baseUrl.trim();
+                        if (!isValidAiBaseUrl(cleanBase)) {
+                          throw new Error('Base URL must use https:// (or http://localhost for local models).');
+                        }
+                        if (cleanBase) {
+                          await studioApi.patchConfig({ ai_provider: ob.provider, ai_base_url: cleanBase });
+                        }
+                        const explicitKey = ob.apiKey.trim();
+                        if (explicitKey) {
+                          await studioApi.saveSecretKey('ai_api_key', explicitKey);
+                          patchOnboarding({ apiKey: '' });
                           setRuntimeSnapshot({ hasAiKey: true });
                         }
                         const res = await studioApi.testAiConnection(ob.provider, ob.model, {
-                          apiKey: ob.apiKey || undefined,
-                          baseUrl: ob.baseUrl
+                          baseUrl: cleanBase
                         });
                         if (res.ok) {
                           patchOnboarding({ connTested: true });
                           void studioApi.dbSetSetting('ai_provider', ob.provider);
-                          void studioApi.dbSetSetting('ai_base_url', ob.baseUrl);
+                          void studioApi.dbSetSetting('ai_base_url', cleanBase);
                           void studioApi.dbSetSetting('ai_model', ob.model);
                           pushToast(
                             t('settings.connVerified', { model: ob.model, ms: res.latencyMs }),

@@ -32,11 +32,25 @@ fn main() {
         .replace(r"\\?\", "")
         .replace('\\', "/");
 
+    let pkg_ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.5.6".to_string());
+    let ver_nums: Vec<u16> = pkg_ver
+        .split('.')
+        .take(3)
+        .map(|p| p.parse::<u16>().unwrap_or(0))
+        .collect();
+    let (v_maj, v_min, v_pat) = (
+        ver_nums.first().copied().unwrap_or(0),
+        ver_nums.get(1).copied().unwrap_or(5),
+        ver_nums.get(2).copied().unwrap_or(5),
+    );
+    let win_ver_commas = format!("{v_maj},{v_min},{v_pat},0");
+    let win_ver_dots = format!("{v_maj}.{v_min}.{v_pat}.0");
+
     let rc_content = format!(
         r#"1 ICON "{icon_escaped}"
 1 VERSIONINFO
-FILEVERSION 0,5,5,0
-PRODUCTVERSION 0,5,5,0
+FILEVERSION {win_ver_commas}
+PRODUCTVERSION {win_ver_commas}
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
@@ -44,11 +58,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "LarcClipper Pro"
             VALUE "FileDescription", "LarcClipper Pro"
-            VALUE "FileVersion", "0.5.5.0"
+            VALUE "FileVersion", "{win_ver_dots}"
             VALUE "InternalName", "LarcClipper Pro"
             VALUE "OriginalFilename", "LarcClipper Pro.exe"
             VALUE "ProductName", "LarcClipper Pro"
-            VALUE "ProductVersion", "0.5.5"
+            VALUE "ProductVersion", "{pkg_ver}"
         END
     END
     BLOCK "VarFileInfo"

@@ -358,6 +358,7 @@ def test_process_selected_highlights_translates_captions_and_never_persists_api_
             "process_selected_highlights",
             {
                 "session_dir": str(sdir),
+                "sessions_dir": str(tmp_path),
                 "source_url": str(src),
                 "video_title": "Demo",
                 "channel_name": "Chan",
@@ -406,6 +407,7 @@ def test_process_selected_highlights_translates_captions_and_never_persists_api_
             "process_selected_highlights",
             {
                 "session_dir": str(tmp_path / "sess_none"),
+                "sessions_dir": str(tmp_path),
                 "source_url": str(src),
                 "video_title": "Demo",
                 "channel_name": "Chan",

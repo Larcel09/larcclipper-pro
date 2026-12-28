@@ -7,15 +7,65 @@ pub mod updater;
 pub mod ipc_helpers {
     use crate::config_store::AppConfig;
     use serde_json::Value;
+    use url::Url;
 
-    fn extract_origin(url: &str) -> Option<String> {
+    pub fn extract_origin(url: &str) -> Option<String> {
         let trimmed = url.trim();
-        let (scheme, rest) = trimmed.split_once("://")?;
-        let authority = rest.split('/').next()?.split('?').next()?.split('#').next()?;
-        if authority.is_empty() {
+        let parsed = Url::parse(trimmed).ok()?;
+        if !matches!(parsed.scheme(), "http" | "https") {
             return None;
         }
-        Some(format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase()))
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return None;
+        }
+        let origin = parsed.origin();
+        if !origin.is_tuple() {
+            return None;
+        }
+        Some(origin.ascii_serialization())
+    }
+
+    pub fn is_allowed_sidecar_command(command: &str) -> bool {
+        matches!(
+            command.trim().to_ascii_lowercase().as_str(),
+            "ping"
+                | "probe_dependencies"
+                | "download_dependency"
+                | "detect_gpu"
+                | "validate_cookies"
+                | "save_cookies"
+                | "load_cookies_status"
+                | "clear_cookies"
+                | "list_ai_models"
+                | "test_ai_connection"
+                | "get_subtitles"
+                | "analyze_video"
+                | "download_proxy"
+                | "process_selected_highlights"
+                | "generate_social_title"
+                | "list_sessions"
+                | "load_session"
+                | "delete_session"
+                | "save_session_highlights"
+                | "list_fonts"
+                | "list_sfx"
+                | "tts_list_voices"
+                | "tts_preview"
+                | "list_clips"
+                | "delete_clip"
+                | "get_storage_stats"
+                | "clear_temp_cache"
+                | "youtube_probe_browser"
+                | "youtube_list_accounts"
+                | "youtube_begin_login"
+                | "youtube_confirm_login"
+                | "youtube_cancel_login"
+                | "youtube_set_default_account"
+                | "youtube_disconnect_account"
+                | "youtube_upload_clip"
+                | "self_check"
+                | "shutdown"
+        )
     }
 
     /// Return true when caller `requested_url` is empty/absent OR targets the same scheme+host+port
@@ -94,18 +144,17 @@ pub mod ipc_helpers {
 
     pub fn merge_common_paths(mut params: Value, cfg: &AppConfig) -> Value {
         if let Value::Object(ref mut map) = params {
-            if !map.contains_key("binaries_dir") {
-                map.insert(
-                    "binaries_dir".into(),
-                    Value::String(cfg.effective_binaries_dir().to_string_lossy().into_owned()),
-                );
-            }
-            if !map.contains_key("sessions_dir") {
-                map.insert(
-                    "sessions_dir".into(),
-                    Value::String(cfg.effective_sessions_dir().to_string_lossy().into_owned()),
-                );
-            }
+            // Unconditionally enforce Rust-authoritative paths so IPC callers cannot hijack
+            // binary execution directories, containment roots, or yt-dlp --cookies writeback targets.
+            map.insert(
+                "binaries_dir".into(),
+                Value::String(cfg.effective_binaries_dir().to_string_lossy().into_owned()),
+            );
+            map.insert(
+                "sessions_dir".into(),
+                Value::String(cfg.effective_sessions_dir().to_string_lossy().into_owned()),
+            );
+            map.remove("cookies_path");
         }
         params
     }
@@ -380,6 +429,35 @@ mod lib_tests {
             );
         }
     }
+
+    #[test]
+    fn merge_common_paths_overwrites_caller_overrides_and_strips_cookies_path() {
+        let mut cfg = AppConfig::default();
+        let tmp = std::env::temp_dir().join(format!("larc_merge_test_{}", uuid::Uuid::new_v4()));
+        cfg.sessions_dir = tmp.to_string_lossy().into_owned();
+        let merged = merge_common_paths(
+            json!({
+                "binaries_dir": "C:\\evil\\bin",
+                "sessions_dir": "C:\\Users\\victim",
+                "cookies_path": "C:\\Windows\\win.ini",
+                "keep": 1
+            }),
+            &cfg,
+        );
+        assert_ne!(
+            merged.get("binaries_dir").and_then(|v| v.as_str()),
+            Some("C:\\evil\\bin")
+        );
+        assert_eq!(
+            merged.get("sessions_dir").and_then(|v| v.as_str()),
+            Some(tmp.to_string_lossy().as_ref())
+        );
+        assert!(merged.get("cookies_path").is_none());
+        assert_eq!(merged.get("keep").and_then(|v| v.as_i64()), Some(1));
+        assert!(is_allowed_sidecar_command("analyze_video"));
+        assert!(!is_allowed_sidecar_command("exec_shell"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
 
 #[cfg(not(test))]
@@ -390,18 +468,20 @@ mod tauri_commands {
         BrandKitRecord, SecretStatus,
     };
     use crate::ipc_helpers::{
-        inject_ai_secrets_with_stored, inject_elevenlabs_secrets_with_stored, merge_common_paths,
-        needs_ai_secrets, needs_elevenlabs_secrets, validate_youtube_url,
+        extract_origin, inject_ai_secrets_with_stored, inject_elevenlabs_secrets_with_stored,
+        is_allowed_sidecar_command, merge_common_paths, needs_ai_secrets, needs_elevenlabs_secrets,
+        validate_youtube_url,
     };
     use crate::sessions;
     use crate::sidecar::{call_sidecar, cancel_sidecar_jobs as terminate_sidecar_jobs, sidecar_mode_label};
     use crate::storage::keyring;
     use crate::updater::{
-        check_app_update_async, download_and_apply_update_async, open_release_url_in_browser,
-        request_cancel_app_update, UpdateApplyResult, UpdateCheckResult, UpdateDownloadRequest,
+        check_app_update_async, download_and_apply_update_async, open_https_url_in_os_browser,
+        open_release_url_in_browser, request_cancel_app_update, UpdateApplyResult,
+        UpdateCheckResult, UpdateDownloadRequest,
     };
     use serde_json::{json, Map, Value};
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Manager};
 
     fn inject_ai_secrets(params: Value, cfg: &AppConfig) -> Value {
         let stored = keyring::get_secret("ai_api_key").ok().flatten();
@@ -413,53 +493,100 @@ mod tauri_commands {
         inject_elevenlabs_secrets_with_stored(params, stored)
     }
 
-    #[tauri::command]
-    pub fn get_app_config() -> Result<AppConfig, String> {
-        Ok(load_config())
+    fn sync_asset_scope_for_config(app: &AppHandle, cfg: &AppConfig) {
+        let sessions_dir = cfg.effective_sessions_dir();
+        let _ = app.asset_protocol_scope().allow_directory(&sessions_dir, true);
     }
 
-    #[tauri::command]
-    pub fn save_app_config(mut config: AppConfig) -> Result<AppConfig, String> {
-        if config.schema_version == 0 {
-            config.schema_version = config_store::CONFIG_SCHEMA_VERSION;
+    fn clear_ai_secret_if_origin_changed(old_url: &str, new_url: &str) {
+        let old_o = extract_origin(old_url);
+        let new_o = extract_origin(new_url);
+        if let (Some(a), Some(b)) = (old_o, new_o) {
+            if a != b {
+                let _ = keyring::set_secret("ai_api_key", "");
+            }
         }
-        save_config(&config)?;
-        Ok(config)
     }
 
     #[tauri::command]
-    pub fn patch_app_config(patch: Value) -> Result<AppConfig, String> {
-        patch_config_value(patch)
+    pub async fn get_app_config() -> Result<AppConfig, String> {
+        tokio::task::spawn_blocking(load_config)
+            .await
+            .map_err(|e| format!("Config load task failed: {e}"))
     }
 
     #[tauri::command]
-    pub fn get_secret_status() -> Result<SecretStatus, String> {
-        Ok(SecretStatus {
+    pub async fn save_app_config(app: AppHandle, mut config: AppConfig) -> Result<AppConfig, String> {
+        let saved = tokio::task::spawn_blocking(move || {
+            let prev = load_config();
+            if config.schema_version == 0 {
+                config.schema_version = config_store::CONFIG_SCHEMA_VERSION;
+            }
+            save_config(&config)?;
+            clear_ai_secret_if_origin_changed(&prev.ai_base_url, &config.ai_base_url);
+            Ok::<AppConfig, String>(config)
+        })
+        .await
+        .map_err(|e| format!("Config save task failed: {e}"))??;
+        sync_asset_scope_for_config(&app, &saved);
+        Ok(saved)
+    }
+
+    #[tauri::command]
+    pub async fn patch_app_config(app: AppHandle, patch: Value) -> Result<AppConfig, String> {
+        let saved = tokio::task::spawn_blocking(move || {
+            let prev = load_config();
+            let next = patch_config_value(patch)?;
+            clear_ai_secret_if_origin_changed(&prev.ai_base_url, &next.ai_base_url);
+            Ok::<AppConfig, String>(next)
+        })
+        .await
+        .map_err(|e| format!("Config patch task failed: {e}"))??;
+        sync_asset_scope_for_config(&app, &saved);
+        Ok(saved)
+    }
+
+    #[tauri::command]
+    pub async fn get_secret_status() -> Result<SecretStatus, String> {
+        tokio::task::spawn_blocking(|| SecretStatus {
             has_ai_api_key: keyring::has_secret("ai_api_key"),
             has_elevenlabs_api_key: keyring::has_secret("elevenlabs_api_key"),
         })
+        .await
+        .map_err(|e| format!("Keyring status task failed: {e}"))
     }
 
     #[tauri::command]
-    pub fn set_secret(key: String, value: String) -> Result<SecretStatus, String> {
-        keyring::set_secret(&key, &value)?;
-        get_secret_status()
+    pub async fn set_secret(key: String, value: String) -> Result<SecretStatus, String> {
+        tokio::task::spawn_blocking(move || {
+            keyring::set_secret(&key, &value)?;
+            Ok(SecretStatus {
+                has_ai_api_key: keyring::has_secret("ai_api_key"),
+                has_elevenlabs_api_key: keyring::has_secret("elevenlabs_api_key"),
+            })
+        })
+        .await
+        .map_err(|e| format!("Keyring update task failed: {e}"))?
     }
 
     #[tauri::command]
-    pub fn get_runtime_info() -> Result<Value, String> {
-        let cfg = load_config();
-        Ok(json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "exe_dir": app_exe_dir().to_string_lossy(),
-            "app_data_dir": app_data_dir().to_string_lossy(),
-            "default_binaries_dir": default_binaries_dir().to_string_lossy(),
-            "binaries_dir": cfg.effective_binaries_dir().to_string_lossy(),
-            "default_sessions_dir": default_sessions_dir().to_string_lossy(),
-            "sessions_dir": cfg.effective_sessions_dir().to_string_lossy(),
-            "config_path": config_file_path().to_string_lossy(),
-            "sidecar_mode": sidecar_mode_label(),
-        }))
+    pub async fn get_runtime_info() -> Result<Value, String> {
+        tokio::task::spawn_blocking(|| {
+            let cfg = load_config();
+            json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "exe_dir": app_exe_dir().to_string_lossy(),
+                "app_data_dir": app_data_dir().to_string_lossy(),
+                "default_binaries_dir": default_binaries_dir().to_string_lossy(),
+                "binaries_dir": cfg.effective_binaries_dir().to_string_lossy(),
+                "default_sessions_dir": default_sessions_dir().to_string_lossy(),
+                "sessions_dir": cfg.effective_sessions_dir().to_string_lossy(),
+                "config_path": config_file_path().to_string_lossy(),
+                "sidecar_mode": sidecar_mode_label(),
+            })
+        })
+        .await
+        .map_err(|e| format!("Runtime info task failed: {e}"))
     }
 
     #[tauri::command]
@@ -468,52 +595,88 @@ mod tauri_commands {
         command: String,
         params: Option<Value>,
     ) -> Result<Value, String> {
-        let cfg = load_config();
-        let base_params = match params {
-            Some(Value::Object(m)) => Value::Object(m),
-            _ => Value::Object(Map::new()),
-        };
-        let mut enriched = merge_common_paths(base_params, &cfg);
+        if !is_allowed_sidecar_command(&command) {
+            return Err(format!("Disallowed sidecar command: '{command}'."));
+        }
+        let cmd_clone = command.clone();
+        let enriched = tokio::task::spawn_blocking(move || {
+            let cfg = load_config();
+            let base_params = match params {
+                Some(Value::Object(m)) => Value::Object(m),
+                _ => Value::Object(Map::new()),
+            };
+            let mut merged = merge_common_paths(base_params, &cfg);
 
-        if needs_ai_secrets(command.as_str()) {
-            enriched = inject_ai_secrets(enriched, &cfg);
-        }
-        if needs_elevenlabs_secrets(command.as_str()) {
-            enriched = inject_elevenlabs_secrets(enriched);
-        }
+            if needs_ai_secrets(cmd_clone.as_str()) {
+                merged = inject_ai_secrets(merged, &cfg);
+            }
+            if needs_elevenlabs_secrets(cmd_clone.as_str()) {
+                merged = inject_elevenlabs_secrets(merged);
+            }
+            merged
+        })
+        .await
+        .map_err(|e| format!("Sidecar prep task failed: {e}"))?;
 
         call_sidecar(app, command, enriched).await
     }
 
     #[tauri::command]
-    pub fn read_text_file(path: String) -> Result<String, String> {
-        sessions::read_text_file(&path)
+    pub async fn read_text_file(path: String) -> Result<String, String> {
+        tokio::task::spawn_blocking(move || sessions::read_text_file(&path))
+            .await
+            .map_err(|e| format!("File read task failed: {e}"))?
     }
 
     #[tauri::command]
-    pub fn export_clips_zip(clip_paths: Vec<String>, dest_zip_path: String) -> Result<usize, String> {
-        sessions::export_clips_zip(&clip_paths, &dest_zip_path)
+    pub async fn export_clips_zip(
+        clip_paths: Vec<String>,
+        dest_zip_path: String,
+    ) -> Result<usize, String> {
+        tokio::task::spawn_blocking(move || {
+            let root = load_config().effective_sessions_dir();
+            sessions::export_clips_zip_in_root(&clip_paths, &dest_zip_path, Some(&root))
+        })
+        .await
+        .map_err(|e| format!("ZIP export task failed: {e}"))?
     }
 
     #[tauri::command]
-    pub fn open_path_in_explorer(path: String) -> Result<(), String> {
-        sessions::open_in_explorer(&path)
+    pub async fn open_path_in_explorer(path: String) -> Result<(), String> {
+        tokio::task::spawn_blocking(move || {
+            let cfg = load_config();
+            let mut roots = vec![
+                cfg.effective_sessions_dir(),
+                cfg.effective_binaries_dir(),
+                app_data_dir(),
+            ];
+            if let Some(dl) = dirs::download_dir() {
+                roots.push(dl);
+            }
+            sessions::open_in_explorer_scoped(&path, &roots)
+        })
+        .await
+        .map_err(|e| format!("Explorer task failed: {e}"))?
     }
 
     #[tauri::command]
     pub async fn list_sessions_fast() -> Result<Value, String> {
-        let root = load_config().effective_sessions_dir();
-        tokio::task::spawn_blocking(move || sessions::list_sessions_fast(&root))
-            .await
-            .map_err(|e| format!("Session list task failed: {e}"))?
+        tokio::task::spawn_blocking(|| {
+            let root = load_config().effective_sessions_dir();
+            sessions::list_sessions_fast(&root)
+        })
+        .await
+        .map_err(|e| format!("Session list task failed: {e}"))?
     }
 
     #[tauri::command]
     pub async fn load_session_fast(session_dir: String) -> Result<Value, String> {
-        let root = load_config().effective_sessions_dir();
-        tokio::task::spawn_blocking(move || sessions::load_session_fast(&session_dir, &root))
-            .await
-            .map_err(|e| format!("Session load task failed: {e}"))?
+        tokio::task::spawn_blocking(move || {
+            let root = load_config().effective_sessions_dir();
+            sessions::load_session_fast(&session_dir, &root)
+        })
+        .await
+        .map_err(|e| format!("Session load task failed: {e}"))?
     }
 
     #[tauri::command]
@@ -521,8 +684,8 @@ mod tauri_commands {
         session_dir: String,
         highlights: Vec<Value>,
     ) -> Result<Value, String> {
-        let root = load_config().effective_sessions_dir();
         tokio::task::spawn_blocking(move || {
+            let root = load_config().effective_sessions_dir();
             sessions::save_session_highlights_fast(&session_dir, highlights, &root)
         })
         .await
@@ -530,39 +693,53 @@ mod tauri_commands {
     }
 
     #[tauri::command]
-    pub fn load_brand_kits() -> Result<Vec<BrandKitRecord>, String> {
-        Ok(config_store::load_brand_kits())
+    pub async fn load_brand_kits() -> Result<Vec<BrandKitRecord>, String> {
+        tokio::task::spawn_blocking(config_store::load_brand_kits)
+            .await
+            .map_err(|e| format!("Brand kits load task failed: {e}"))
     }
 
     #[tauri::command]
-    pub fn save_brand_kit(kit: BrandKitRecord) -> Result<Vec<BrandKitRecord>, String> {
-        config_store::save_brand_kit(kit)
+    pub async fn save_brand_kit(kit: BrandKitRecord) -> Result<Vec<BrandKitRecord>, String> {
+        tokio::task::spawn_blocking(move || config_store::save_brand_kit(kit))
+            .await
+            .map_err(|e| format!("Brand kit save task failed: {e}"))?
     }
 
     #[tauri::command]
-    pub fn delete_brand_kit(id: String) -> Result<Vec<BrandKitRecord>, String> {
-        config_store::delete_brand_kit(&id)
+    pub async fn delete_brand_kit(id: String) -> Result<Vec<BrandKitRecord>, String> {
+        tokio::task::spawn_blocking(move || config_store::delete_brand_kit(&id))
+            .await
+            .map_err(|e| format!("Brand kit delete task failed: {e}"))?
     }
 
     #[tauri::command]
     pub async fn list_clips_fast() -> Result<Value, String> {
-        let root = load_config().effective_sessions_dir();
-        tokio::task::spawn_blocking(move || sessions::list_clips_fast(&root))
+        tokio::task::spawn_blocking(|| {
+            let root = load_config().effective_sessions_dir();
+            sessions::list_clips_fast(&root)
+        })
+        .await
+        .map_err(|e| format!("Clip list task failed: {e}"))?
+    }
+
+    #[tauri::command]
+    pub async fn cancel_sidecar_jobs(tag: Option<String>) -> Result<usize, String> {
+        tokio::task::spawn_blocking(move || terminate_sidecar_jobs(tag.as_deref()))
             .await
-            .map_err(|e| format!("Clip list task failed: {e}"))?
+            .map_err(|e| format!("Cancel jobs task failed: {e}"))
     }
 
     #[tauri::command]
-    pub fn cancel_sidecar_jobs(tag: Option<String>) -> Result<usize, String> {
-        Ok(terminate_sidecar_jobs(tag.as_deref()))
-    }
-
-    #[tauri::command]
-    pub fn reset_binaries_dir() -> Result<AppConfig, String> {
-        let mut cfg = load_config();
-        cfg.binaries_dir = String::new();
-        config_store::save_config(&cfg)?;
-        Ok(cfg)
+    pub async fn reset_binaries_dir() -> Result<AppConfig, String> {
+        tokio::task::spawn_blocking(|| {
+            let mut cfg = load_config();
+            cfg.binaries_dir = String::new();
+            config_store::save_config(&cfg)?;
+            Ok(cfg)
+        })
+        .await
+        .map_err(|e| format!("Reset binaries dir task failed: {e}"))?
     }
 
     #[tauri::command]
@@ -591,36 +768,7 @@ mod tauri_commands {
     #[tauri::command]
     pub fn open_youtube_url(url: String) -> Result<(), String> {
         let validated = validate_youtube_url(&url)?;
-
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            let mut cmd = std::process::Command::new("cmd");
-            cmd.args(["/C", "start", "", &validated]);
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            cmd.spawn()
-                .map_err(|e| format!("Failed opening YouTube URL in browser: {e}"))?;
-            return Ok(());
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            std::process::Command::new("open")
-                .arg(&validated)
-                .spawn()
-                .map_err(|e| format!("Failed opening YouTube URL in browser: {e}"))?;
-            return Ok(());
-        }
-
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            std::process::Command::new("xdg-open")
-                .arg(&validated)
-                .spawn()
-                .map_err(|e| format!("Failed opening YouTube URL in browser: {e}"))?;
-            return Ok(());
-        }
+        open_https_url_in_os_browser(&validated, "YouTube URL")
     }
 
     #[cfg(windows)]
@@ -646,6 +794,11 @@ mod tauri_commands {
     pub fn run_app() {
         let res = tauri::Builder::default()
             .plugin(tauri_plugin_dialog::init())
+            .setup(|app| {
+                let cfg = load_config();
+                sync_asset_scope_for_config(app.handle(), &cfg);
+                Ok(())
+            })
             .invoke_handler(tauri::generate_handler![
                 get_app_config,
                 save_app_config,

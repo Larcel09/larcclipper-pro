@@ -27,6 +27,7 @@ from .helpers import (
     resolve_managed_binary,
     run_hidden,
     sanitize_filename,
+    validate_remote_media_url,
 )
 from .hook_generator import generate_hook_overlay
 from .json3_parser import slice_words
@@ -187,6 +188,7 @@ def _cut_local_segment(
     duration = max(1.0, end_sec - start_sec)
     if on_log:
         on_log(f"Cutting {source_label} [{start_sec:.1f}s -> {end_sec:.1f}s]...")
+    resolved_source = source_path.resolve()
     proc = run_hidden(
         [
             str(ffmpeg),
@@ -197,7 +199,7 @@ def _cut_local_segment(
             "-ss",
             f"{start_sec:.3f}",
             "-i",
-            str(source_path),
+            str(resolved_source),
             "-t",
             f"{duration:.3f}",
             "-c:v",
@@ -360,6 +362,7 @@ def _acquire_clip_segment(
         return out
 
     # Online source -> yt-dlp --download-sections (preferring avc1 H.264)
+    source_url = validate_remote_media_url(source_url)
     ytdlp = resolve_managed_binary("yt-dlp", bin_dir)
     if ytdlp is None:
         raise RuntimeError("yt-dlp is not installed. Download it in Settings -> Dependencies.")
@@ -984,9 +987,10 @@ def process_selected_highlights(
 
         except Exception as exc:
             err_msg = str(exc)
-            el_secret = (elevenlabs_api_key or "").strip()
-            if el_secret and len(el_secret) >= 4 and el_secret in err_msg:
-                err_msg = err_msg.replace(el_secret, "[REDACTED]")
+            for raw_secret in (elevenlabs_api_key, ai_api_key):
+                sec = (raw_secret or "").strip()
+                if sec and len(sec) >= 4 and sec in err_msg:
+                    err_msg = err_msg.replace(sec, "[REDACTED]")
             failed_clips.append({"id": clip_id, "title": title, "error": err_msg, "status": "failed"})
             if on_progress:
                 on_progress(clip_id, idx, total, 100.0, "failed", f"[{idx}/{total}] Failed: {err_msg[:120]}")

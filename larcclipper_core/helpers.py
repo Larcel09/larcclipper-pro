@@ -8,12 +8,15 @@ yt-dlp stubs) so dependency status is always honest and portable across PCs.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import ipaddress
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import urlparse
 
 from .constants import (
     FACE_LANDMARKER_FILENAME,
@@ -307,24 +310,44 @@ def probe_whisper_model(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:
 
 
 def probe_all_dependencies(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:
-    """Probe all managed external dependencies strictly inside ``bin_dir``."""
+    """Probe all managed external dependencies strictly inside ``bin_dir`` (in parallel)."""
     target_dir = resolve_binaries_dir(bin_dir)
 
-    ytdlp_status = probe_binary_version(
-        "yt-dlp", resolve_managed_binary("yt-dlp", target_dir), ["--version"]
-    )
-    ffmpeg_status = probe_binary_version(
-        "ffmpeg", resolve_managed_binary("ffmpeg", target_dir), ["-version"]
-    )
-    ffprobe_status = probe_binary_version(
-        "ffprobe", resolve_managed_binary("ffprobe", target_dir), ["-version"]
-    )
-    deno_status = probe_binary_version(
-        "deno", resolve_managed_binary("deno", target_dir), ["--version"]
-    )
-    face_status = probe_face_landmarker(target_dir)
-    whisper_cli_status = probe_whisper_cli(target_dir)
-    whisper_model_status = probe_whisper_model(target_dir)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_ytdlp = pool.submit(
+            probe_binary_version,
+            "yt-dlp",
+            resolve_managed_binary("yt-dlp", target_dir),
+            ["--version"],
+        )
+        f_ffmpeg = pool.submit(
+            probe_binary_version,
+            "ffmpeg",
+            resolve_managed_binary("ffmpeg", target_dir),
+            ["-version"],
+        )
+        f_ffprobe = pool.submit(
+            probe_binary_version,
+            "ffprobe",
+            resolve_managed_binary("ffprobe", target_dir),
+            ["-version"],
+        )
+        f_deno = pool.submit(
+            probe_binary_version,
+            "deno",
+            resolve_managed_binary("deno", target_dir),
+            ["--version"],
+        )
+        f_wcli = pool.submit(probe_whisper_cli, target_dir)
+
+        face_status = probe_face_landmarker(target_dir)
+        whisper_model_status = probe_whisper_model(target_dir)
+
+        ytdlp_status = f_ytdlp.result()
+        ffmpeg_status = f_ffmpeg.result()
+        ffprobe_status = f_ffprobe.result()
+        deno_status = f_deno.result()
+        whisper_cli_status = f_wcli.result()
 
     whisper_ready = bool(
         whisper_cli_status["installed"] and whisper_model_status["installed"]
@@ -402,13 +425,65 @@ def format_ass_timestamp(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}.{cs:02d}"
 
 
+_WINDOWS_RESERVED_STEMS = frozenset(
+    {
+        "con", "prn", "aux", "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
+_SUBTITLE_LANG_RE = re.compile(r"^(?:auto|all|[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})?)$")
+
+
 def sanitize_filename(name: str, max_len: int = 80) -> str:
     """Sanitize a string into a safe cross-platform filename stem."""
     cleaned = re.sub(r'[<>:"/\\|?*\'\[\];,\x00-\x1f]+', " ", (name or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ._-")
     if not cleaned:
         return "clip"
-    return cleaned[:max_len].strip(" ._-") or "clip"
+    result = cleaned[:max_len].strip(" ._-") or "clip"
+    if result.split(".")[0].lower() in _WINDOWS_RESERVED_STEMS:
+        result = f"clip_{result}"
+    return result[:max_len]
+
+
+_YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def validate_remote_media_url(url: str) -> str:
+    """Ensure a remote video URL is a safe public http(s) URL or 11-char YouTube ID (blocking file://, flags, loopback/metadata SSRF)."""
+    trimmed = (url or "").strip()
+    if not trimmed:
+        raise ValueError("Invalid video URL.")
+    # Allow bare 11-char YouTube IDs (which can legally start with '-' and are passed after '--' to yt-dlp)
+    if _YT_VIDEO_ID_RE.fullmatch(trimmed):
+        return trimmed
+    if trimmed.startswith("-"):
+        raise ValueError("Invalid video URL.")
+    parsed = urlparse(trimmed)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Video URL must start with http:// or https:// and include a valid hostname.")
+    host = parsed.hostname.lower().rstrip(".")
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+        raise ValueError("Refusing local/internal hostname in video URL.")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise ValueError("Refusing private or internal IP address in video URL.")
+    except ValueError as exc:
+        if "Refusing" in str(exc):
+            raise
+    return trimmed
+
+
+def validate_subtitle_lang(lang: str) -> str:
+    """Validate a subtitle language code before interpolating into yt-dlp --sub-langs."""
+    clean = (lang or "id").strip()
+    if not clean:
+        return "id"
+    if not _SUBTITLE_LANG_RE.fullmatch(clean):
+        raise ValueError(f"Invalid subtitle language code: {lang!r}")
+    return clean
 
 
 def build_ytdlp_base_env(bin_dir: Optional[str | Path] = None) -> Dict[str, str]:
@@ -425,9 +500,9 @@ def build_ytdlp_common_args(
     bin_dir: Optional[str | Path] = None,
     cookies_path: Optional[str | Path] = None,
 ) -> List[str]:
-    """Return common yt-dlp flags: --ffmpeg-location, --js-runtimes deno, and --cookies."""
+    """Return common yt-dlp flags: --proto https,http, --ffmpeg-location, --js-runtimes deno, and --cookies."""
     target_dir = resolve_binaries_dir(bin_dir)
-    args: List[str] = ["--no-warnings", "--no-color"]
+    args: List[str] = ["--no-warnings", "--no-color", "--proto", "https,http"]
 
     ffmpeg = resolve_managed_binary("ffmpeg", target_dir)
     if ffmpeg is not None:

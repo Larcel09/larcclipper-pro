@@ -35,9 +35,48 @@ def _resolve_cookies_path(params: Dict[str, Any]) -> Optional[Path]:
     raw = params.get("cookies_path")
     if raw:
         p = Path(str(raw))
-        return p if p.is_file() else None
+        app_root = constants.get_app_data_dir()
+        if session._is_within_root(p, app_root) and p.is_file() and not p.is_symlink():
+            return p
+        return None
     default = constants.get_cookies_path()
-    return default if default.is_file() else None
+    return default if (default.is_file() and not default.is_symlink()) else None
+
+
+def _resolve_sessions_root(params: Dict[str, Any]) -> Path:
+    raw = params.get("sessions_dir")
+    return Path(str(raw).strip()) if raw and str(raw).strip() else constants.get_default_sessions_dir()
+
+
+def _require_session_dir_in_root(raw_sdir: str, params: Dict[str, Any]) -> Path:
+    trimmed = str(raw_sdir or "").strip()
+    if not trimmed:
+        raise ValueError("session_dir is required.")
+    sdir = Path(trimmed)
+    sessions_root = _resolve_sessions_root(params)
+    if sdir.is_symlink() or not session._is_within_root(sdir, sessions_root):
+        raise PermissionError("Access denied: session_dir resolves outside configured sessions directory.")
+    return sdir
+
+
+def _safe_session_file(raw_path: Any, session_dir: Path) -> Optional[Path]:
+    if not raw_path:
+        return None
+    cand = Path(str(raw_path))
+    if cand.is_symlink() or not cand.is_file():
+        return None
+    if not session._is_within_root(cand, session_dir):
+        return None
+    return cand
+
+
+def _redact_sidecar_text(text: str, params: Dict[str, Any]) -> str:
+    out = str(text or "")
+    for key in ("api_key", "elevenlabs_api_key"):
+        secret = str(params.get(key) or "").strip()
+        if secret and len(secret) >= 6 and secret in out:
+            out = out.replace(secret, "[REDACTED]")
+    return out
 
 
 def dispatch_command(
@@ -288,10 +327,7 @@ def dispatch_command(
     if cmd == "download_proxy":
         from . import proxy_downloader
 
-        raw_sdir = str(p.get("session_dir") or "").strip()
-        if not raw_sdir:
-            raise ValueError("session_dir is required for download_proxy.")
-        sdir = Path(raw_sdir)
+        sdir = _require_session_dir_in_root(str(p.get("session_dir") or ""), p)
         sdata = session.load_session_data(sdir) or {}
         url = str(p.get("url") or sdata.get("source_url") or "")
         duration = float(p.get("duration") or sdata.get("duration") or 0.0)
@@ -315,22 +351,21 @@ def dispatch_command(
     if cmd == "process_selected_highlights":
         from . import clip_processor
 
-        raw_sdir = str(p.get("session_dir") or "").strip()
-        if not raw_sdir:
-            raise ValueError("session_dir is required.")
-        sdir = Path(raw_sdir)
+        sdir = _require_session_dir_in_root(str(p.get("session_dir") or ""), p)
         sdata = session.load_session_data(sdir) or {}
 
-        # Load parsed words/segments directly from session files on disk
+        # Load parsed words/segments directly from session files strictly within session_dir
         segments_list = p.get("segments")
-        if not segments_list and sdata.get("srt_path") and Path(str(sdata["srt_path"])).is_file():
-            segments_list = srt_parser.parse_srt_file(sdata["srt_path"])
+        safe_srt = _safe_session_file(sdata.get("srt_path"), sdir)
+        if not segments_list and safe_srt is not None:
+            segments_list = srt_parser.parse_srt_file(safe_srt)
         segments_list = segments_list or []
 
         words_list = p.get("words")
         if not words_list:
-            if sdata.get("json3_path") and Path(str(sdata["json3_path"])).is_file():
-                words_list = json3_parser.parse_json3_file(sdata["json3_path"])
+            safe_j3 = _safe_session_file(sdata.get("json3_path"), sdir)
+            if safe_j3 is not None:
+                words_list = json3_parser.parse_json3_file(safe_j3)
             elif segments_list:
                 words_list = json3_parser.words_from_srt_segments(segments_list)
         words_list = words_list or []
@@ -395,26 +430,34 @@ def dispatch_command(
         return {"sessions": session.list_sessions(p.get("sessions_dir") or None)}
 
     if cmd == "load_session":
-        sdir = str(p.get("session_dir") or "")
-        data = session.load_session_data(sdir)
+        sdir_path = _require_session_dir_in_root(str(p.get("session_dir") or ""), p)
+        data = session.load_session_data(sdir_path)
         if data is None:
-            raise FileNotFoundError(f"Session not found: {sdir}")
+            raise FileNotFoundError(f"Session not found: {sdir_path}")
         segs = []
-        srt_candidate = Path(str(data["srt_path"])) if data.get("srt_path") else None
-        if srt_candidate is None or not srt_candidate.is_file():
-            subs_dir = Path(sdir) / "subtitles"
-            fallback_srts = sorted(subs_dir.glob("*.srt")) + sorted(subs_dir.glob("*.vtt")) if subs_dir.is_dir() else []
+        srt_candidate = _safe_session_file(data.get("srt_path"), sdir_path)
+        if srt_candidate is None:
+            subs_dir = sdir_path / "subtitles"
+            fallback_srts = (
+                [c for c in sorted(subs_dir.glob("*.srt")) + sorted(subs_dir.glob("*.vtt")) if _safe_session_file(c, sdir_path)]
+                if subs_dir.is_dir() and not subs_dir.is_symlink()
+                else []
+            )
             srt_candidate = fallback_srts[0] if fallback_srts else None
-        if srt_candidate and srt_candidate.is_file():
+        if srt_candidate is not None:
             segs = srt_parser.parse_srt_file(srt_candidate)
 
         words = []
-        j3_candidate = Path(str(data["json3_path"])) if data.get("json3_path") else None
-        if j3_candidate is None or not j3_candidate.is_file():
-            subs_dir = Path(sdir) / "subtitles"
-            fallback_j3 = sorted(subs_dir.glob("*.json3")) if subs_dir.is_dir() else []
+        j3_candidate = _safe_session_file(data.get("json3_path"), sdir_path)
+        if j3_candidate is None:
+            subs_dir = sdir_path / "subtitles"
+            fallback_j3 = (
+                [c for c in sorted(subs_dir.glob("*.json3")) if _safe_session_file(c, sdir_path)]
+                if subs_dir.is_dir() and not subs_dir.is_symlink()
+                else []
+            )
             j3_candidate = fallback_j3[0] if fallback_j3 else None
-        if j3_candidate and j3_candidate.is_file():
+        if j3_candidate is not None:
             words = json3_parser.parse_json3_file(j3_candidate)
         elif segs:
             words = json3_parser.words_from_srt_segments(segs)
@@ -425,7 +468,7 @@ def dispatch_command(
         return {
             "deleted": session.delete_session(
                 str(p.get("session_dir") or ""),
-                sessions_root=p.get("sessions_dir") or None,
+                sessions_root=_resolve_sessions_root(p),
             )
         }
 
@@ -439,7 +482,7 @@ def dispatch_command(
         updated = session.save_session_highlights(
             raw_sdir,
             highlights,
-            sessions_root=p.get("sessions_dir") or None,
+            sessions_root=_resolve_sessions_root(p),
         )
         return {
             "saved": True,
@@ -492,7 +535,7 @@ def dispatch_command(
         return {
             "deleted": session.delete_clip(
                 str(p.get("clip_dir") or ""),
-                sessions_root=p.get("sessions_dir") or None,
+                sessions_root=_resolve_sessions_root(p),
             )
         }
 
@@ -574,7 +617,8 @@ def dispatch_command(
             schedule_at=str(p.get("schedule_at") or ""),
             clip_dir=str(p.get("clip_dir") or "").strip() or None,
             clip_id=str(p.get("clip_id") or ""),
-            sessions_root=str(p.get("sessions_dir") or "").strip() or None,
+            sessions_root=str(p.get("sessions_dir") or "").strip()
+            or str(constants.get_default_sessions_dir()),
             on_log=log,
             on_progress=on_youtube_progress,
         )
@@ -668,6 +712,7 @@ def run_stdio_loop() -> int:
         if not line:
             continue
         req_id: Any = None
+        params: Dict[str, Any] = {}
         try:
             req = json.loads(line)
             req_id = req.get("id")
@@ -696,15 +741,16 @@ def run_stdio_loop() -> int:
             if command.strip().lower() == "shutdown":
                 break
         except Exception as exc:
-            _write_json_line(
-                {
-                    "type": "response",
-                    "id": req_id,
-                    "ok": False,
-                    "error": str(exc),
-                    "traceback": traceback.format_exc(limit=4),
-                }
-            )
+            safe_error = _redact_sidecar_text(str(exc), params)
+            resp_payload: Dict[str, Any] = {
+                "type": "response",
+                "id": req_id,
+                "ok": False,
+                "error": safe_error,
+            }
+            if not getattr(sys, "frozen", False):
+                resp_payload["traceback"] = _redact_sidecar_text(traceback.format_exc(limit=4), params)
+            _write_json_line(resp_payload)
     return 0
 
 

@@ -1,6 +1,6 @@
 param(
     [switch]$SkipSidecar,
-    [string]$Version = "0.5.5"
+    [string]$Version = "0.5.6"
 )
 
 $ErrorActionPreference = "Stop"
@@ -99,11 +99,13 @@ for f in files:
 tag_hash = h.hexdigest()[:12]
 comment = f"larcclipper:v{version}-{tag_hash}".encode("utf-8")
 
+STORED_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".mp3", ".woff2", ".zip", ".gz", ".bz2", ".xz", ".7z"}
 with zipfile.ZipFile(payload_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
     zf.comment = comment
     for f in files:
         rel = f.relative_to(stage_dir).as_posix()
-        zf.write(f, arcname=rel)
+        comp = zipfile.ZIP_STORED if f.suffix.lower() in STORED_EXTS else zipfile.ZIP_DEFLATED
+        zf.write(f, arcname=rel, compress_type=comp)
 
 # Concatenate PE launcher stub + ZIP archive -> single standalone SFX .exe
 with out_main.open("wb") as dst:
@@ -130,7 +132,7 @@ print(f"PACK_OK tag=v{version}-{tag_hash} files={len(names)} size_mb={size_mb:.2
     if ($LASTEXITCODE -ne 0) { throw "Single-EXE packing failed." }
 
     $HashMain = (Get-FileHash -Algorithm SHA256 $OutMainExe).Hash.ToLowerInvariant()
-    $HashVer = (Get-FileHash -Algorithm SHA256 $OutVersionedExe).Hash.ToLowerInvariant()
+    $HashVer = $HashMain
     @(
         "$HashVer  LarcClipper-Pro-v$Version-windows-x64.exe"
         "$HashMain  LarcClipper Pro.exe"

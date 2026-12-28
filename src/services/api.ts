@@ -31,10 +31,38 @@ import {
   CAPTION_PRESETS,
   EDGE_TTS_VOICES,
   normalizeCaptionPresetId,
-  normalizeHookStyleId
+  normalizeHookStyleId,
+  sanitizeHexColor
 } from '@/lib/defaults';
 import { fmtSec } from '@/lib/format';
 import { buildHighlightPrompt } from '@/lib/prompts';
+
+let inflightGpuReport: Promise<GpuDetectionReportDto | null> | null = null;
+
+function sanitizeFileAffix(raw: string | undefined): string {
+  return String(raw ?? '')
+    .replace(/[/\\<>:"|?*\x00-\x1f]/g, '')
+    .replace(/\.\.+/g, '')
+    .trim()
+    .slice(0, 48);
+}
+
+export function isValidAiBaseUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return false;
+    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol === 'http:') {
+      const host = parsed.hostname.toLowerCase();
+      return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Typed Frontend -> Thin Tauri 2 Rust Shell -> Python Sidecar Core (`larcclipper_core`) bridge.
@@ -502,8 +530,8 @@ export function buildRenderOptions(
     mode: opts.mode ?? 'separate',
     padding_before: opts.paddingBefore,
     padding_after: opts.paddingAfter,
-    file_prefix: opts.filePrefix ?? '',
-    file_suffix: opts.fileSuffix ?? '',
+    file_prefix: sanitizeFileAffix(opts.filePrefix),
+    file_suffix: sanitizeFileAffix(opts.fileSuffix),
     output_dir: opts.outputFolder ?? '',
     captions_enabled: presetId !== 'none',
     caption_style: presetId,
@@ -524,7 +552,7 @@ export function buildRenderOptions(
     translate_lang: style.translateLang || 'none',
     hook_enabled: hookStyleId !== 'none',
     hook_style: hookStyleId,
-    hook_accent_color: style.hookAccentColor || '#FACC15',
+    hook_accent_color: sanitizeHexColor(style.hookAccentColor, '#FACC15'),
     hook_duration: hookDuration,
     hook_scale: clampFiniteNumber(style.hookScale, 100, 60, 150),
     hook_pos_x: clampFiniteNumber(style.hookPosX, 50, 10, 90),
@@ -585,11 +613,25 @@ export const studioApi = {
 
   toAssetUrl(filePath: string | null | undefined): string {
     if (!filePath) return '';
-    if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('data:')) {
-      return filePath;
+    const trimmed = filePath.trim();
+    if (!trimmed) return '';
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('javascript:') || lower.startsWith('vbscript:')) {
+      return '';
     }
-    if (!hasTauri()) return filePath;
-    return convertFileSrc(filePath);
+    if (lower.startsWith('data:')) {
+      return /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(trimmed)
+        ? trimmed
+        : '';
+    }
+    if (lower.startsWith('https://') || lower.startsWith('blob:') || lower.startsWith('asset:')) {
+      return trimmed;
+    }
+    if (lower.startsWith('http://')) {
+      return lower.startsWith('http://asset.localhost/') ? trimmed : '';
+    }
+    if (!hasTauri()) return trimmed;
+    return convertFileSrc(trimmed);
   },
 
   async windowMinimize() {
@@ -600,6 +642,26 @@ export const studioApi = {
   async windowToggleMaximize() {
     if (!hasTauri()) return;
     await getCurrentWindow().toggleMaximize();
+  },
+
+  async windowIsMaximized(): Promise<boolean> {
+    if (!hasTauri()) return false;
+    try {
+      return await getCurrentWindow().isMaximized();
+    } catch {
+      return false;
+    }
+  },
+
+  async onWindowResized(callback: () => void): Promise<() => void> {
+    if (!hasTauri()) return () => {};
+    try {
+      return await getCurrentWindow().onResized(() => {
+        callback();
+      });
+    } catch {
+      return () => {};
+    }
   },
 
   async windowClose() {
@@ -815,8 +877,13 @@ export const studioApi = {
 
   async detectGpuReport(): Promise<GpuDetectionReportDto | null> {
     if (!hasTauri()) return null;
-    const raw = await sidecarCall<Record<string, any>>('detect_gpu');
-    return mapGpuPayload(raw);
+    if (inflightGpuReport) return inflightGpuReport;
+    inflightGpuReport = sidecarCall<Record<string, any>>('detect_gpu')
+      .then((raw) => mapGpuPayload(raw))
+      .finally(() => {
+        inflightGpuReport = null;
+      });
+    return inflightGpuReport;
   },
 
   async detectGpuEncoders(): Promise<GpuEncoderDto[]> {
@@ -1395,7 +1462,7 @@ export const studioApi = {
       auto_check_updates: { auto_check_updates: value !== 'false' },
       skipped_update_version: { skipped_update_version: value }
     };
-    const patch = patchMap[key];
+    const patch = Object.hasOwn(patchMap, key) ? patchMap[key] : undefined;
     if (patch) {
       await this.patchConfig(patch);
     }

@@ -1,12 +1,16 @@
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::fs::{self, File};
-use std::io;
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
+
+const MAX_TEXT_READ_BYTES: u64 = 10 * 1024 * 1024; // 10 MiB safety cap
+const ZIP_COPY_BUF_SIZE: usize = 256 * 1024;
 
 fn session_write_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -19,32 +23,142 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-pub fn read_text_file(path: &str) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("Failed reading file '{path}': {e}"))
+fn is_unc_or_device_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.starts_with(r"\\") || trimmed.starts_with("//")
 }
 
-pub fn export_clips_zip(clip_paths: &[String], dest_zip_path: &str) -> Result<usize, String> {
+fn is_allowed_video_ext(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "mp4" | "mov" | "mkv" | "webm"))
+        .unwrap_or(false)
+}
+
+pub fn read_text_file(path: &str) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("File path is required.".into());
+    }
+    if is_unc_or_device_path(trimmed) {
+        return Err("Network/UNC paths are not permitted.".into());
+    }
+    let p = Path::new(trimmed);
+    let ext_ok = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "srt" | "vtt" | "txt"))
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err("Only .srt, .vtt, and .txt files can be read.".into());
+    }
+
+    let meta = fs::symlink_metadata(p).map_err(|e| format!("Failed inspecting file: {e}"))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("Refusing to read symlink or non-regular file.".into());
+    }
+    let canon = p.canonicalize().map_err(|e| format!("Failed resolving file: {e}"))?;
+    let lower = canon.to_string_lossy().to_ascii_lowercase().replace('\\', "/");
+    for denied in [
+        "/.ssh/",
+        "/.aws/",
+        "/.gnupg/",
+        "/.env",
+        "/youtube_profiles/",
+        "/larcclipperpro/runtime/",
+    ] {
+        if lower.contains(denied) {
+            return Err("Access denied for sensitive path.".into());
+        }
+    }
+
+    let file = File::open(&canon).map_err(|e| format!("Failed reading file: {e}"))?;
+    let mut buf = Vec::new();
+    let read_n = file
+        .take(MAX_TEXT_READ_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Failed reading file: {e}"))?;
+    if (read_n as u64) > MAX_TEXT_READ_BYTES {
+        return Err("Text file exceeds the 10 MB maximum size limit.".into());
+    }
+    String::from_utf8(buf).map_err(|_| "File is not valid UTF-8 text.".to_string())
+}
+
+pub fn export_clips_zip_in_root(
+    clip_paths: &[String],
+    dest_zip_path: &str,
+    sessions_root: Option<&Path>,
+) -> Result<usize, String> {
     if clip_paths.is_empty() {
         return Err("No clip files provided for ZIP export.".into());
     }
-    let out_path = Path::new(dest_zip_path);
-    let out_canon = out_path.canonicalize().ok();
+    let dest_trimmed = dest_zip_path.trim();
+    if dest_trimmed.is_empty() || is_unc_or_device_path(dest_trimmed) {
+        return Err("Invalid ZIP destination path.".into());
+    }
+    let out_path = Path::new(dest_trimmed);
+    let is_zip = out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if !is_zip {
+        return Err("Export destination must end with .zip.".into());
+    }
 
-    let valid_sources: Vec<&Path> = clip_paths
-        .iter()
-        .map(Path::new)
-        .filter(|p| {
-            if !p.is_file() {
-                return false;
-            }
-            if let (Some(ref oc), Ok(pc)) = (&out_canon, p.canonicalize()) {
-                if oc == &pc {
-                    return false;
+    let canon_sessions_root = match sessions_root {
+        Some(root) => Some(
+            root.canonicalize()
+                .map_err(|e| format!("Sessions directory unavailable: {e}"))?,
+        ),
+        None => None,
+    };
+
+    if sessions_root.is_some() {
+        let app_data = crate::config_store::app_data_dir();
+        if let (Ok(canon_app_data), Some(parent)) = (app_data.canonicalize(), out_path.parent()) {
+            if let Ok(canon_parent) = parent.canonicalize() {
+                let in_sessions = canon_sessions_root
+                    .as_ref()
+                    .is_some_and(|sr| canon_parent.starts_with(sr));
+                if canon_parent.starts_with(&canon_app_data) && !in_sessions {
+                    return Err("Refusing to write ZIP export inside internal application data folder.".into());
                 }
             }
-            true
-        })
-        .collect();
+        }
+    }
+
+    let out_canon = out_path.canonicalize().ok();
+    let mut valid_sources: Vec<PathBuf> = Vec::new();
+    for raw in clip_paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || is_unc_or_device_path(trimmed) {
+            continue;
+        }
+        let p = Path::new(trimmed);
+        let Ok(sym_meta) = fs::symlink_metadata(p) else {
+            continue;
+        };
+        if sym_meta.file_type().is_symlink() || !sym_meta.is_file() {
+            continue;
+        }
+        if !is_allowed_video_ext(p) {
+            continue;
+        }
+        let Ok(canon) = p.canonicalize() else {
+            continue;
+        };
+        if let Some(ref sr) = canon_sessions_root {
+            if !canon.starts_with(sr) {
+                continue;
+            }
+        }
+        if let Some(ref oc) = out_canon {
+            if oc == &canon {
+                continue;
+            }
+        }
+        valid_sources.push(canon);
+    }
 
     if valid_sources.is_empty() {
         return Err("None of the selected clip files existed on disk.".into());
@@ -54,13 +168,29 @@ pub fn export_clips_zip(clip_paths: &[String], dest_zip_path: &str) -> Result<us
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
+    let fname = out_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export.zip");
+    let tmp_path = out_path.with_file_name(format!(
+        ".{fname}.tmp.{}.{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+
     let write_res: Result<usize, String> = (|| {
-        let file = File::create(out_path).map_err(|e| format!("Could not create ZIP: {e}"))?;
-        let mut zip = ZipWriter::new(file);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(|e| format!("Could not create ZIP: {e}"))?;
+        let buffered = BufWriter::with_capacity(ZIP_COPY_BUF_SIZE, file);
+        let mut zip = ZipWriter::new(buffered);
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
         let mut written = 0usize;
         let mut used_names_lower = std::collections::HashSet::new();
+        let mut copy_buf = vec![0u8; ZIP_COPY_BUF_SIZE];
 
         for p in &valid_sources {
             let file_name_str = p.file_name().and_then(|s| s.to_str()).unwrap_or("clip.mp4");
@@ -94,35 +224,84 @@ pub fn export_clips_zip(clip_paths: &[String], dest_zip_path: &str) -> Result<us
 
             zip.start_file(entry_name, opts).map_err(|e| e.to_string())?;
             let mut src = File::open(p).map_err(|e| e.to_string())?;
-            io::copy(&mut src, &mut zip).map_err(|e| e.to_string())?;
+            loop {
+                let n = src.read(&mut copy_buf).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                zip.write_all(&copy_buf[..n]).map_err(|e| e.to_string())?;
+            }
             written += 1;
         }
 
-        zip.finish().map_err(|e| e.to_string())?;
+        let mut writer = zip.finish().map_err(|e| e.to_string())?;
+        writer.flush().map_err(|e| e.to_string())?;
         Ok(written)
     })();
 
-    if write_res.is_err() {
-        let _ = fs::remove_file(out_path);
+    match write_res {
+        Ok(count) => {
+            if let Err(err) = fs::rename(&tmp_path, out_path) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("Could not finalize ZIP export: {err}"));
+            }
+            Ok(count)
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&tmp_path);
+            Err(err)
+        }
     }
-    write_res
 }
 
-pub fn open_in_explorer(target_path: &str) -> Result<(), String> {
-    let p = Path::new(target_path);
-    if !p.exists() {
-        return Err(format!("Path does not exist: {target_path}"));
+pub fn export_clips_zip(clip_paths: &[String], dest_zip_path: &str) -> Result<usize, String> {
+    export_clips_zip_in_root(clip_paths, dest_zip_path, None)
+}
+
+pub fn open_in_explorer_scoped(target_path: &str, allowed_roots: &[PathBuf]) -> Result<(), String> {
+    let trimmed = target_path.trim();
+    if trimmed.is_empty() || is_unc_or_device_path(trimmed) {
+        return Err("Invalid or disallowed path.".into());
+    }
+    let p = Path::new(trimmed);
+    let resolved = p
+        .canonicalize()
+        .map_err(|_| format!("Path does not exist: {trimmed}"))?;
+    let resolved_str = resolved.to_string_lossy();
+    if resolved_str.starts_with(r"\\?\UNC\") {
+        return Err("Network/UNC paths cannot be opened.".into());
+    }
+
+    if !allowed_roots.is_empty() {
+        let permitted = allowed_roots.iter().any(|root| {
+            root.canonicalize()
+                .map(|cr| resolved.starts_with(&cr))
+                .unwrap_or(false)
+        });
+        if !permitted {
+            return Err("Access denied: path is outside permitted LarcClipper Pro folders.".into());
+        }
     }
 
     #[cfg(windows)]
     {
-        let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        let clean = resolved.to_string_lossy().replace(r"\\?\", "");
-        let mut cmd = Command::new("explorer.exe");
-        if p.is_file() {
+        let clean = resolved_str
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&resolved_str)
+            .trim_end_matches('\\');
+        let sys_root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let explorer_exe = sys_root.join("explorer.exe");
+        let mut cmd = Command::new(if explorer_exe.is_file() {
+            explorer_exe
+        } else {
+            PathBuf::from("explorer.exe")
+        });
+        if resolved.is_file() {
             cmd.raw_arg(format!("/select,\"{clean}\""));
         } else {
-            cmd.arg(&clean);
+            cmd.arg(clean);
         }
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.spawn().map_err(|e| e.to_string())?;
@@ -132,10 +311,10 @@ pub fn open_in_explorer(target_path: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let mut cmd = Command::new("open");
-        if p.is_file() {
-            cmd.arg("-R").arg(p);
+        if resolved.is_file() {
+            cmd.arg("-R").arg(&resolved);
         } else {
-            cmd.arg(p);
+            cmd.arg(&resolved);
         }
         cmd.spawn().map_err(|e| e.to_string())?;
         return Ok(());
@@ -143,10 +322,10 @@ pub fn open_in_explorer(target_path: &str) -> Result<(), String> {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let dir = if p.is_file() {
-            p.parent().unwrap_or(p)
+        let dir = if resolved.is_file() {
+            resolved.parent().unwrap_or(&resolved)
         } else {
-            p
+            &resolved
         };
         Command::new("xdg-open")
             .arg(dir)
@@ -156,17 +335,12 @@ pub fn open_in_explorer(target_path: &str) -> Result<(), String> {
     }
 }
 
-fn round3(v: f64) -> f64 {
-    (v * 1000.0).round() / 1000.0
+pub fn open_in_explorer(target_path: &str) -> Result<(), String> {
+    open_in_explorer_scoped(target_path, &[])
 }
 
-fn mtime_unix_secs(path: &Path) -> u64 {
-    fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+fn round3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
 }
 
 fn resolve_session_inside_root(session_dir: &str, sessions_root: &Path) -> Result<(PathBuf, PathBuf), String> {
@@ -202,8 +376,9 @@ fn resolve_file_inside_root(raw_path: &str, canon_root: &Path) -> Option<PathBuf
 fn find_subtitle_file_in_session(canon_session: &Path, exts: &[&str]) -> Option<PathBuf> {
     for ext in exts {
         let direct = canon_session.join(format!("subtitles.{ext}"));
-        if direct.is_file() {
-            return Some(direct);
+        if let Some(safe) = direct.to_str().and_then(|s| resolve_file_inside_root(s, canon_session))
+        {
+            return Some(safe);
         }
     }
     let subs_dir = canon_session.join("subtitles");
@@ -211,13 +386,18 @@ fn find_subtitle_file_in_session(canon_session: &Path, exts: &[&str]) -> Option<
         let mut matches: Vec<PathBuf> = Vec::new();
         if let Ok(entries) = fs::read_dir(&subs_dir) {
             for entry in entries.flatten() {
-                let p = entry.path();
-                if !p.is_file() {
+                if entry.file_type().map(|ft| ft.is_symlink()).unwrap_or(true) {
                     continue;
                 }
+                let p = entry.path();
                 if let Some(file_ext) = p.extension().and_then(|e| e.to_str()) {
                     if exts.iter().any(|wanted| file_ext.eq_ignore_ascii_case(wanted)) {
-                        matches.push(p);
+                        if let Some(safe) = p
+                            .to_str()
+                            .and_then(|s| resolve_file_inside_root(s, canon_session))
+                        {
+                            matches.push(safe);
+                        }
                     }
                 }
             }
@@ -270,74 +450,79 @@ fn format_srt_timestamp(seconds: f64) -> String {
 }
 
 fn strip_tags_and_ass(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let chars: Vec<char> = raw.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '<' {
-            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '>') {
-                i += rel_end + 2;
-                continue;
+    let mut out = if raw.contains('<') || raw.contains("{\\") {
+        let mut buf = String::with_capacity(raw.len());
+        let chars: Vec<char> = raw.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] == '<' {
+                if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '>') {
+                    i += rel_end + 2;
+                    continue;
+                }
+            } else if chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == '\\' {
+                if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '}') {
+                    i += rel_end + 2;
+                    continue;
+                }
             }
-        } else if chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == '\\' {
-            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '}') {
-                i += rel_end + 2;
-                continue;
-            }
+            buf.push(chars[i]);
+            i += 1;
         }
-        out.push(chars[i]);
-        i += 1;
+        buf
+    } else {
+        raw.to_string()
+    };
+    if out.contains('&') {
+        out = out
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ");
     }
-    out.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ")
+    out
 }
 
 fn collapse_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+#[derive(Serialize)]
+struct SrtSegment {
+    index: usize,
+    start: f64,
+    end: f64,
+    start_time: String,
+    end_time: String,
+    text: String,
+}
+
 fn parse_srt_text(content: &str) -> Vec<Value> {
-    let trimmed = content.trim();
-    if trimmed.is_empty() {
+    let stripped = content.trim_start_matches('\u{feff}');
+    if stripped.trim().is_empty() {
         return Vec::new();
     }
-    let normalized = content
-        .replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .trim_start_matches('\u{feff}')
-        .to_string();
 
-    let mut blocks: Vec<Vec<String>> = Vec::new();
-    let mut cur: Vec<String> = Vec::new();
-    for line in normalized.lines() {
-        let t = line.trim();
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    let mut cur: Vec<&str> = Vec::new();
+    for raw_line in stripped.split('\n') {
+        let t = raw_line.trim_end_matches('\r').trim();
         if t.is_empty() {
             if !cur.is_empty() {
                 blocks.push(std::mem::take(&mut cur));
             }
         } else {
-            cur.push(t.to_string());
+            cur.push(t);
         }
     }
     if !cur.is_empty() {
         blocks.push(cur);
     }
 
-    struct Seg {
-        index: usize,
-        start: f64,
-        end: f64,
-        start_time: String,
-        end_time: String,
-        text: String,
-    }
-
-    let mut segs: Vec<Seg> = Vec::new();
+    let mut segs: Vec<SrtSegment> = Vec::with_capacity(blocks.len());
     for block in blocks {
         let upper0 = block[0].to_ascii_uppercase();
         if upper0.starts_with("WEBVTT") || upper0.starts_with("NOTE") {
@@ -378,7 +563,7 @@ fn parse_srt_text(content: &str) -> Vec<Value> {
 
         let s_round = round3(start);
         let e_round = round3(end);
-        segs.push(Seg {
+        segs.push(SrtSegment {
             index: segs.len() + 1,
             start: s_round,
             end: e_round,
@@ -389,16 +574,7 @@ fn parse_srt_text(content: &str) -> Vec<Value> {
     }
 
     segs.into_iter()
-        .map(|s| {
-            json!({
-                "index": s.index,
-                "start": s.start,
-                "end": s.end,
-                "start_time": s.start_time,
-                "end_time": s.end_time,
-                "text": s.text,
-            })
-        })
+        .filter_map(|s| serde_json::to_value(s).ok())
         .collect()
 }
 
@@ -600,11 +776,11 @@ fn parse_json3_data(payload: &Value) -> Vec<RawWord> {
             .then_with(|| a.end.total_cmp(&b.end))
     });
 
-    let mut cleaned: Vec<RawWord> = Vec::with_capacity(raw_words.len());
-    for idx in 0..raw_words.len() {
+    let len = raw_words.len();
+    for idx in 0..len {
         let s = raw_words[idx].start;
         let mut e = raw_words[idx].end.min(s + MAX_WORD_DURATION);
-        if idx + 1 < raw_words.len() {
+        if idx + 1 < len {
             let next_s = raw_words[idx + 1].start;
             if next_s > s && e > next_s {
                 e = next_s;
@@ -613,13 +789,10 @@ fn parse_json3_data(payload: &Value) -> Vec<RawWord> {
         if e <= s {
             e = s + 0.08;
         }
-        cleaned.push(RawWord {
-            word: raw_words[idx].word.clone(),
-            start: round3(s),
-            end: round3(e),
-        });
+        raw_words[idx].start = round3(s);
+        raw_words[idx].end = round3(e);
     }
-    cleaned
+    raw_words
 }
 
 fn words_from_srt_segments(segments: &[Value]) -> Vec<RawWord> {
@@ -670,11 +843,12 @@ fn normalize_session_urls(map: &mut Map<String, Value>) {
 }
 
 pub fn load_session_fast(session_dir: &str, sessions_root: &Path) -> Result<Value, String> {
-    let (canon_root, canon_session) = resolve_session_inside_root(session_dir, sessions_root)?;
-    let meta_path = canon_session.join("session_data.json");
-    if !meta_path.is_file() {
-        return Err(format!("Session not found: {session_dir}"));
-    }
+    let (_canon_root, canon_session) = resolve_session_inside_root(session_dir, sessions_root)?;
+    let meta_path = canon_session
+        .join("session_data.json")
+        .to_str()
+        .and_then(|s| resolve_file_inside_root(s, &canon_session))
+        .ok_or_else(|| format!("Session not found: {session_dir}"))?;
     let raw_meta = fs::read_to_string(&meta_path)
         .map_err(|e| format!("Failed reading session_data.json: {e}"))?;
     let mut data_map: Map<String, Value> = serde_json::from_str(&raw_meta)
@@ -701,7 +875,7 @@ pub fn load_session_fast(session_dir: &str, sessions_root: &Path) -> Result<Valu
     let srt_path = data_map
         .get("srt_path")
         .and_then(|v| v.as_str())
-        .and_then(|p| resolve_file_inside_root(p, &canon_root))
+        .and_then(|p| resolve_file_inside_root(p, &canon_session))
         .or_else(|| find_subtitle_file_in_session(&canon_session, &["srt", "vtt"]));
 
     let segments = match srt_path {
@@ -715,7 +889,7 @@ pub fn load_session_fast(session_dir: &str, sessions_root: &Path) -> Result<Valu
     let json3_path = data_map
         .get("json3_path")
         .and_then(|v| v.as_str())
-        .and_then(|p| resolve_file_inside_root(p, &canon_root))
+        .and_then(|p| resolve_file_inside_root(p, &canon_session))
         .or_else(|| find_subtitle_file_in_session(&canon_session, &["json3"]));
 
     let mut raw_words = match json3_path {
@@ -747,10 +921,11 @@ pub fn save_session_highlights_fast(
 ) -> Result<Value, String> {
     let _guard = session_write_lock().lock().unwrap_or_else(|e| e.into_inner());
     let (_canon_root, canon_session) = resolve_session_inside_root(session_dir, sessions_root)?;
-    let meta_path = canon_session.join("session_data.json");
-    if !meta_path.is_file() {
-        return Err(format!("Session not found: {session_dir}"));
-    }
+    let meta_path = canon_session
+        .join("session_data.json")
+        .to_str()
+        .and_then(|s| resolve_file_inside_root(s, &canon_session))
+        .ok_or_else(|| format!("Session not found: {session_dir}"))?;
 
     let raw_meta = fs::read_to_string(&meta_path)
         .map_err(|e| format!("Failed reading session_data.json: {e}"))?;
@@ -799,6 +974,22 @@ pub fn save_session_highlights_fast(
     }))
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SessionSummaryMeta {
+    video_id: String,
+    source_url: String,
+    url: String,
+    title: String,
+    channel: String,
+    thumbnail: String,
+    duration: f64,
+    proxy_path: Value,
+    highlights: Vec<serde::de::IgnoredAny>,
+    created_at: Option<u64>,
+    updated_at: Option<u64>,
+}
+
 pub fn list_sessions_fast(sessions_root: &Path) -> Result<Value, String> {
     if !sessions_root.is_dir() {
         return Ok(json!({ "sessions": [] }));
@@ -807,66 +998,79 @@ pub fn list_sessions_fast(sessions_root: &Path) -> Result<Value, String> {
     let mut entries: Vec<(u64, PathBuf)> = fs::read_dir(sessions_root)
         .map_err(|e| format!("Failed reading sessions directory: {e}"))?
         .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .map(|p| (mtime_unix_secs(&p), p))
+        .filter_map(|e| {
+            let ft = e.file_type().ok()?;
+            if ft.is_symlink() || !ft.is_dir() {
+                return None;
+            }
+            let mtime = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            Some((mtime, e.path()))
+        })
         .collect();
 
     entries.sort_by(|a, b| b.0.cmp(&a.0));
 
-    let mut sessions: Vec<Value> = Vec::new();
+    let mut sessions: Vec<Value> = Vec::with_capacity(entries.len());
     for (dir_mtime, entry) in entries {
         let meta_path = entry.join("session_data.json");
-        if !meta_path.is_file() {
-            continue;
-        }
         let Ok(raw_meta) = fs::read_to_string(&meta_path) else {
             continue;
         };
-        let Ok(mut data_map) = serde_json::from_str::<Map<String, Value>>(&raw_meta) else {
+        let Ok(meta) = serde_json::from_str::<SessionSummaryMeta>(&raw_meta) else {
             continue;
         };
-        normalize_session_urls(&mut data_map);
 
         let clips_dir = entry.join("clips");
-        let clip_count = if clips_dir.is_dir() {
-            fs::read_dir(&clips_dir)
-                .ok()
-                .map(|rd| {
-                    rd.flatten()
-                        .filter(|c| c.path().is_dir() && c.path().join("master.mp4").is_file())
-                        .count()
-                })
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let clip_count = fs::read_dir(&clips_dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|c| {
+                        c.file_type()
+                            .map(|ft| !ft.is_symlink() && ft.is_dir())
+                            .unwrap_or(false)
+                            && c.path().join("master.mp4").is_file()
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
 
         let entry_name = entry
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_string();
-        let highlight_count = data_map
-            .get("highlights")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
+        let source_url = if !meta.source_url.trim().is_empty() {
+            meta.source_url
+        } else {
+            meta.url
+        };
+        let title = if !meta.title.trim().is_empty() {
+            meta.title
+        } else {
+            entry_name.clone()
+        };
 
         sessions.push(json!({
             "session_id": entry_name,
             "session_dir": entry.to_string_lossy(),
-            "video_id": data_map.get("video_id").and_then(|v| v.as_str()).unwrap_or(""),
-            "source_url": data_map.get("source_url").and_then(|v| v.as_str()).unwrap_or(""),
-            "title": data_map.get("title").and_then(|v| v.as_str()).unwrap_or(&entry_name),
-            "channel": data_map.get("channel").and_then(|v| v.as_str()).unwrap_or(""),
-            "thumbnail": data_map.get("thumbnail").and_then(|v| v.as_str()).unwrap_or(""),
-            "duration": data_map.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0),
-            "proxy_path": data_map.get("proxy_path").cloned().unwrap_or(Value::Null),
-            "highlight_count": highlight_count,
+            "video_id": meta.video_id,
+            "source_url": source_url,
+            "title": title,
+            "channel": meta.channel,
+            "thumbnail": meta.thumbnail,
+            "duration": meta.duration,
+            "proxy_path": meta.proxy_path,
+            "highlight_count": meta.highlights.len(),
             "clip_count": clip_count,
-            "created_at": data_map.get("created_at").and_then(|v| v.as_u64()).unwrap_or(dir_mtime),
-            "updated_at": data_map.get("updated_at").and_then(|v| v.as_u64()).unwrap_or(dir_mtime),
+            "created_at": meta.created_at.unwrap_or(dir_mtime),
+            "updated_at": meta.updated_at.unwrap_or(dir_mtime),
         }));
     }
 
@@ -883,23 +1087,34 @@ pub fn list_clips_fast(sessions_root: &Path) -> Result<Value, String> {
         .map_err(|e| format!("Failed reading sessions directory: {e}"))?;
 
     for s_entry in session_dirs.flatten() {
-        let clips_dir = s_entry.path().join("clips");
-        if !clips_dir.is_dir() {
+        if !s_entry
+            .file_type()
+            .map(|ft| !ft.is_symlink() && ft.is_dir())
+            .unwrap_or(false)
+        {
             continue;
         }
+        let clips_dir = s_entry.path().join("clips");
         let Ok(clip_entries) = fs::read_dir(&clips_dir) else {
             continue;
         };
         for c_entry in clip_entries.flatten() {
+            if !c_entry
+                .file_type()
+                .map(|ft| !ft.is_symlink() && ft.is_dir())
+                .unwrap_or(false)
+            {
+                continue;
+            }
             let cdir = c_entry.path();
-            if !cdir.is_dir() {
-                continue;
-            }
             let master = cdir.join("master.mp4");
-            let meta_file = cdir.join("data.json");
-            if !master.is_file() || !meta_file.is_file() {
+            let Ok(master_meta) = fs::metadata(&master) else {
+                continue;
+            };
+            if !master_meta.is_file() {
                 continue;
             }
+            let meta_file = cdir.join("data.json");
             let Ok(raw_meta) = fs::read_to_string(&meta_file) else {
                 continue;
             };
@@ -914,8 +1129,10 @@ pub fn list_clips_fast(sessions_root: &Path) -> Result<Value, String> {
                 "clip_dir".into(),
                 Value::String(cdir.to_string_lossy().into_owned()),
             );
-            let file_size = fs::metadata(&master).map(|m| m.len()).unwrap_or(0);
-            meta_map.insert("file_size_bytes".into(), Value::Number(file_size.into()));
+            meta_map.insert(
+                "file_size_bytes".into(),
+                Value::Number(master_meta.len().into()),
+            );
             let thumb = cdir.join("thumb.jpg");
             meta_map.insert(
                 "thumbnail_path".into(),

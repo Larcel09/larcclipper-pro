@@ -26,7 +26,34 @@ _GOOGLE_AUTH_HOSTS = frozenset(
 )
 _CHANNEL_ID_STRICT_RE = re.compile(r"/channel/(UC[a-zA-Z0-9_-]+)")
 _CHANNEL_ID_FALLBACK_RE = re.compile(r"/channel/([^/?#]+)")
+_CHANNEL_ID_SAFE_RE = re.compile(r"^[a-zA-Z0-9_-]{4,64}$")
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
+_TRUSTED_AVATAR_HOSTS = frozenset(
+    {"yt3.ggpht.com", "yt3.googleusercontent.com", "lh3.googleusercontent.com"}
+)
+
+
+def _sanitize_avatar_url(raw_url: str) -> str:
+    candidate = str(raw_url or "").strip()
+    if not candidate:
+        return ""
+    parsed = urlparse(candidate)
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme == "https"
+        and host in _TRUSTED_AVATAR_HOSTS
+        and not parsed.username
+        and not parsed.password
+    ):
+        return candidate
+    return ""
+
+
+def _validate_channel_id(channel_id: str) -> str:
+    cid = str(channel_id or "").strip()
+    if not _CHANNEL_ID_SAFE_RE.fullmatch(cid):
+        raise ValueError(f"Invalid YouTube channelId {channel_id!r}.")
+    return cid
 _EN_MONTH_ABBR = (
     "Jan",
     "Feb",
@@ -493,8 +520,13 @@ def _extract_channel_metadata(page: Any, channel_id: str) -> Dict[str, str]:
 
     name = str(raw_meta.get("channelName") or "").strip()
     handle = str(raw_meta.get("handle") or "").strip()
-    avatar = str(raw_meta.get("avatarUrl") or "").strip()
-    resolved_id = str(raw_meta.get("channelId") or "").strip() or channel_id
+    avatar = _sanitize_avatar_url(str(raw_meta.get("avatarUrl") or ""))
+    raw_resolved_id = str(raw_meta.get("channelId") or "").strip()
+    resolved_id = (
+        raw_resolved_id
+        if _CHANNEL_ID_SAFE_RE.fullmatch(raw_resolved_id)
+        else (channel_id if _CHANNEL_ID_SAFE_RE.fullmatch(channel_id) else "")
+    )
 
     return {
         "channelId": resolved_id,
@@ -1146,9 +1178,7 @@ def upload_clip_to_youtube(
         raise PermissionError(
             "Access denied: profileDir resolves outside configured youtube_profiles directory."
         )
-    channel_id = str(account.get("channelId") or "").strip()
-    if not channel_id:
-        raise ValueError(f"YouTube account {account_id} is missing channelId.")
+    channel_id = _validate_channel_id(str(account.get("channelId") or ""))
 
     vpath = Path(video_path)
     if not vpath.is_file():
@@ -1168,7 +1198,7 @@ def upload_clip_to_youtube(
 
     if clip_dir is not None:
         cdir = Path(clip_dir)
-        if sessions_root is not None and not _is_within_root(cdir, sessions_root):
+        if not _is_within_root(cdir, sessions_root):
             raise PermissionError(
                 "Access denied: clip_dir resolves outside configured sessions directory."
             )

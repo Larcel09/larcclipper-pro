@@ -15,9 +15,12 @@
   <p>
     <a href="https://github.com/Larcel09/larcclipper-pro/releases/latest">Download Latest Release</a> ·
     <a href="https://github.com/Larcel09/larcclipper-pro/releases">Release Notes</a> ·
+    <a href="#screenshots">Screenshots</a> ·
     <a href="#quick-start">Quick Start</a> ·
     <a href="#build-from-source">Build from Source</a>
   </p>
+  <br />
+  <img src="assets/screenshots/01-create-studio.png" alt="LarcClipper Pro — Create Studio" width="100%" />
 </div>
 
 ---
@@ -32,11 +35,32 @@ LarcClipper Pro turns YouTube videos, Twitch VODs, Google Drive footage, and loc
 - **Free YouTube Studio Publishing & Scheduling** — Upload or schedule clips directly to multiple YouTube channels (including Brand Accounts) via isolated **Google Chrome** profiles, with safe interactive pauses for 2FA and YPP Ad Suitability checks.
 - **Built-in Auto-Updater & Local-First Privacy** — Checks GitHub Releases automatically, verifies SHA-256 checksums, and self-updates the standalone `.exe` in place. Secrets are stored in the Windows OS Keyring.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/02-highlights-editor.png" alt="Highlights Editor" width="100%" /><br />
+      <sub><strong>Highlights Editor</strong> — AI virality scoring, interactive trim timeline, waveform heatmap, and word-synced preview</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/03-style-studio.png" alt="Style Studio" width="100%" /><br />
+      <sub><strong>Style Studio</strong> — 9:16 active-speaker framing, animated captions, draggable hook banners, intro SFX, and Hook TTS</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="assets/screenshots/04-youtube-calendar.png" alt="YouTube Publishing Calendar" width="100%" /><br />
+      <sub><strong>YouTube Publishing Calendar</strong> — Drag-and-drop multi-channel scheduling directly to YouTube Studio via Chrome</sub>
+    </td>
+  </tr>
+</table>
+
 ## Quick Start
 
 **Requirements:** Windows 10/11 (x64) with WebView2 Runtime. **Google Chrome** is only required if you use YouTube Studio publishing.
 
-1. Download **`LarcClipper-Pro-v0.5.5-windows-x64.exe`** from [GitHub Releases](https://github.com/Larcel09/larcclipper-pro/releases/latest).
+1. Download **`LarcClipper-Pro-v0.5.6-windows-x64.exe`** from [GitHub Releases](https://github.com/Larcel09/larcclipper-pro/releases/latest).
 2. Double-click the `.exe` to launch — no installer or Python setup required.
 3. Complete the **Setup Wizard**:
    - **AI Provider** — Add your API key, click **Test Connection**, fetch models, and pick a default model.
@@ -66,7 +90,7 @@ npm run tauri:dev
 npm run build:single-exe
 ```
 
-Release artifacts (`LarcClipper-Pro-v0.5.5-windows-x64.exe` and `SHA256SUMS.txt`) are generated in `release/`.
+Release artifacts (`LarcClipper-Pro-v0.5.6-windows-x64.exe` and `SHA256SUMS.txt`) are generated in `release/`.
 
 ## Project Structure
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
@@ -59,7 +59,16 @@ export function CalendarScreen() {
   });
 
   const isEn = lang === 'en';
-  const unscheduled = clips.filter((c) => c.status === 'rendered');
+  const unscheduled = useMemo(() => clips.filter((c) => c.status === 'rendered'), [clips]);
+  const postsByDay = useMemo(() => {
+    const map = new Map<number, typeof posts>();
+    for (const p of posts) {
+      const arr = map.get(p.day);
+      if (arr) arr.push(p);
+      else map.set(p.day, [p]);
+    }
+    return map;
+  }, [posts]);
   const days = isEn
     ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
     : ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
@@ -396,16 +405,20 @@ export function CalendarScreen() {
             <div key={`blank_${i}`} className="cal-cell" style={{ opacity: 0.35, pointerEvents: 'none' }} />
           ))}
           {visibleCells.map((day) => {
-            const dayPosts = posts.filter((p) => p.day === day);
+            const dayPosts = postsByDay.get(day) ?? [];
             return (
               <div
                 key={day}
                 className={`cal-cell${dragOverDay === day ? ' is-dragover' : ''}`}
                 onDragOver={(e) => {
                   e.preventDefault();
-                  setDragOverDay(day);
+                  if (dragOverDay !== day) setDragOverDay(day);
                 }}
-                onDragLeave={() => setDragOverDay(null)}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDragOverDay(null);
+                  }
+                }}
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragOverDay(null);

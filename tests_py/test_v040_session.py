@@ -106,7 +106,10 @@ def test_load_session_returns_cleaned_word_timings_and_sidecar_uses_lazy_imports
         },
     )
 
-    loaded = sidecar.dispatch_command("load_session", {"session_dir": str(sdir)})
+    loaded = sidecar.dispatch_command(
+        "load_session",
+        {"session_dir": str(sdir), "sessions_dir": str(tmp_path / "sessions")},
+    )
     assert "words" in loaded
     assert [w["word"] for w in loaded["words"]] == ["Halo", "dunia"]
     assert loaded["words"][0]["start"] == pytest.approx(1.0)
@@ -352,7 +355,10 @@ def test_download_proxy_preserves_trims_saved_while_proxy_is_downloading(tmp_pat
         return {"proxy_path": str(Path(session_dir) / "proxy.mp4"), "thumbs": ["t1.jpg"], "cached": False}
 
     with mock.patch.object(proxy_downloader, "download_proxy_video", side_effect=fake_download_proxy):
-        sidecar.dispatch_command("download_proxy", {"session_dir": str(sdir)})
+        sidecar.dispatch_command(
+            "download_proxy",
+            {"session_dir": str(sdir), "sessions_dir": str(sdir.parent)},
+        )
 
     reloaded = session.load_session_data(sdir)
     assert reloaded is not None

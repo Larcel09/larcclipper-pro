@@ -324,7 +324,10 @@ def test_sidecar_rejects_empty_session_dir_and_load_session_exposes_url_and_stor
             "highlights": [],
         },
     )
-    loaded = sidecar.dispatch_command("load_session", {"session_dir": str(sdir)})
+    loaded = sidecar.dispatch_command(
+        "load_session",
+        {"session_dir": str(sdir), "sessions_dir": str(tmp_path / "sessions")},
+    )
     assert loaded["session"]["url"] == "https://www.youtube.com/watch?v=vid123"
     assert loaded["session"]["source_url"] == "https://www.youtube.com/watch?v=vid123"
 
@@ -520,3 +523,69 @@ def test_ytdlp_double_dash_and_ffprobe_zero_avg_fps_and_delete_root_guard(tmp_pa
     assert session.delete_clip(outside, sessions_root=sessions_root) is False
     assert session.delete_session(outside, sessions_root=sessions_root) is False
     assert outside.is_dir()
+
+
+def test_security_hardening_redos_fail_closed_containment_url_and_sanitizers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from larcclipper_core import (
+        caption_generator,
+        fonts,
+        json3_parser,
+        transcriber,
+        youtube_studio,
+    )
+
+    # 1. ReDoS fix: 35 repeated non-speech terms with unclosed/non-matching suffix must finish in <100ms
+    adversarial = "[" + " ".join(["music"] * 35) + " x]"
+    t0 = time.perf_counter()
+    assert transcriber._WHISPER_NON_SPEECH_RE.match(adversarial) is None
+    assert transcriber._WHISPER_NON_SPEECH_INLINE_RE.sub("", adversarial) == adversarial
+    assert json3_parser._BRACKETED_CUE_RE.match(adversarial) is None
+    assert (time.perf_counter() - t0) < 0.1
+
+    # 2. Fail-closed containment when sessions_root is omitted (None)
+    monkeypatch.setenv("LARCCLIPPER_DATA_DIR", str(tmp_path / "appdata"))
+    outside = tmp_path / "outside_clip"
+    outside.mkdir()
+    (outside / "data.json").write_text("{}", encoding="utf-8")
+    (outside / "session_data.json").write_text("{}", encoding="utf-8")
+    assert session.delete_clip(outside) is False
+    assert session.delete_session(outside) is False
+    assert outside.is_dir()
+
+    # 3. Remote URL & subtitle lang & ASS font & Windows reserved filename sanitization
+    assert helpers.validate_remote_media_url("https://youtu.be/dQw4w9WgXcQ").startswith("https://")
+    assert helpers.validate_remote_media_url("-abc1234567") == "-abc1234567"
+    for bad_url in (
+        "file:///C:/Windows/win.ini",
+        "http://127.0.0.1:8080/video.mp4",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://localhost:3000/test",
+        "--exec=calc.exe",
+    ):
+        with pytest.raises(ValueError):
+            helpers.validate_remote_media_url(bad_url)
+
+    assert helpers.validate_subtitle_lang("id") == "id"
+    assert helpers.validate_subtitle_lang("en-US") == "en-US"
+    with pytest.raises(ValueError):
+        helpers.validate_subtitle_lang("en,-all,.*")
+
+    safe_font = fonts.resolve_ass_font_name("Arial,12\nDialogue: 0,0:00:00.00")
+    assert "," not in safe_font and "\n" not in safe_font
+    assert "\\N" not in caption_generator.escape_ass_text("Line1\\NLine2\r\n")
+    assert helpers.sanitize_filename("CON").lower() != "con"
+    assert helpers.sanitize_filename("nul").lower() != "nul"
+
+    # 4. YouTube channelId and avatarUrl validation
+    assert youtube_studio._validate_channel_id("UC_1234abcd") == "UC_1234abcd"
+    with pytest.raises(ValueError):
+        youtube_studio._validate_channel_id("../evil/path")
+    assert (
+        youtube_studio._sanitize_avatar_url("https://yt3.ggpht.com/ytc/abc=s88")
+        == "https://yt3.ggpht.com/ytc/abc=s88"
+    )
+    assert youtube_studio._sanitize_avatar_url("https://evil.example/a.png") == ""
+    assert youtube_studio._sanitize_avatar_url("javascript:alert(1)") == ""

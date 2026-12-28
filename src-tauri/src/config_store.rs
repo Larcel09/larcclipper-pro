@@ -2,11 +2,75 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+use url::Url;
 
 pub const APP_DATA_FOLDER: &str = "LarcClipperPro";
 pub const CONFIG_SCHEMA_VERSION: u32 = 2;
+
+type ConfigStamp = Option<(SystemTime, u64)>;
+
+fn config_cache() -> &'static RwLock<Option<(PathBuf, ConfigStamp, AppConfig)>> {
+    static CACHE: OnceLock<RwLock<Option<(PathBuf, ConfigStamp, AppConfig)>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn file_stamp(path: &Path) -> ConfigStamp {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    Some((modified, meta.len()))
+}
+
+pub fn validate_ai_base_url(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let parsed = Url::parse(trimmed).map_err(|_| "AI Base URL is not a valid URL.".to_string())?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("AI Base URL must not embed credentials.".into());
+    }
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" => {
+            let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+            if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]" | "::1") {
+                Ok(())
+            } else {
+                Err("AI Base URL must use https:// for remote endpoints (http:// is only allowed for localhost).".into())
+            }
+        }
+        _ => Err("AI Base URL must use https:// (or http://localhost for local models).".into()),
+    }
+}
+
+pub fn validate_sessions_dir_setting(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return Err("Network/UNC paths are not allowed for sessions directory.".into());
+    }
+    let p = Path::new(trimmed);
+    if !p.is_absolute() {
+        return Err("Sessions directory must be an absolute path.".into());
+    }
+    if p.parent().is_none() {
+        return Err("Drive or filesystem root cannot be used as sessions directory.".into());
+    }
+    #[cfg(windows)]
+    {
+        let lower = trimmed.to_ascii_lowercase().replace('/', "\\");
+        for blocked in [r":\windows", r":\program files", r":\programdata"] {
+            if lower.contains(blocked) {
+                return Err("System directories cannot be used as sessions directory.".into());
+            }
+        }
+    }
+    Ok(())
+}
 
 fn config_io_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -18,7 +82,8 @@ fn brand_kits_io_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-/// Atomically write UTF-8 text via a unique sibling `.tmp` file + `sync_all()` + rename.
+/// Atomically write UTF-8 text via an exclusively created unique sibling `.tmp` file + `sync_all()` + rename.
+/// Never falls back to a symlink-following direct write on the target path.
 pub fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -34,7 +99,11 @@ pub fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
     ));
 
     let write_res: Result<(), String> = (|| {
-        let mut file = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(|e| e.to_string())?;
         file.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
         Ok(())
@@ -45,7 +114,7 @@ pub fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
     }
 
     let mut last_err = None;
-    for delay_ms in [0u64, 15, 30, 50] {
+    for delay_ms in [0u64, 15, 30, 50, 80] {
         if delay_ms > 0 {
             std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         }
@@ -54,12 +123,12 @@ pub fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
             Err(err) => last_err = Some(err),
         }
     }
-    let rename_err = last_err.unwrap();
-    let fallback = fs::write(path, content)
-        .map_err(|e| format!("{rename_err}; fallback write failed: {e}"));
     let _ = fs::remove_file(&tmp_path);
-    fallback?;
-    Ok(())
+    Err(format!(
+        "Atomic replace failed for '{}': {}",
+        path.display(),
+        last_err.unwrap()
+    ))
 }
 
 pub fn app_data_dir() -> PathBuf {
@@ -347,19 +416,13 @@ fn load_config_unlocked() -> AppConfig {
 }
 
 fn save_config_unlocked(cfg: &AppConfig) -> Result<(), String> {
+    validate_ai_base_url(&cfg.ai_base_url)?;
+    validate_sessions_dir_setting(&cfg.sessions_dir)?;
+
     let path = config_file_path();
     let backup_path = config_backup_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-
-    // Back up existing valid config.json before overwriting.
-    if path.is_file() {
-        if let Ok(existing) = fs::read_to_string(&path) {
-            if serde_json::from_str::<AppConfig>(&existing).is_ok() {
-                atomic_write_text(&backup_path, &existing)?;
-            }
-        }
     }
 
     let mut normalized = cfg.clone();
@@ -368,8 +431,12 @@ fn save_config_unlocked(cfg: &AppConfig) -> Result<(), String> {
     }
     let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
     atomic_write_text(&path, &json)?;
-    // Sync latest valid config to backup after primary commit so even the first save is protected.
+    // Persist one synchronized valid backup after primary commit (avoiding redundant pre-write disk flush).
     atomic_write_text(&backup_path, &json)?;
+
+    if let Ok(mut guard) = config_cache().write() {
+        *guard = Some((path.clone(), file_stamp(&path), normalized));
+    }
     Ok(())
 }
 
@@ -437,8 +504,23 @@ pub fn delete_brand_kit(id: &str) -> Result<Vec<BrandKitRecord>, String> {
 }
 
 pub fn load_config() -> AppConfig {
+    let path = config_file_path();
+    let stamp = file_stamp(&path);
+    if let Ok(guard) = config_cache().read() {
+        if let Some((ref cached_path, ref cached_stamp, ref cached_cfg)) = *guard {
+            if cached_path == &path && cached_stamp == &stamp && stamp.is_some() {
+                return cached_cfg.clone();
+            }
+        }
+    }
+
     let _guard = config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
-    load_config_unlocked()
+    let loaded = load_config_unlocked();
+    let fresh_stamp = file_stamp(&path);
+    if let Ok(mut guard) = config_cache().write() {
+        *guard = Some((path, fresh_stamp, loaded.clone()));
+    }
+    loaded
 }
 
 pub fn save_config(cfg: &AppConfig) -> Result<(), String> {

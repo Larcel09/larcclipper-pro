@@ -527,7 +527,7 @@ def test_all_six_reframe_modes_produce_valid_even_dimensions_for_every_aspect_ra
                 assert int(w_s) % 2 == 0 and int(w_s) >= 2
                 assert int(h_s) % 2 == 0 and int(h_s) >= 2
             if mode == "center_blur":
-                assert "boxblur=24:6,eq=brightness=-0.10:saturation=0.90" in fgraph
+                assert "boxblur=6:2,eq=brightness=-0.10:saturation=0.90" in fgraph
                 assert "setsar=1" in fgraph
             elif mode == "center_black":
                 assert f"pad={tw}:{th}:" in fgraph and "color=black,setsar=1" in fgraph

@@ -69,11 +69,7 @@ HOOK_STYLES: Dict[str, Dict[str, Any]] = {
 }
 
 
-def load_bold_font(
-    size: int,
-    font_name: Optional[str] = None,
-) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    """Load a bundled OFL bold/display TrueType font first, falling back to system bold fonts."""
+def _resolve_bold_font_file(font_name: Optional[str] = None) -> Optional[str]:
     candidates: List[str] = []
     if font_name:
         resolved = resolve_font_path(font_name)
@@ -85,13 +81,30 @@ def load_bold_font(
             candidates.append(str(resolved))
     candidates.extend(_WINDOWS_BOLD_FONTS)
     candidates.extend(_LINUX_BOLD_FONTS)
-
     for path in candidates:
         if Path(path).is_file():
-            try:
-                return ImageFont.truetype(path, size=max(10, int(size)))
-            except OSError:
-                continue
+            return path
+    return None
+
+
+def load_bold_font(
+    size: int,
+    font_name: Optional[str] = None,
+    *,
+    _resolved_path: Optional[str] = None,
+) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load a bundled OFL bold/display TrueType font first, falling back to system bold fonts."""
+    if _resolved_path:
+        try:
+            return ImageFont.truetype(_resolved_path, size=max(10, int(size)))
+        except OSError:
+            pass
+    path = _resolve_bold_font_file(font_name)
+    if path:
+        try:
+            return ImageFont.truetype(path, size=max(10, int(size)))
+        except OSError:
+            pass
     return ImageFont.load_default()
 
 
@@ -121,6 +134,7 @@ def _fit_wrapped_lines(
     scale = 2
     probe = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     probe_draw = ImageDraw.Draw(probe)
+    resolved_font_file = _resolve_bold_font_file(font_name)
 
     best_result: Optional[
         Tuple[ImageFont.FreeTypeFont | ImageFont.ImageFont, int, List[str], List[Tuple[int, int, int, int]]]
@@ -129,7 +143,7 @@ def _fit_wrapped_lines(
     for fs_1x in range(max(12, base_size_1x), 11, -2):
         fs_2x = fs_1x * scale
         stroke_w = max(4, int(round(fs_2x * stroke_ratio))) if stroke_ratio > 0 else 0
-        font = load_bold_font(fs_2x, font_name=font_name)
+        font = load_bold_font(fs_2x, font_name=font_name, _resolved_path=resolved_font_file)
 
         try:
             sample = probe_draw.textbbox((0, 0), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", font=font)
@@ -185,7 +199,18 @@ def _drop_shadow_from_shape(
     layer = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
     shape_fn(draw, offset, shadow_rgba)
-    return layer.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+    bbox = layer.getbbox()
+    if bbox is None:
+        return layer
+    pad = max(4, int(blur_radius) * 3)
+    x0 = max(0, bbox[0] - pad)
+    y0 = max(0, bbox[1] - pad)
+    x1 = min(canvas_size[0], bbox[2] + pad)
+    y1 = min(canvas_size[1], bbox[3] + pad)
+    cropped_blur = layer.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(radius=blur_radius))
+    out = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
+    out.paste(cropped_blur, (x0, y0))
+    return out
 
 
 def _draw_centered_lines(

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import sys
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -79,7 +82,27 @@ def save_cookies(content: str, path: Optional[str | Path] = None) -> Dict[str, A
     normalized = content.replace("\r\n", "\n")
     if not normalized.startswith("# Netscape HTTP Cookie File"):
         normalized = "# Netscape HTTP Cookie File\n" + normalized
-    target.write_text(normalized, encoding="utf-8")
+
+    tmp_path = target.parent / f".{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}"
+    try:
+        if sys.platform != "win32":
+            fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(normalized)
+                fh.flush()
+                os.fsync(fh.fileno())
+        else:
+            with tmp_path.open("w", encoding="utf-8") as fh:
+                fh.write(normalized)
+                fh.flush()
+                os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
     return {
         **validation,

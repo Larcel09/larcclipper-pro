@@ -16,8 +16,24 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
+from urllib.parse import urlparse
 
 import requests
+
+MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024  # 1 GiB safety ceiling
+MAX_ARCHIVE_EXTRACT_BYTES = 1536 * 1024 * 1024  # 1.5 GiB zip/tar bomb ceiling
+_TRUSTED_DEP_HOSTS = (
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "storage.googleapis.com",
+    "huggingface.co",
+)
+_TRUSTED_DEP_HOST_SUFFIXES = (
+    ".githubusercontent.com",
+    ".huggingface.co",
+    ".hf.co",
+)
 
 from .constants import (
     APP_VERSION,
@@ -46,7 +62,31 @@ LogFn = Callable[[str], None]
 def _make_executable(path: Path) -> None:
     if sys.platform != "win32":
         mode = path.stat().st_mode
-        path.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        path.chmod((mode & ~stat.S_IXGRP & ~stat.S_IXOTH) | stat.S_IXUSR)
+
+
+def _validate_dependency_url(url: str) -> None:
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host:
+        raise RuntimeError(f"Refusing insecure non-HTTPS dependency URL: {url!r}")
+    if host in _TRUSTED_DEP_HOSTS or any(host.endswith(suf) for suf in _TRUSTED_DEP_HOST_SUFFIXES):
+        return
+    raise RuntimeError(f"Refusing untrusted dependency download host: {host!r}")
+
+
+def _copy_bounded(src: Any, dst: Any, remaining_budget: int) -> int:
+    """Copy stream in 256 KB chunks while enforcing a hard extracted byte ceiling."""
+    written = 0
+    while True:
+        chunk = src.read(262_144)
+        if not chunk:
+            break
+        written += len(chunk)
+        if written > remaining_budget:
+            raise RuntimeError("Archive exceeds maximum safe extracted size (possible decompression bomb).")
+        dst.write(chunk)
+    return written
 
 
 def _download_file(
@@ -57,6 +97,7 @@ def _download_file(
     on_log: Optional[LogFn] = None,
     timeout: tuple[float, float] = (20.0, 300.0),
 ) -> Path:
+    _validate_dependency_url(url)
     if on_log:
         on_log(f"[{dep_id}] Downloading from {url}")
     if on_progress:
@@ -65,7 +106,12 @@ def _download_file(
     headers = {"User-Agent": f"LarcClipperPro/{APP_VERSION}"}
     with requests.get(url, stream=True, headers=headers, timeout=timeout, allow_redirects=True) as resp:
         resp.raise_for_status()
+        final_url = getattr(resp, "url", "")
+        if isinstance(final_url, str) and final_url.strip():
+            _validate_dependency_url(final_url)
         total = int(resp.headers.get("content-length", 0) or 0)
+        if total > MAX_DOWNLOAD_BYTES:
+            raise RuntimeError(f"Dependency {dep_id} exceeds maximum allowed download size.")
         downloaded = 0
         last_reported_pct = -1.0
 
@@ -74,8 +120,10 @@ def _download_file(
             for chunk in resp.iter_content(chunk_size=131_072):
                 if not chunk:
                     continue
-                fh.write(chunk)
                 downloaded += len(chunk)
+                if downloaded > MAX_DOWNLOAD_BYTES:
+                    raise RuntimeError(f"Dependency {dep_id} exceeded maximum allowed download size.")
+                fh.write(chunk)
                 if on_progress:
                     if total > 0:
                         pct = min(88.0, (downloaded / total) * 85.0 + 3.0)
@@ -99,6 +147,7 @@ def _extract_from_zip(archive: Path, targets: Dict[str, Path], tmp_dir: Path) ->
     """Extract named files (matched by basename, case-insensitive) from a zip archive."""
     wanted = {k.lower(): v for k, v in targets.items()}
     found: set[str] = set()
+    budget = MAX_ARCHIVE_EXTRACT_BYTES
     with zipfile.ZipFile(archive, "r") as zf:
         for member in zf.infolist():
             if member.is_dir():
@@ -107,7 +156,7 @@ def _extract_from_zip(archive: Path, targets: Dict[str, Path], tmp_dir: Path) ->
             if base in wanted:
                 staged = tmp_dir / f"staged_{base}"
                 with zf.open(member, "r") as src, staged.open("wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                    budget -= _copy_bounded(src, dst, budget)
                 _make_executable(staged)
                 target_path = wanted[base]
                 target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,6 +170,7 @@ def _extract_from_zip(archive: Path, targets: Dict[str, Path], tmp_dir: Path) ->
 def _extract_from_tar_xz(archive: Path, targets: Dict[str, Path], tmp_dir: Path) -> None:
     wanted = {k.lower(): v for k, v in targets.items()}
     found: set[str] = set()
+    budget = MAX_ARCHIVE_EXTRACT_BYTES
     with tarfile.open(archive, "r:xz") as tf:
         for member in tf.getmembers():
             if not member.isfile():
@@ -132,7 +182,7 @@ def _extract_from_tar_xz(archive: Path, targets: Dict[str, Path], tmp_dir: Path)
                     continue
                 staged = tmp_dir / f"staged_{base}"
                 with src, staged.open("wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                    budget -= _copy_bounded(src, dst, budget)
                 _make_executable(staged)
                 target_path = wanted[base]
                 target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -149,6 +199,7 @@ def _extract_whisper_zip(archive: Path, whisper_dir: Path, tmp_dir: Path) -> Non
     expected_cli = exe_name(WHISPER_CLI_NAME).lower()
     allowed_suffixes = {".exe", ".dll", ".so", ".dylib"}
     extracted_names: set[str] = set()
+    budget = MAX_ARCHIVE_EXTRACT_BYTES
 
     with zipfile.ZipFile(archive, "r") as zf:
         for member in zf.infolist():
@@ -163,7 +214,7 @@ def _extract_whisper_zip(archive: Path, whisper_dir: Path, tmp_dir: Path) -> Non
                 continue
             staged = tmp_dir / f"staged_whisper_{base}"
             with zf.open(member, "r") as src, staged.open("wb") as dst:
-                shutil.copyfileobj(src, dst)
+                budget -= _copy_bounded(src, dst, budget)
             _make_executable(staged)
             os.replace(staged, whisper_dir / base)
             extracted_names.add(low)

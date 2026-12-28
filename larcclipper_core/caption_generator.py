@@ -220,12 +220,14 @@ def _hex_luminance(hex_color: str) -> float:
 
 
 def escape_ass_text(text: str) -> str:
+    cleaned = (text or "").replace("\r", " ").replace("\n", " ")
+    # Neutralize ASS control sequences (\N, \n, \h) and override tags ({...}) cleanly.
+    cleaned = re.sub(r"\\(?=[Nnh])", "\u29f5", cleaned)
     return (
-        (text or "")
+        cleaned
         .replace("\\", r"\\")
         .replace("{", r"\{")
         .replace("}", r"\}")
-        .replace("\n", " ")
     )
 
 

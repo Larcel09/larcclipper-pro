@@ -11,6 +11,7 @@ from .helpers import (
     build_ytdlp_common_args,
     resolve_managed_binary,
     run_hidden,
+    validate_remote_media_url,
 )
 from .prompts import LANGUAGE_NAMES
 
@@ -64,7 +65,7 @@ def inspect_local_video(
     bin_dir: Optional[str | Path] = None,
 ) -> Dict[str, Any]:
     """Probe a local video file with managed ffprobe."""
-    path = Path(str(file_path))
+    path = Path(str(file_path)).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Local video file not found: {path}")
 
@@ -148,6 +149,7 @@ def fetch_video_subtitles(
     if not target.startswith(("http://", "https://")) and Path(target).is_file():
         return inspect_local_video(target, bin_dir=bin_dir)
 
+    target = validate_remote_media_url(target)
     ytdlp = resolve_managed_binary("yt-dlp", bin_dir)
     if ytdlp is None:
         raise RuntimeError(

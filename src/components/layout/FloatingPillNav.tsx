@@ -1,5 +1,6 @@
+import { memo, useEffect, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowUpCircle, Minus, Moon, Palette, Settings, Square, Sun, X } from 'lucide-react';
+import { ArrowUpCircle, Moon, Palette, Settings, Sun } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BrandMark } from '@/components/brand/BrandMark';
 import { studioApi } from '@/services/api';
@@ -13,22 +14,157 @@ const THEME_OPTIONS: { id: ThemeId; dot: string; desc: string }[] = [
   { id: 'lightpro', dot: '#2563EB', desc: 'Editorial Slate · Royal Blue' }
 ];
 
+const QueueStatusPill = memo(function QueueStatusPill() {
+  const { t } = useTranslation();
+  const queue = useStudioStore((s) => s.queue);
+  const queueDrawerOpen = useStudioStore((s) => s.queueDrawerOpen);
+  const setQueueDrawerOpen = useStudioStore((s) => s.setQueueDrawerOpen);
+
+  const activeJobs = queue.filter((j) => j.status === 'rendering' || j.status === 'captions' || j.status === 'waiting');
+  const avgPct = activeJobs.length
+    ? Math.round(activeJobs.reduce((sum, j) => sum + j.progress, 0) / activeJobs.length)
+    : 100;
+  const circ = 37.7;
+  const offset = circ - (circ * avgPct) / 100;
+
+  return (
+    <button
+      type="button"
+      className="queue-pill"
+      aria-label={t('nav.queueActive')}
+      onClick={() => setQueueDrawerOpen(!queueDrawerOpen)}
+    >
+      <svg className="queue-ring" viewBox="0 0 16 16" aria-hidden="true">
+        <circle className="queue-ring-bg" cx="8" cy="8" r="6" />
+        <circle
+          className="queue-ring-fg"
+          cx="8"
+          cy="8"
+          r="6"
+          strokeDasharray={circ}
+          strokeDashoffset={offset.toFixed(1)}
+        />
+      </svg>
+      <span>
+        {activeJobs.length}/{queue.length}
+      </span>
+    </button>
+  );
+});
+
+const NavUpdateBadge = memo(function NavUpdateBadge() {
+  const { t } = useTranslation();
+  const updateAvailable = useStudioStore((s) => Boolean(s.updater.info?.updateAvailable));
+  const latestVersion = useStudioStore((s) => s.updater.info?.latestVersion ?? '');
+  const setUpdaterState = useStudioStore((s) => s.setUpdaterState);
+
+  if (!updateAvailable || !latestVersion) return null;
+
+  return (
+    <button
+      type="button"
+      className="pill-update-badge"
+      title={t('updater.navBadgeTitle', { version: latestVersion })}
+      aria-label={t('updater.navBadgeTitle', { version: latestVersion })}
+      onClick={() => setUpdaterState({ modalOpen: true })}
+    >
+      <ArrowUpCircle size={13} />
+      <span className="mono">v{latestVersion}</span>
+    </button>
+  );
+});
+
+const WindowControls = memo(function WindowControls() {
+  const [isMaximized, setIsMaximized] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+
+    const syncMaximized = () => {
+      void studioApi.windowIsMaximized().then((maxed) => {
+        if (active) setIsMaximized(maxed);
+      });
+    };
+
+    syncMaximized();
+    void studioApi.onWindowResized(syncMaximized).then((fn) => {
+      if (!active) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const handleToggleMaximize = async () => {
+    await studioApi.windowToggleMaximize();
+    const maxed = await studioApi.windowIsMaximized();
+    setIsMaximized(maxed);
+  };
+
+  return (
+    <div className="corner-window-controls" role="group" aria-label="Window Controls">
+      <button
+        type="button"
+        className="win-btn"
+        aria-label="Minimize"
+        title="Minimize"
+        onClick={() => void studioApi.windowMinimize()}
+      >
+        <svg className="win-glyph" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M1 5.5H9" shapeRendering="crispEdges" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="win-btn"
+        aria-label={isMaximized ? 'Restore' : 'Maximize'}
+        title={isMaximized ? 'Restore' : 'Maximize'}
+        onClick={() => void handleToggleMaximize()}
+      >
+        {isMaximized ? (
+          <svg className="win-glyph" viewBox="0 0 10 10" aria-hidden="true">
+            <rect x="1.5" y="3" width="5.5" height="5.5" rx="0.6" />
+            <path d="M3.2 3V1.5H8.5V6.8H7" />
+          </svg>
+        ) : (
+          <svg className="win-glyph" viewBox="0 0 10 10" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="7" height="7" rx="0.7" />
+          </svg>
+        )}
+      </button>
+      <button
+        type="button"
+        className="win-btn is-close"
+        aria-label="Close"
+        title="Close"
+        onClick={() => void studioApi.windowClose()}
+      >
+        <svg className="win-glyph" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" />
+        </svg>
+      </button>
+    </div>
+  );
+});
+
 export function FloatingPillNav() {
   const { t } = useTranslation();
   const route = useStudioStore((s) => s.route);
   const theme = useStudioStore((s) => s.theme);
   const mode = useStudioStore((s) => s.mode);
   const lang = useStudioStore((s) => s.lang);
-  const queue = useStudioStore((s) => s.queue);
-  const queueDrawerOpen = useStudioStore((s) => s.queueDrawerOpen);
-  const updater = useStudioStore((s) => s.updater);
   const navigate = useStudioStore((s) => s.navigate);
   const setTheme = useStudioStore((s) => s.setTheme);
   const setMode = useStudioStore((s) => s.setMode);
   const toggleMode = useStudioStore((s) => s.toggleMode);
   const toggleLang = useStudioStore((s) => s.toggleLang);
-  const setQueueDrawerOpen = useStudioStore((s) => s.setQueueDrawerOpen);
-  const setUpdaterState = useStudioStore((s) => s.setUpdaterState);
 
   const navItems: { id: AppRoute; label: string; match: AppRoute[] }[] = [
     { id: 'create', label: t('nav.create'), match: ['create', 'analyzing', 'highlights', 'style', 'render'] },
@@ -37,13 +173,6 @@ export function FloatingPillNav() {
     { id: 'calendar', label: t('nav.calendar'), match: ['calendar'] },
     { id: 'brand', label: t('nav.brand'), match: ['brand'] }
   ];
-
-  const activeJobs = queue.filter((j) => j.status === 'rendering' || j.status === 'captions' || j.status === 'waiting');
-  const avgPct = activeJobs.length
-    ? Math.round(activeJobs.reduce((sum, j) => sum + j.progress, 0) / activeJobs.length)
-    : 100;
-  const circ = 37.7;
-  const offset = circ - (circ * avgPct) / 100;
 
   const isOnboarding = route === 'onboarding';
 
@@ -83,27 +212,7 @@ export function FloatingPillNav() {
         <span className="pill-divider" aria-hidden="true" />
 
         <div className="pill-utils">
-          <button
-            type="button"
-            className="queue-pill"
-            aria-label={t('nav.queueActive')}
-            onClick={() => setQueueDrawerOpen(!queueDrawerOpen)}
-          >
-            <svg className="queue-ring" viewBox="0 0 16 16" aria-hidden="true">
-              <circle className="queue-ring-bg" cx="8" cy="8" r="6" />
-              <circle
-                className="queue-ring-fg"
-                cx="8"
-                cy="8"
-                r="6"
-                strokeDasharray={circ}
-                strokeDashoffset={offset.toFixed(1)}
-              />
-            </svg>
-            <span>
-              {activeJobs.length}/{queue.length}
-            </span>
-          </button>
+          <QueueStatusPill />
 
           <Popover.Root>
             <Popover.Trigger asChild>
@@ -202,18 +311,7 @@ export function FloatingPillNav() {
             {lang.toUpperCase()}
           </button>
 
-          {updater.info?.updateAvailable && (
-            <button
-              type="button"
-              className="pill-update-badge"
-              title={t('updater.navBadgeTitle', { version: updater.info.latestVersion })}
-              aria-label={t('updater.navBadgeTitle', { version: updater.info.latestVersion })}
-              onClick={() => setUpdaterState({ modalOpen: true })}
-            >
-              <ArrowUpCircle size={13} />
-              <span className="mono">v{updater.info.latestVersion}</span>
-            </button>
-          )}
+          <NavUpdateBadge />
 
           <button
             type="button"
@@ -228,32 +326,7 @@ export function FloatingPillNav() {
       </nav>
       )}
 
-      <div className="corner-window-controls">
-        <button
-          type="button"
-          className="win-btn"
-          aria-label="Minimize"
-          onClick={() => void studioApi.windowMinimize()}
-        >
-          <Minus size={13} />
-        </button>
-        <button
-          type="button"
-          className="win-btn"
-          aria-label="Maximize"
-          onClick={() => void studioApi.windowToggleMaximize()}
-        >
-          <Square size={12} />
-        </button>
-        <button
-          type="button"
-          className="win-btn is-close"
-          aria-label="Close"
-          onClick={() => void studioApi.windowClose()}
-        >
-          <X size={13} />
-        </button>
-      </div>
+      <WindowControls />
     </header>
   );
 }

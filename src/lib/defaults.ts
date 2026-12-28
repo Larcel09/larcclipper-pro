@@ -350,7 +350,9 @@ export function normalizeCaptionPresetId(raw: unknown): CaptionPresetId {
   if (VALID_CAPTION_PRESETS.has(key as CaptionPresetId)) {
     return key as CaptionPresetId;
   }
-  return LEGACY_CAPTION_PRESET_MAP[key] ?? 'viral_pop';
+  return Object.hasOwn(LEGACY_CAPTION_PRESET_MAP, key)
+    ? LEGACY_CAPTION_PRESET_MAP[key]
+    : 'viral_pop';
 }
 
 const LEGACY_HOOK_STYLE_MAP: Record<string, HookStyleId> = {
@@ -375,7 +377,18 @@ export function normalizeHookStyleId(raw: unknown): HookStyleId {
   if (VALID_HOOK_STYLES.has(key as HookStyleId)) {
     return key as HookStyleId;
   }
-  return LEGACY_HOOK_STYLE_MAP[key] ?? 'bold_headline';
+  return Object.hasOwn(LEGACY_HOOK_STYLE_MAP, key)
+    ? LEGACY_HOOK_STYLE_MAP[key]
+    : 'bold_headline';
+}
+
+export function sanitizeHexColor(raw: unknown, fallback = '#FACC15'): string {
+  const str = String(raw || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(str)) return str.toUpperCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(str)) {
+    return `#${str[1]}${str[1]}${str[2]}${str[2]}${str[3]}${str[3]}`.toUpperCase();
+  }
+  return fallback;
 }
 
 export function captionFontFamilyCss(fontName?: string): string {
@@ -530,7 +543,9 @@ export function formatOutputLanguageLabel(
   } catch {
     // Fallback to static English names if ICU data is incomplete or unavailable
   }
-  return OUTPUT_LANGUAGE_FALLBACK_NAMES[code] ?? code.toUpperCase();
+  return Object.hasOwn(OUTPUT_LANGUAGE_FALLBACK_NAMES, code)
+    ? OUTPUT_LANGUAGE_FALLBACK_NAMES[code]
+    : code.toUpperCase();
 }
 
 export interface GroupedSubtitleTracks {

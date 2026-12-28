@@ -192,6 +192,10 @@ export function CreateScreen() {
       pushToast(t('create.errNoSource'), 'danger');
       return;
     }
+    if (c.sourceTab !== 'local' && !/^https?:\/\//i.test(target) && !/^[A-Za-z0-9_-]{11}$/.test(target)) {
+      pushToast('Please enter a valid http:// or https:// video URL.', 'danger');
+      return;
+    }
     const chosenModel = (c.aiModel || onboarding.model).trim();
     if (!chosenModel) {
       pushToast(t('create.errNoModel'), 'danger');

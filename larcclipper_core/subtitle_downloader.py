@@ -14,7 +14,11 @@ from .helpers import (
     resolve_whisper_cli,
     resolve_whisper_model,
     run_hidden,
+    validate_remote_media_url,
+    validate_subtitle_lang,
 )
+
+_MAX_LOCAL_SRT_BYTES = 10 * 1024 * 1024  # 10 MiB safety cap
 from .json3_parser import parse_json3_file, words_from_srt_segments
 from .srt_parser import parse_srt_file
 from . import transcriber
@@ -77,6 +81,7 @@ def _download_audio_for_whisper(
     on_log: Optional[LogFn] = None,
 ) -> Path:
     """Download lightweight audio-only stream via managed yt-dlp for Whisper transcription."""
+    url = validate_remote_media_url(url)
     ytdlp = resolve_managed_binary("yt-dlp", bin_dir)
     if ytdlp is None:
         raise RuntimeError("yt-dlp is not installed. Download it in Settings -> Dependencies.")
@@ -233,6 +238,11 @@ def download_subtitles(
             )
 
     if resolved_local_srt is not None:
+        resolved_local_srt = resolved_local_srt.resolve()
+        if resolved_local_srt.suffix.lower() not in (".srt", ".vtt"):
+            raise ValueError("Local subtitle file must have a .srt or .vtt extension.")
+        if resolved_local_srt.stat().st_size > _MAX_LOCAL_SRT_BYTES:
+            raise ValueError("Local subtitle file exceeds the 10 MB maximum size limit.")
         dst = subs_dir / ("transcript.vtt" if resolved_local_srt.suffix.lower() == ".vtt" else "transcript.srt")
         shutil.copy2(str(resolved_local_srt), str(dst))
         segments = parse_srt_file(dst)
@@ -246,11 +256,12 @@ def download_subtitles(
             "transcript_source": "upload",
         }
 
+    url = validate_remote_media_url(url)
     ytdlp = resolve_managed_binary("yt-dlp", bin_dir)
     if ytdlp is None:
         raise RuntimeError("yt-dlp is not installed. Download it in Settings -> Dependencies.")
 
-    lang = (subtitle_lang or "id").strip()
+    lang = validate_subtitle_lang(subtitle_lang)
     lang_selector = f"{lang},{lang}.*,en,en.*" if lang not in ("all", "auto") else "id,id.*,en,en.*"
     env = build_ytdlp_base_env(bin_dir)
     common = build_ytdlp_common_args(bin_dir=bin_dir, cookies_path=cookies_path)

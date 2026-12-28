@@ -112,10 +112,7 @@ html.theme-transitioning *::after {
   transition:
     background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
     color 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    fill 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    stroke 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -379,28 +376,60 @@ html.theme-transitioning *::after {
 
   .corner-window-controls {
     position: absolute;
-    right: 16px;
-    top: 50%;
-    transform: translateY(-50%);
+    top: 0;
+    right: 0;
+    z-index: 50;
     display: inline-flex;
-    align-items: center;
-    gap: 2px;
+    align-items: stretch;
+    gap: 0;
+    height: 32px;
+    -webkit-app-region: no-drag;
   }
 
   .win-btn {
-    width: 28px;
-    height: 28px;
+    width: 46px;
+    height: 32px;
+    padding: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     border: none;
     background: transparent;
-    color: var(--text-subtle);
-    border-radius: var(--radius-full);
+    color: var(--text-muted);
+    border-radius: 0;
+    -webkit-app-region: no-drag;
     transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
   }
-  .win-btn:hover { background: var(--surface-2); color: var(--text); }
-  .win-btn.is-close:hover { background: var(--danger); color: #ffffff; }
+  .win-btn:hover {
+    background: color-mix(in srgb, var(--text) 9%, transparent);
+    color: var(--text);
+  }
+  .win-btn:active {
+    background: color-mix(in srgb, var(--text) 14%, transparent);
+    color: var(--text);
+  }
+  .win-btn:focus-visible {
+    outline-offset: -2px;
+  }
+  .win-btn.is-close:hover {
+    background: #c42b1c;
+    color: #ffffff;
+  }
+  .win-btn.is-close:active {
+    background: #a92216;
+    color: #ffffff;
+  }
+  .win-glyph {
+    width: 10px;
+    height: 10px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.15;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    display: block;
+    pointer-events: none;
+  }
 
   /* Inline Wizard Header */
   .editor-topbar {
@@ -617,7 +646,7 @@ html.theme-transitioning *::after {
     font-size: var(--text-xs);
     font-weight: 600;
     white-space: nowrap;
-    transition: all var(--dur-fast) var(--ease-out);
+    transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
   }
   .chip:hover { border-color: var(--border-strong); color: var(--text); background: var(--surface-2); }
   .chip.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
@@ -1096,8 +1125,11 @@ html.theme-transitioning *::after {
   .clips-poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 1220px) {
-  .corner-window-controls { gap: 2px; right: 10px; }
-  .corner-window-controls .win-btn { width: 28px; height: 26px; }
+  .corner-window-controls { top: 0; right: 0; gap: 0; }
+  .corner-window-controls .win-btn { width: 42px; height: 32px; }
+}
+@media (max-width: 1160px) {
+  .pill-header { padding: 14px 134px 8px 16px; }
 }
 @media (max-width: 1120px) {
   .editor-topbar { padding: 6px 14px 8px; gap: 8px; }
@@ -1107,7 +1139,9 @@ html.theme-transitioning *::after {
 }
 @media (max-width: 1080px) {
   .app-shell { --pill-header-height: 64px; }
-  .pill-header { padding: 10px 12px 6px; }
+  .pill-header { padding: 10px 128px 6px 12px; }
+  .corner-window-controls { height: 30px; }
+  .corner-window-controls .win-btn { width: 40px; height: 30px; }
   .pill-nav { gap: 4px; padding: 4px 6px 4px 8px; }
   .wordmark { gap: 6px; padding: 0 4px 0 2px; font-size: 13.5px; }
   .pill-link { padding: 0 10px; font-size: 12.5px; }

@@ -7,11 +7,11 @@ probing for NVENC, AMF, QSV, and VideoToolbox, with automatic libx264 CPU fallba
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -181,7 +181,13 @@ def detect_hardware_gpus() -> List[Dict[str, str]]:
     discovered: List[Dict[str, str]] = []
     seen: set[str] = set()
 
-    for gpu in _detect_nvidia_smi() + _detect_windows_wmi_gpus() + _detect_linux_gpus():
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_nv = pool.submit(_detect_nvidia_smi)
+        f_wmi = pool.submit(_detect_windows_wmi_gpus)
+        f_lin = pool.submit(_detect_linux_gpus)
+        combined = f_nv.result() + f_wmi.result() + f_lin.result()
+
+    for gpu in combined:
         key = gpu["name"].lower()
         if key not in seen:
             seen.add(key)
@@ -230,19 +236,13 @@ def _format_encoder_error(raw: str) -> str:
 
 
 def probe_ffmpeg_encoder(ffmpeg_path: Path, encoder: str, timeout: float = 12.0) -> Tuple[bool, Optional[str]]:
-    """Run a real 1-frame 320x240 yuv420p encode to verify an FFmpeg hardware encoder."""
-    tmp_file = None
+    """Run a real 1-frame 320x240 yuv420p encode to null muxer to verify an FFmpeg hardware encoder."""
     try:
-        fd, tmp_name = tempfile.mkstemp(prefix=f"larc_gpu_{encoder}_", suffix=".mp4")
-        os.close(fd)
-        tmp_file = Path(tmp_name)
-
         cmd = [
             str(ffmpeg_path),
             "-hide_banner",
             "-loglevel",
             "error",
-            "-y",
             "-f",
             "lavfi",
             "-i",
@@ -253,21 +253,17 @@ def probe_ffmpeg_encoder(ffmpeg_path: Path, encoder: str, timeout: float = 12.0)
             "yuv420p",
             "-c:v",
             encoder,
-            str(tmp_file),
+            "-f",
+            "null",
+            "-",
         ]
         proc = run_hidden(cmd, timeout=timeout)
-        if proc.returncode == 0 and tmp_file.is_file() and tmp_file.stat().st_size > 0:
+        if proc.returncode == 0:
             return True, None
         raw_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
         return False, _format_encoder_error(raw_err)
     except Exception as exc:
         return False, str(exc)[:220]
-    finally:
-        if tmp_file is not None:
-            try:
-                tmp_file.unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def detect_gpu(bin_dir: Optional[str | Path] = None) -> Dict[str, Any]:

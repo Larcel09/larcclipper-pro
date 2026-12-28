@@ -42,12 +42,12 @@ _WHISPER_NON_SPEECH_TERMS = (
 )
 _WHISPER_NON_SPEECH_RE = re.compile(
     rf"^\s*(?:\[|\()\s*(?:{_WHISPER_NON_SPEECH_TERMS})"
-    rf"(?:\s*[^\w\s]*\s*(?:{_WHISPER_NON_SPEECH_TERMS}))*\s*(?:\]|\))\s*[.,!?;:]*\s*$",
+    rf"(?:[\s\-/,&+:]+(?:{_WHISPER_NON_SPEECH_TERMS}))*\s*(?:\]|\))\s*[.,!?;:]*\s*$",
     re.IGNORECASE,
 )
 _WHISPER_NON_SPEECH_INLINE_RE = re.compile(
     rf"(?:\[|\()\s*(?:{_WHISPER_NON_SPEECH_TERMS})"
-    rf"(?:\s*[^\w\s]*\s*(?:{_WHISPER_NON_SPEECH_TERMS}))*\s*(?:\]|\))",
+    rf"(?:[\s\-/,&+:]+(?:{_WHISPER_NON_SPEECH_TERMS}))*\s*(?:\]|\))",
     re.IGNORECASE,
 )
 _NOTE_ONLY_RE = re.compile(r"^[\s♪♫♬♩♭♯]+$")
@@ -335,7 +335,7 @@ def transcribe_media(
     on_progress: Optional[ProgressFn] = None,
 ) -> Dict[str, Any]:
     """Extract 16kHz mono WAV via managed FFmpeg and transcribe offline via ``whisper-cli``."""
-    src = Path(str(media_path))
+    src = Path(str(media_path)).resolve()
     if not src.is_file():
         raise FileNotFoundError(f"Media file not found for Whisper transcription: {src}")
 
@@ -406,8 +406,11 @@ def transcribe_media(
             f"{whisper_dir}{os.pathsep}{existing_path}" if existing_path else str(whisper_dir)
         )
 
+        whisper_threads = str(min(max(2, os.cpu_count() or 4), 8))
         whisper_cmd = [
             str(whisper_cli),
+            "-t",
+            whisper_threads,
             "-m",
             str(whisper_model),
             "-f",

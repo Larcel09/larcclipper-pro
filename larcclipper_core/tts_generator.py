@@ -82,11 +82,14 @@ def _normalize_provider(provider: str) -> str:
     return clean
 
 
+MAX_TTS_TEXT_CHARS = 600
+
+
 def _clean_tts_text(text: str) -> str:
     cleaned = re.sub(r"\s+", " ", str(text or "").strip())
     if not cleaned:
         raise ValueError("Hook TTS text cannot be empty.")
-    return cleaned
+    return cleaned[:MAX_TTS_TEXT_CHARS].strip()
 
 
 def _clamp_rate_pct(rate_pct: Optional[int | float]) -> int:

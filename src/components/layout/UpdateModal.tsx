@@ -26,6 +26,12 @@ function formatPublishedDate(raw: string): string {
 }
 
 export function UpdateModal() {
+  const isOpen = useStudioStore((s) => Boolean(s.updater.modalOpen && s.updater.info));
+  if (!isOpen) return null;
+  return <UpdateModalContent />;
+}
+
+function UpdateModalContent() {
   const { t } = useTranslation();
   const updater = useStudioStore((s) => s.updater);
   const queue = useStudioStore((s) => s.queue);

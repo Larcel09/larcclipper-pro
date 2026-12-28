@@ -29,7 +29,7 @@ import { DependenciesManager } from '@/components/settings/DependenciesManager';
 import { GpuAccelerationCard } from '@/components/settings/GpuAccelerationCard';
 import { AI_PROVIDER_BASE_URLS } from '@/lib/defaults';
 import { DEFAULT_HIGHLIGHT_PROMPT } from '@/lib/prompts';
-import { studioApi } from '@/services/api';
+import { isValidAiBaseUrl, studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 import type { SettingsSection, ThemeId, YouTubeBeginLoginResult, YouTubeVisibility } from '@/types/domain';
 
@@ -454,10 +454,26 @@ export function SettingsScreen() {
                             pushToast(t('settings.keyStoredBadge'), 'info');
                             return;
                           }
-                          await studioApi.saveSecretKey('ai_api_key', trimmed);
-                          patchOnboarding({ apiKey: trimmed });
-                          setRuntimeSnapshot({ hasAiKey: Boolean(trimmed) });
-                          pushToast(t('settings.apiKeySaved'), 'success');
+                          const cleanBase = onboarding.baseUrl.trim();
+                          if (!isValidAiBaseUrl(cleanBase)) {
+                            pushToast('Base URL must use https:// (or http://localhost for local models).', 'danger');
+                            return;
+                          }
+                          try {
+                            if (cleanBase) {
+                              await studioApi.patchConfig({
+                                ai_provider: onboarding.provider,
+                                ai_base_url: cleanBase
+                              });
+                            }
+                            await studioApi.saveSecretKey('ai_api_key', trimmed);
+                            setAiKeyInput('');
+                            patchOnboarding({ apiKey: '' });
+                            setRuntimeSnapshot({ hasAiKey: Boolean(trimmed) });
+                            pushToast(t('settings.apiKeySaved'), 'success');
+                          } catch (err) {
+                            pushToast(String(err), 'danger');
+                          }
                         }}
                       >
                         {t('common.save')}
@@ -474,7 +490,12 @@ export function SettingsScreen() {
                     value={onboarding.baseUrl}
                     onChange={(e) => {
                       patchOnboarding({ baseUrl: e.target.value });
-                      void studioApi.dbSetSetting('ai_base_url', e.target.value);
+                    }}
+                    onBlur={(e) => {
+                      const val = e.target.value.trim();
+                      if (isValidAiBaseUrl(val)) {
+                        void studioApi.dbSetSetting('ai_base_url', val).catch(() => {});
+                      }
                     }}
                   />
                 </div>
@@ -506,14 +527,25 @@ export function SettingsScreen() {
                     onClick={async () => {
                       setFetchingModels(true);
                       try {
+                        const cleanBase = onboarding.baseUrl.trim();
+                        if (!isValidAiBaseUrl(cleanBase)) {
+                          throw new Error('Base URL must use https:// (or http://localhost for local models).');
+                        }
+                        if (cleanBase) {
+                          await studioApi.patchConfig({
+                            ai_provider: onboarding.provider,
+                            ai_base_url: cleanBase
+                          });
+                        }
                         const explicitKey = (aiKeyInput || onboarding.apiKey).trim();
                         if (explicitKey) {
                           await studioApi.saveSecretKey('ai_api_key', explicitKey);
+                          setAiKeyInput('');
+                          patchOnboarding({ apiKey: '' });
                           setRuntimeSnapshot({ hasAiKey: true });
                         }
                         const list = await studioApi.fetchAiModels({
-                          apiKey: explicitKey || undefined,
-                          baseUrl: onboarding.baseUrl
+                          baseUrl: cleanBase
                         });
                         const chosen = list[0] ?? '';
                         patchOnboarding({
@@ -543,20 +575,31 @@ export function SettingsScreen() {
                       if (testingConn) return;
                       setTestingConn(true);
                       try {
+                        const cleanBase = onboarding.baseUrl.trim();
+                        if (!isValidAiBaseUrl(cleanBase)) {
+                          throw new Error('Base URL must use https:// (or http://localhost for local models).');
+                        }
+                        if (cleanBase) {
+                          await studioApi.patchConfig({
+                            ai_provider: onboarding.provider,
+                            ai_base_url: cleanBase
+                          });
+                        }
                         const explicitKey = (aiKeyInput || onboarding.apiKey).trim();
                         if (explicitKey) {
                           await studioApi.saveSecretKey('ai_api_key', explicitKey);
+                          setAiKeyInput('');
+                          patchOnboarding({ apiKey: '' });
                           setRuntimeSnapshot({ hasAiKey: true });
                         }
                         const res = await studioApi.testAiConnection(onboarding.provider, onboarding.model, {
-                          apiKey: explicitKey || undefined,
-                          baseUrl: onboarding.baseUrl
+                          baseUrl: cleanBase
                         });
                         if (res.ok) {
                           patchOnboarding({ connTested: true });
                           void studioApi.patchConfig({
                             ai_provider: onboarding.provider,
-                            ai_base_url: onboarding.baseUrl,
+                            ai_base_url: cleanBase,
                             ai_model: onboarding.model
                           });
                           pushToast(
@@ -1148,7 +1191,7 @@ export function SettingsScreen() {
                   <div className="flex flex-col gap-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h2 className="h2 m-0">LarcClipper Pro</h2>
-                      <span className="badge badge-accent mono">v{runtime.version || '0.5.5'}</span>
+                      <span className="badge badge-accent mono">v{runtime.version || '0.5.6'}</span>
                     </div>
                     <div className="muted" style={{ fontSize: 13 }}>
                       {t('settings.aboutTagline')}
@@ -1170,7 +1213,7 @@ export function SettingsScreen() {
                 >
                   <div className="flex items-center justify-between gap-4 py-2.5">
                     <span className="muted">{t('settings.about.versionLabel')}</span>
-                    <span className="mono font-medium">v{runtime.version || '0.5.5'}</span>
+                    <span className="mono font-medium">v{runtime.version || '0.5.6'}</span>
                   </div>
                   <div
                     className="flex items-center justify-between gap-4 py-2.5"
@@ -1208,7 +1251,7 @@ export function SettingsScreen() {
                       className="btn btn-secondary btn-sm btn-pill"
                       onClick={async () => {
                         const diag = [
-                          `LarcClipper Pro v${runtime.version || '0.5.5'}`,
+                          `LarcClipper Pro v${runtime.version || '0.5.6'}`,
                           `Runtime: ${runtime.sidecarMode || (runtime.isNative ? 'Tauri Desktop' : 'Web Preview')}`,
                           `Encoder: ${runtime.gpuReport?.recommendedCodec || 'Not detected'} (${runtime.gpuReport?.primaryGpu?.name || 'CPU'})`,
                           `Bin Dir: ${runtime.binariesDir || 'N/A'}`,

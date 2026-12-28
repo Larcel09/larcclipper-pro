@@ -16,7 +16,7 @@ _NON_SPEECH_CUE_WORDS = (
     r"crosstalk|cheering\s*and\s*applause|music\s*playing|upbeat\s*music"
 )
 _BRACKETED_CUE_RE = re.compile(
-    rf"^(?:\[|\()\s*(?:{_NON_SPEECH_CUE_WORDS})(?:\s*[^\w\s]*\s*(?:{_NON_SPEECH_CUE_WORDS}))*\s*(?:\]|\))$",
+    rf"^(?:\[|\()\s*(?:{_NON_SPEECH_CUE_WORDS})(?:[\s\-/,&+:]+(?:{_NON_SPEECH_CUE_WORDS}))*\s*(?:\]|\))$",
     re.IGNORECASE,
 )
 _NOTE_ONLY_RE = re.compile(r"^[\s♪♫♬♩♭♯]+$")

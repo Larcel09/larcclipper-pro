@@ -5,64 +5,60 @@ import { studioApi } from '@/services/api';
 import { useStudioStore } from '@/store/useStudioStore';
 
 export function QueueDrawer() {
-  const { t } = useTranslation();
   const open = useStudioStore((s) => s.queueDrawerOpen);
+  if (!open) return null;
+  return <QueueDrawerContent />;
+}
+
+function QueueDrawerContent() {
+  const { t } = useTranslation();
   const queue = useStudioStore((s) => s.queue);
-  const rc = useStudioStore((s) => s.renderConfig);
-  const createState = useStudioStore((s) => s.create);
-  const session = useStudioStore((s) => s.session);
-  const padBefore = useStudioStore((s) => s.clipPaddingBefore);
-  const padAfter = useStudioStore((s) => s.clipPaddingAfter);
-  const styleGlobal = useStudioStore((s) => s.styleGlobal);
-  const styleOverrides = useStudioStore((s) => s.styleOverrides);
-  const highlights = useStudioStore((s) => s.highlights);
+  const outputFolder = useStudioStore((s) => s.renderConfig.outputFolder);
   const setOpen = useStudioStore((s) => s.setQueueDrawerOpen);
   const navigate = useStudioStore((s) => s.navigate);
-  const launchBatchRender = useStudioStore((s) => s.launchBatchRender);
-  const finalizeBatchRender = useStudioStore((s) => s.finalizeBatchRender);
   const clearDone = useStudioStore((s) => s.clearCompletedJobs);
-  const pushToast = useStudioStore((s) => s.pushToast);
 
   const handleRetry = async (jobId: string, highlightId?: string) => {
-    const hl = highlights.find((h) => h.id === highlightId || `j_${h.id}` === jobId);
+    const st = useStudioStore.getState();
+    const hl = st.highlights.find((h) => h.id === highlightId || `j_${h.id}` === jobId);
     if (!hl) {
-      pushToast('Reopen the project session to retry this clip.', 'info');
+      st.pushToast('Reopen the project session to retry this clip.', 'info');
       return;
     }
-    launchBatchRender([hl]);
+    st.launchBatchRender([hl]);
     try {
-      const res = await studioApi.startBatchRender([hl], rc.encoder, {
-        sessionDir: session.dir,
+      const res = await studioApi.startBatchRender([hl], st.renderConfig.encoder, {
+        sessionDir: st.session.dir,
         sourceUrlOrPath:
-          createState.sourceTab === 'local' && createState.localFileName
-            ? createState.localFileName
-            : createState.metadata?.url || createState.url,
-        videoTitle: createState.metadata?.title || 'LarcClipper Session',
-        channelName: createState.metadata?.channel || '',
-        videoDuration: createState.metadata?.durationSec || 0,
+          st.create.sourceTab === 'local' && st.create.localFileName
+            ? st.create.localFileName
+            : st.create.metadata?.url || st.create.url,
+        videoTitle: st.create.metadata?.title || 'LarcClipper Session',
+        channelName: st.create.metadata?.channel || '',
+        videoDuration: st.create.metadata?.durationSec || 0,
         mode: 'separate',
-        quality: rc.quality,
-        filePrefix: rc.filePrefix,
-        fileSuffix: rc.fileSuffix,
-        outputFolder: rc.outputFolder,
-        paddingBefore: padBefore,
-        paddingAfter: padAfter,
-        styleGlobal,
-        styleOverrides
+        quality: st.renderConfig.quality,
+        filePrefix: st.renderConfig.filePrefix,
+        fileSuffix: st.renderConfig.fileSuffix,
+        outputFolder: st.renderConfig.outputFolder,
+        paddingBefore: st.clipPaddingBefore,
+        paddingAfter: st.clipPaddingAfter,
+        styleGlobal: st.styleGlobal,
+        styleOverrides: st.styleOverrides
       });
-      finalizeBatchRender(res.rendered, res.failed);
+      st.finalizeBatchRender(res.rendered, res.failed);
       if (res.failed.length > 0) {
-        pushToast(res.failed[0].error, 'danger');
+        st.pushToast(res.failed[0].error, 'danger');
       }
     } catch (err) {
       const msg = String(err);
-      finalizeBatchRender([], [{ id: hl.id, title: hl.title, error: msg }]);
-      pushToast(msg, 'danger');
+      st.finalizeBatchRender([], [{ id: hl.id, title: hl.title, error: msg }]);
+      st.pushToast(msg, 'danger');
     }
   };
 
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root open onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="scrim" />
         <Dialog.Content className="drawer" aria-describedby={undefined}>
@@ -125,7 +121,7 @@ export function QueueDrawer() {
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm btn-pill"
-                            onClick={() => void studioApi.openFolder(job.outputPath || rc.outputFolder)}
+                            onClick={() => void studioApi.openFolder(job.outputPath || outputFolder)}
                           >
                             <Folder size={13} />
                             {t('render.openFolder')}

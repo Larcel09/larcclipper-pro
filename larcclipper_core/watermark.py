@@ -79,6 +79,11 @@ def generate_credit_watermark(
     return out
 
 
+_MAX_LOGO_BYTES = 20 * 1024 * 1024  # 20 MiB safety cap
+_MAX_LOGO_PIXELS = 25_000_000  # 25 megapixels decompression bomb cap
+_ALLOWED_LOGO_FORMATS = frozenset({"PNG", "JPEG", "WEBP", "BMP", "GIF"})
+
+
 def prepare_logo_watermark(
     logo_path: str | Path,
     output_path: str | Path,
@@ -89,13 +94,20 @@ def prepare_logo_watermark(
 ) -> Optional[Path]:
     """Scale and adjust opacity of a user logo into a ready-to-overlay PNG."""
     src = Path(str(logo_path))
-    if not src.is_file():
+    if not src.is_file() or src.is_symlink():
         return None
+    if src.stat().st_size > _MAX_LOGO_BYTES:
+        raise ValueError("Watermark logo file exceeds the 20 MB maximum size limit.")
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     with Image.open(str(src)) as raw_img:
+        fmt = (raw_img.format or "").upper()
+        if fmt and fmt not in _ALLOWED_LOGO_FORMATS:
+            raise ValueError(f"Unsupported watermark image format: {fmt}")
+        if raw_img.width * raw_img.height > _MAX_LOGO_PIXELS:
+            raise ValueError("Watermark logo image dimensions exceed safe maximum pixel limit.")
         img = raw_img.convert("RGBA")
     target_w = max(48, int(round(canvas_width * (max(4.0, min(40.0, scale_percent)) / 100.0))))
     ratio = target_w / max(1, img.width)

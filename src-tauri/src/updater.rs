@@ -3,10 +3,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use url::Url;
 
 #[cfg(not(test))]
 use tauri::{AppHandle, Emitter};
@@ -295,10 +296,20 @@ pub fn is_writable_launcher_exe(exe_path: &Path) -> bool {
 pub fn detect_writable_launcher_exe() -> Option<PathBuf> {
     let raw = std::env::var("LARCCLIPPER_LAUNCHER_EXE").ok()?;
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.starts_with(r"\\") {
         return None;
     }
     let path = PathBuf::from(trimmed);
+    #[cfg(windows)]
+    {
+        let is_exe = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+        if !is_exe {
+            return None;
+        }
+    }
     if is_writable_launcher_exe(&path) {
         Some(path)
     } else {
@@ -316,7 +327,13 @@ fn sibling_with_suffix(path: &Path, suffix: &str) -> Result<PathBuf, String> {
 
 /// Atomically replace `launcher_exe` with `verified_part`, preserving `<launcher>.old` backup
 /// and rolling back `<launcher>.old` -> `launcher_exe` if activation fails.
-pub fn atomic_replace_launcher(launcher_exe: &Path, verified_part: &Path) -> Result<(), String> {
+/// When `expected_sha256` is provided, re-verifies the staged `.new` file right before rename
+/// to eliminate TOCTOU tampering between verification and activation.
+fn atomic_replace_launcher_inner(
+    launcher_exe: &Path,
+    verified_part: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<(), String> {
     if !launcher_exe.is_file() {
         return Err(format!(
             "Launcher executable does not exist: {}",
@@ -349,6 +366,13 @@ pub fn atomic_replace_launcher(launcher_exe: &Path, verified_part: &Path) -> Res
             new_path.display()
         )
     })?;
+
+    if let Some(sha) = expected_sha256 {
+        if let Err(err) = verify_sfx_artifact(&new_path, sha) {
+            let _ = fs::remove_file(&new_path);
+            return Err(format!("Staged update failed final integrity check: {err}"));
+        }
+    }
 
     if old_path.exists() {
         if let Err(e) = fs::remove_file(&old_path) {
@@ -385,15 +409,69 @@ pub fn atomic_replace_launcher(launcher_exe: &Path, verified_part: &Path) -> Res
     Ok(())
 }
 
+pub fn atomic_replace_launcher(launcher_exe: &Path, verified_part: &Path) -> Result<(), String> {
+    atomic_replace_launcher_inner(launcher_exe, verified_part, None)
+}
+
+#[cfg(windows)]
+pub(crate) fn open_https_url_in_os_browser(validated_url: &str, label: &str) -> Result<(), String> {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    let op: Vec<u16> = "open\0".encode_utf16().collect();
+    let mut url_w: Vec<u16> = validated_url.encode_utf16().collect();
+    url_w.push(0);
+    let rc = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            url_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1, // SW_SHOWNORMAL
+        )
+    };
+    if rc <= 32 {
+        return Err(format!("Failed opening {label} in browser (ShellExecuteW code {rc})."));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn open_https_url_in_os_browser(validated_url: &str, label: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(validated_url)
+        .spawn()
+        .map_err(|e| format!("Failed opening {label} in browser: {e}"))?;
+    Ok(())
+}
+
 pub fn validate_release_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
-    if trimmed.is_empty() || !trimmed.starts_with(TRUSTED_RELEASE_URL_PREFIX) {
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.is_empty()
+        || !trimmed.starts_with(TRUSTED_RELEASE_URL_PREFIX)
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+    {
         return Err(format!(
             "Refusing to open untrusted URL (must start with {TRUSTED_RELEASE_URL_PREFIX})."
         ));
-    }
-    if trimmed.contains("..") {
-        return Err("Refusing release URL containing path traversal segments.".into());
     }
     const FORBIDDEN_SHELL_CHARS: &[char] = &[
         '&', '|', ';', '<', '>', '(', ')', '^', '%', '!', '"', '\'', '`', '$', '\\', '{', '}',
@@ -404,41 +482,22 @@ pub fn validate_release_url(url: &str) -> Result<String, String> {
     {
         return Err("Release URL contains disallowed whitespace or shell metacharacters.".into());
     }
-    Ok(trimmed.to_string())
+    let parsed = Url::parse(trimmed).map_err(|_| "Invalid release URL.".to_string())?;
+    if parsed.scheme() != "https"
+        || parsed.host_str() != Some("github.com")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || !parsed.path().starts_with("/Larcel09/larcclipper-pro/")
+    {
+        return Err("Refusing untrusted release URL after normalization.".into());
+    }
+    Ok(parsed.to_string())
 }
 
 pub fn open_release_url_in_browser(url: &str) -> Result<(), String> {
     let validated = validate_release_url(url)?;
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let mut cmd = std::process::Command::new("cmd");
-        cmd.args(["/C", "start", "", &validated]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.spawn()
-            .map_err(|e| format!("Failed opening release URL in browser: {e}"))?;
-        return Ok(());
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&validated)
-            .spawn()
-            .map_err(|e| format!("Failed opening release URL in browser: {e}"))?;
-        return Ok(());
-    }
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&validated)
-            .spawn()
-            .map_err(|e| format!("Failed opening release URL in browser: {e}"))?;
-        return Ok(());
-    }
+    open_https_url_in_os_browser(&validated, "release URL")
 }
 
 pub fn request_cancel_app_update() -> bool {
@@ -464,18 +523,79 @@ pub fn validate_safe_asset_name(name: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn url_origin_prefix(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let (scheme, rest) = trimmed.split_once("://")?;
-    let authority = rest.split('/').next()?.split('?').next()?.split('#').next()?;
-    if authority.is_empty() {
-        return None;
+fn env_update_api_override() -> Option<String> {
+    #[cfg(any(test, debug_assertions))]
+    {
+        std::env::var("LARCCLIPPER_UPDATE_API_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     }
-    Some(format!(
-        "{}://{}/",
-        scheme.to_ascii_lowercase(),
-        authority.to_ascii_lowercase()
-    ))
+    #[cfg(not(any(test, debug_assertions)))]
+    {
+        None
+    }
+}
+
+fn is_allowed_redirect_url(url: &Url, allowed_override_origin: Option<&url::Origin>) -> bool {
+    if let Some(ov) = allowed_override_origin {
+        if &url.origin() == ov {
+            return true;
+        }
+    }
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    matches!(
+        url.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
+        Some(
+            "github.com"
+                | "api.github.com"
+                | "objects.githubusercontent.com"
+                | "release-assets.githubusercontent.com"
+                | "codeload.github.com"
+        )
+    )
+}
+
+fn build_updater_http_client(
+    api_override: Option<&str>,
+    total_timeout: Option<Duration>,
+    read_timeout: Option<Duration>,
+) -> Result<reqwest::Client, String> {
+    let override_origin = api_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|u| Url::parse(u).ok())
+        .map(|u| u.origin());
+
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 6 {
+            return attempt.error("Too many HTTP redirects while fetching update.");
+        }
+        if !is_allowed_redirect_url(attempt.url(), override_origin.as_ref()) {
+            let host = attempt.url().host_str().unwrap_or("unknown").to_string();
+            return attempt.error(format!("Refusing untrusted update redirect target '{host}'."));
+        }
+        attempt.follow()
+    });
+
+    let mut builder = reqwest::Client::builder()
+        .user_agent(updater_user_agent())
+        .connect_timeout(Duration::from_secs(20))
+        .redirect(policy);
+    if api_override.is_none() {
+        builder = builder.https_only(true);
+    }
+    if let Some(t) = total_timeout {
+        builder = builder.timeout(t);
+    }
+    if let Some(rt) = read_timeout {
+        builder = builder.read_timeout(rt);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("Failed creating HTTP client: {e}"))
 }
 
 pub fn validate_download_url_with_override(
@@ -486,40 +606,69 @@ pub fn validate_download_url_with_override(
     let lower = trimmed.to_ascii_lowercase();
     if trimmed.is_empty()
         || trimmed.contains("..")
-        || lower.contains("%2e%2e")
+        || trimmed.contains('\\')
+        || lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
         || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         return Err("Update download URL is invalid.".into());
     }
-    if trimmed.starts_with(TRUSTED_DOWNLOAD_URL_PREFIX) {
-        return Ok(trimmed.to_string());
+
+    let parsed = Url::parse(trimmed).map_err(|_| "Update download URL is invalid.".to_string())?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Update download URL must not contain credentials.".into());
     }
-    if let Some(override_url) = api_override.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(origin_prefix) = url_origin_prefix(override_url) {
-            if lower.starts_with(&origin_prefix) {
-                return Ok(trimmed.to_string());
+
+    if parsed.scheme() == "https"
+        && parsed.host_str() == Some("github.com")
+        && parsed.port().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none()
+    {
+        if let Some(rest) = parsed
+            .path()
+            .strip_prefix("/Larcel09/larcclipper-pro/releases/download/")
+        {
+            let segments: Vec<&str> = rest.split('/').collect();
+            if segments.len() == 2
+                && !segments[0].is_empty()
+                && segments[0] != "."
+                && segments[0] != ".."
+                && validate_safe_asset_name(segments[1]).is_ok()
+            {
+                return Ok(parsed.to_string());
             }
         }
     }
+
+    if let Some(override_url) = api_override.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(ov_parsed) = Url::parse(override_url) {
+            if parsed.origin() == ov_parsed.origin()
+                && matches!(parsed.scheme(), "http" | "https")
+            {
+                return Ok(parsed.to_string());
+            }
+        }
+    }
+
     Err(format!(
         "Refusing untrusted update download URL (must start with {TRUSTED_DOWNLOAD_URL_PREFIX})."
     ))
 }
 
 pub fn validate_download_url(raw: &str) -> Result<String, String> {
-    let api_override = std::env::var("LARCCLIPPER_UPDATE_API_URL")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let api_override = env_update_api_override();
     validate_download_url_with_override(raw, api_override.as_deref())
 }
 
 pub async fn check_app_update_from_url(api_url: &str) -> Result<UpdateCheckResult, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(updater_user_agent())
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("Failed creating HTTP client: {e}"))?;
+    let api_override = if api_url == DEFAULT_LATEST_API_URL {
+        None
+    } else {
+        Some(api_url)
+    };
+    let client = build_updater_http_client(api_override, Some(Duration::from_secs(20)), None)?;
 
     let resp = client
         .get(api_url)
@@ -539,7 +688,11 @@ pub async fn check_app_update_from_url(api_url: &str) -> Result<UpdateCheckResul
         .map_err(|e| format!("Invalid GitHub Releases JSON response: {e}"))?;
 
     let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let can_self_replace = detect_writable_launcher_exe().is_some();
+    let can_self_replace = tokio::task::spawn_blocking(detect_writable_launcher_exe)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
     let latest_version = release
         .tag_name
         .trim()
@@ -608,11 +761,7 @@ pub async fn check_app_update_from_url(api_url: &str) -> Result<UpdateCheckResul
 }
 
 pub async fn check_app_update_async() -> Result<UpdateCheckResult, String> {
-    let api_url = std::env::var("LARCCLIPPER_UPDATE_API_URL")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_LATEST_API_URL.to_string());
+    let api_url = env_update_api_override().unwrap_or_else(|| DEFAULT_LATEST_API_URL.to_string());
     check_app_update_from_url(&api_url).await
 }
 
@@ -652,12 +801,13 @@ pub fn move_verified_to_downloads(part_path: &Path, dest_path: &Path) -> Result<
     Ok(())
 }
 
-async fn fetch_expected_sha256(sha_url: &str, asset_name: &str) -> Result<String, String> {
-    let meta_client = reqwest::Client::builder()
-        .user_agent(updater_user_agent())
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("Failed creating HTTP client: {e}"))?;
+async fn fetch_expected_sha256(
+    sha_url: &str,
+    asset_name: &str,
+    api_override: Option<&str>,
+) -> Result<String, String> {
+    let meta_client =
+        build_updater_http_client(api_override, Some(Duration::from_secs(20)), None)?;
 
     let sums_resp = meta_client
         .get(sha_url)
@@ -681,15 +831,12 @@ async fn stream_asset_to_part(
     asset_url: &str,
     asset_name: &str,
     part_path: &Path,
+    api_override: Option<&str>,
     cancel_flag: &AtomicBool,
     on_progress: &mut impl FnMut(UpdateProgressEvent),
 ) -> Result<(u64, u64), String> {
-    let dl_client = reqwest::Client::builder()
-        .user_agent(updater_user_agent())
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("Failed creating download client: {e}"))?;
+    let dl_client =
+        build_updater_http_client(api_override, None, Some(Duration::from_secs(60)))?;
 
     let dl_resp = dl_client
         .get(asset_url)
@@ -720,8 +867,9 @@ async fn stream_asset_to_part(
         format!("Downloading {asset_name}..."),
     ));
 
-    let mut out_file = File::create(part_path)
+    let raw_file = File::create(part_path)
         .map_err(|e| format!("Failed creating partial update file: {e}"))?;
+    let mut out_file = BufWriter::with_capacity(256 * 1024, raw_file);
     let mut stream = dl_resp.bytes_stream();
     let mut downloaded_bytes: u64 = 0;
     let mut last_percent: i16 = -1;
@@ -774,12 +922,19 @@ async fn stream_asset_to_part(
         }
     }
 
-    if let Err(e) = out_file.flush().and_then(|_| out_file.sync_all()) {
-        drop(out_file);
+    let inner_file = match out_file.into_inner() {
+        Ok(f) => f,
+        Err(e) => {
+            let _ = fs::remove_file(part_path);
+            return Err(format!("Failed flushing downloaded update: {e}"));
+        }
+    };
+    if let Err(e) = inner_file.sync_all() {
+        drop(inner_file);
         let _ = fs::remove_file(part_path);
-        return Err(format!("Failed flushing downloaded update: {e}"));
+        return Err(format!("Failed syncing downloaded update: {e}"));
     }
-    drop(out_file);
+    drop(inner_file);
 
     if cancel_flag.load(Ordering::SeqCst) {
         let _ = fs::remove_file(part_path);
@@ -821,6 +976,14 @@ pub async fn download_and_apply_core(
 ) -> Result<UpdateApplyResult, String> {
     let mut run_guard = UpdateRunGuard::acquire(in_progress_flag)?;
 
+    if !is_newer_version(env!("CARGO_PKG_VERSION"), &req.latest_version) {
+        return Err(format!(
+            "Refusing update to '{}' (not newer than current v{}).",
+            req.latest_version.trim(),
+            env!("CARGO_PKG_VERSION")
+        ));
+    }
+
     let asset_name = validate_safe_asset_name(&req.asset_name)?;
     let sha_url = validate_download_url_with_override(&req.sha256_url, api_override)?;
     let asset_url = validate_download_url_with_override(&req.asset_download_url, api_override)?;
@@ -835,7 +998,7 @@ pub async fn download_and_apply_core(
         "Fetching SHA-256 checksum...",
     ));
 
-    let expected_sha256 = match fetch_expected_sha256(&sha_url, &asset_name).await {
+    let expected_sha256 = match fetch_expected_sha256(&sha_url, &asset_name, api_override).await {
         Ok(sha) => sha,
         Err(err) => {
             on_progress(make_progress("error", 0, 0, 0, &err));
@@ -859,19 +1022,25 @@ pub async fn download_and_apply_core(
     let part_path = updates_dir.join(format!("{asset_name}.part"));
     let _ = fs::remove_file(&part_path);
 
-    let (downloaded_bytes, effective_total) =
-        match stream_asset_to_part(&asset_url, &asset_name, &part_path, cancel_flag, &mut on_progress)
-            .await
-        {
-            Ok(counts) => counts,
-            Err(err) => {
-                let _ = fs::remove_file(&part_path);
-                if !cancel_flag.load(Ordering::SeqCst) {
-                    on_progress(make_progress("error", 0, 0, 0, &err));
-                }
-                return Err(err);
+    let (downloaded_bytes, effective_total) = match stream_asset_to_part(
+        &asset_url,
+        &asset_name,
+        &part_path,
+        api_override,
+        cancel_flag,
+        &mut on_progress,
+    )
+    .await
+    {
+        Ok(counts) => counts,
+        Err(err) => {
+            let _ = fs::remove_file(&part_path);
+            if !cancel_flag.load(Ordering::SeqCst) {
+                on_progress(make_progress("error", 0, 0, 0, &err));
             }
-        };
+            return Err(err);
+        }
+    };
 
     on_progress(make_progress(
         "verifying",
@@ -911,8 +1080,9 @@ pub async fn download_and_apply_core(
 
         let launcher_clone = launcher.clone();
         let part_clone = part_path.clone();
+        let sha_for_swap = expected_sha256.clone();
         let replace_res = tokio::task::spawn_blocking(move || {
-            atomic_replace_launcher(&launcher_clone, &part_clone)
+            atomic_replace_launcher_inner(&launcher_clone, &part_clone, Some(&sha_for_swap))
         })
         .await
         .map_err(|e| format!("Replace task failed: {e}"))?;
@@ -958,7 +1128,13 @@ pub async fn download_and_apply_core(
     } else {
         let dest_dir = fallback_download_dir.unwrap_or_else(|| updates_dir.to_path_buf());
         let dest_path = dest_dir.join(&asset_name);
-        if let Err(err) = move_verified_to_downloads(&part_path, &dest_path) {
+        let move_part = part_path.clone();
+        let move_dest = dest_path.clone();
+        let move_res =
+            tokio::task::spawn_blocking(move || move_verified_to_downloads(&move_part, &move_dest))
+                .await
+                .map_err(|e| format!("Save installer task failed: {e}"))?;
+        if let Err(err) = move_res {
             let _ = fs::remove_file(&part_path);
             on_progress(make_progress(
                 "error",
@@ -993,15 +1169,16 @@ pub async fn download_and_apply_update_async(
     req: UpdateDownloadRequest,
 ) -> Result<UpdateApplyResult, String> {
     let updates_dir = crate::config_store::app_data_dir().join("updates");
-    let api_override = std::env::var("LARCCLIPPER_UPDATE_API_URL")
+    let api_override = env_update_api_override();
+    let launcher_override = tokio::task::spawn_blocking(detect_writable_launcher_exe)
+        .await
         .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .flatten();
 
     download_and_apply_core(
         &req,
         &updates_dir,
-        detect_writable_launcher_exe(),
+        launcher_override,
         dirs::download_dir(),
         api_override.as_deref(),
         &UPDATE_IN_PROGRESS,
@@ -1365,6 +1542,20 @@ mod tests {
             None
         )
         .is_err());
+        // WHATWG URL normalization bypass payloads (.%2e, %2e., %2f, backslash) must be rejected
+        for traversal in [
+            "https://github.com/Larcel09/larcclipper-pro/releases/download/.%2e/.%2e/.%2e/.%2e/attacker/repo/releases/download/v1/evil.exe",
+            "https://github.com/Larcel09/larcclipper-pro/releases/download/%2e./%2e./attacker/repo/x.exe",
+            "https://github.com/Larcel09/larcclipper-pro/releases/download/v1/evil.exe?next=1#x",
+            "https://github.com/Larcel09/larcclipper-pro/releases/download/v1\\evil.exe",
+            "https://github.com/Larcel09/larcclipper-pro/releases/download/v1/sub/evil.exe",
+            "https://user@github.com/Larcel09/larcclipper-pro/releases/download/v1/evil.exe",
+        ] {
+            assert!(
+                validate_download_url_with_override(traversal, None).is_err(),
+                "Expected traversal/spoofed URL to be rejected: {traversal}"
+            );
+        }
         assert!(validate_download_url_with_override("http://127.0.0.1:8080/SHA256SUMS.txt", None).is_err());
         assert!(validate_download_url_with_override("http://localhost:8080/SHA256SUMS.txt", None).is_err());
         assert!(validate_download_url_with_override("file:///C:/Windows/win.ini", None).is_err());

@@ -68,7 +68,7 @@ export function buildCaptionLine(
 
   const tokens: CaptionToken[] = words.map((raw, idx) => {
     const key = normalizeWord(raw);
-    const emojiHit = KEYWORD_EMOJI_MAP[key];
+    const emojiHit = Object.hasOwn(KEYWORD_EMOJI_MAP, key) ? KEYWORD_EMOJI_MAP[key] : undefined;
     if (emojiHit && !detectedEmoji) {
       detectedEmoji = emojiHit;
     }
@@ -173,13 +173,29 @@ export function getActiveCaptionGroup(
 ): ActiveCaptionMatch | null {
   if (!groups || groups.length === 0 || !Number.isFinite(currentTimeSec)) return null;
 
+  // Binary search for the rightmost group whose start <= currentTimeSec (O(log N))
+  let lo = 0;
+  let hi = groups.length - 1;
+  let candidateIdx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (groups[mid].start <= currentTimeSec) {
+      candidateIdx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
   let matchedGroup: CaptionGroup | null = null;
-  for (let i = groups.length - 1; i >= 0; i--) {
+  for (let i = candidateIdx; i >= 0; i--) {
     const g = groups[i];
     if (currentTimeSec >= g.start && currentTimeSec <= g.end) {
       matchedGroup = g;
       break;
     }
+    // Groups are time-ordered; if earlier group ended well before currentTimeSec, stop scanning
+    if (g.end < currentTimeSec - 1.0) break;
   }
   if (!matchedGroup || matchedGroup.words.length === 0) {
     return null;
